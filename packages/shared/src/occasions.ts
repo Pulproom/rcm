@@ -273,13 +273,13 @@ export function calculateOccasions(input: {
           : item.kind === "marriage" ? `결혼 ${years}주년` : item.kind === "first_met" ? `만난 지 ${years}년` : `연애 ${years}주년`;
         add({ ...base, label, years }, day);
       });
-      // Unknown years cannot establish an elapsed 100-day count.
+      // Only emit the 100-day milestone; yearly anniversaries handle 1주년, 2주년, ...
       if (item.hideKey === basis?.hideKey && !yearless && date.year !== undefined) {
         const start = utcDay(date.year, date.month!, date.day!);
-        const first = Math.max(100, Math.ceil((today + min - start) / 100) * 100);
-        for (let days = first; start + days <= today + max; days += 100) {
+        const milestoneDay = start + 100;
+        if (milestoneDay >= today + min && milestoneDay <= today + max) {
           const prefix = item.kind === "marriage" ? "결혼한 지" : item.kind === "first_met" ? "만난 지" : "사귄 지";
-          add({ ...base, label: item.userDefined ? item.label : `${prefix} ${days}일`, days }, start + days);
+          add({ ...base, label: item.userDefined ? item.label : `${prefix} 100일`, days: 100 }, milestoneDay);
         }
       }
     }

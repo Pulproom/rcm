@@ -179,7 +179,7 @@ export async function applyChatWorkSettings(state: RuntimeState, change: ChatSet
       }
       state.serverWorker = undefined;
     }
-    else {
+    else if (chatWasEnabled !== effectiveEnabled) {
       const result = await requestWork<{
         worker: ServerWorkerStatus;
       }>(`/v1/chats/${encodeURIComponent(state.current.chatId)}/work`, {
@@ -194,12 +194,12 @@ export async function applyChatWorkSettings(state: RuntimeState, change: ChatSet
   }
 }
 
-export async function saveChatEnableSettings(state: RuntimeState, chatId: string | undefined, enabled: boolean): Promise<void> {
+export async function saveChatEnableSettings(state: RuntimeState, chatId: string | undefined, enabled: boolean, previouslyEnabled?: boolean): Promise<void> {
   await saveSettings(state.settings);
-  if (chatId && state.current?.hostIdentity?.kind !== "position" && risuai.setChatToIndex) {
+  if (enabled !== previouslyEnabled && chatId && state.current?.hostIdentity?.kind !== "position" && risuai.setChatToIndex) {
     if (state.current?.chatId !== chatId) throw new Error("채팅이 바뀌었어요. 설정을 다시 열어 주세요.");
     try { await syncCurrentPocketSlot(state, chatId, state.current.characterId); }
-    catch (cause) { throw new Error(`RCM 사용 설정은 저장했어요. 슬롯 ${enabled ? "연결" : "정리"}를 확인하려면 해당 채팅에서 설정을 다시 저장해 주세요.`, { cause }); }
+    catch (cause) { throw new Error(`RCM 사용 설정은 저장했어요. 슬롯 ${enabled ? "연결을" : "정리를"} 확인하려면 해당 채팅에서 설정을 다시 저장해 주세요.`, { cause }); }
   }
 }
 

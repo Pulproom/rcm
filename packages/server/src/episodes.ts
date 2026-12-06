@@ -137,16 +137,13 @@ export function staleTranscriptBlocks(db: RcmDatabase, chatId: string, messageId
   }
 }
 
-export function episodeOverview(db: RcmDatabase, chatId: string): Record<string, unknown> {
+export function episodeActivity(db: RcmDatabase, chatId: string) {
   syncEpisodeMembership(db, chatId);
   const episode = activeEpisode(db, chatId);
-  const turns = completedEpisodeTurns(activeMessages(db, chatId));
-  const recentTurns = turns.slice(-20).reverse();
-  if (!episode) return { active: null, recentTurns };
+  if (!episode) return null;
   const linked = db.prepare("SELECT message_id FROM episode_messages WHERE episode_id=? ORDER BY ordinal").all(episode.id) as Array<{ message_id: string }>;
   const messageIds = linked.map((row) => row.message_id);
   return {
-    active: {
       id: episode.id,
       status: episode.status,
       startOrdinal: episode.start_ordinal,
@@ -157,9 +154,13 @@ export function episodeOverview(db: RcmDatabase, chatId: string): Record<string,
       messageCount: messageIds.length,
       turnCount: new Set((db.prepare("SELECT turn_index FROM episode_messages WHERE episode_id=?").all(episode.id) as Array<{ turn_index: number }>).map((row) => row.turn_index)).size,
       affected: affectedMemoryCounts(db, chatId, messageIds),
-    },
-    recentTurns,
   };
+}
+
+export function episodeOverview(db: RcmDatabase, chatId: string): Record<string, unknown> {
+  const active = episodeActivity(db, chatId);
+  const recentTurns = completedEpisodeTurns(activeMessages(db, chatId)).slice(-20).reverse();
+  return { active, recentTurns };
 }
 
 export function previewEpisodeStart(db: RcmDatabase, chatId: string, startMessageId?: string): Record<string, unknown> {

@@ -3,6 +3,8 @@ import type { ServerClient } from "../api-client.js";
 import { renderAlbumShelf } from "./album-shelf.js";
 import { btn, notice } from "./film/ui.js";
 
+const shelfSnapshots=new Map<string,AlbumSummary[]>();
+
 /** Shelf lifetime owns thumbnail URLs; the full editor/wizard are subsequent tasks. */
 export function createAlbumShelfController(root: HTMLElement, client: ServerClient, hooks: {
   render: () => void;
@@ -26,7 +28,11 @@ export function createAlbumShelfController(root: HTMLElement, client: ServerClie
   };
   const options = () => ({ photoUrl: (id: string, _photo: string, _size: "thumb") => urls.get(id) ?? "" });
   const refresh = async (serverIdentity: string) => {
-    if (identity !== serverIdentity) { clear(); identity = serverIdentity; }
+    if (identity !== serverIdentity) {
+      clear();identity=serverIdentity;
+      const cached=shelfSnapshots.get(identity);
+      if(cached){albums=cached;loaded=true;hooks.render();}
+    }
     const current = ++generation;
     try {
       const response = await api.list();
@@ -39,6 +45,8 @@ export function createAlbumShelfController(root: HTMLElement, client: ServerClie
         api.closeAlbum(old.id); urls.delete(old.id); loading.delete(old.id);
       }
       albums = response.albums; loaded = true; error = "";
+      shelfSnapshots.delete(identity);shelfSnapshots.set(identity,albums);
+      while(shelfSnapshots.size>3)shelfSnapshots.delete(shelfSnapshots.keys().next().value!);
     } catch { if (current === generation) error = "앨범을 불러오지 못했어요."; }
   };
   const hydrate = () => {

@@ -1,4 +1,4 @@
-import { modelImageRanges } from "./model-text.js";
+import { modelImageRanges, stripThoughtBlocksText } from "./model-text.js";
 
 export interface CanonicalRemovalRule {
   name: string;
@@ -126,7 +126,7 @@ export function canonicalizeSourceText(value: string, policy: CanonicalizationPo
   let result = selectGigaTransSource(value).replace(GIGATRANS_MARKERS, "");
   result = stripYumiTransportComments(result);
   if (policy.useLightboard) result = stripLightboardData(result);
-  result = result.replace(/<thoughts\b[^>]*>[\s\S]*?<\/thoughts\s*>/gi, "");
+  result = stripThoughtBlocksText(result);
   for (const rule of policy.customRules) {
     if (!rule.enabled || !rule.pattern) continue;
     result = result.replace(new RegExp(rule.pattern, rule.flags || "gis"), "");

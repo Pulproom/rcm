@@ -1,8 +1,10 @@
 import type { RcmDatabase } from './db.js';
+import { renewMemoryEpoch } from './derived-state.js';
 import { assertChatUnlocked } from './upgrade-lock.js';
 import { augmentSearchText } from '@rcm/shared';
 import { invalidateStorySupports } from './story-spine.js';
 import { readDetailAccessEdits } from './item-access.js';
+import { refreshMemoryFts } from './memory-search-document.js';
 
 /** Explicit regeneration replaces prose only in its selected source batches.
  * Hidden/restored rows, access corrections and authored parents remain owned. */
@@ -43,6 +45,7 @@ export function discardRegeneratedTextEdits(db:RcmDatabase,chatId:string,range:R
 export function memoryHasLineCorrectionSql(alias='memories'):string {
   return `EXISTS(SELECT 1 FROM memory_details corrected WHERE corrected.chat_id=${alias}.chat_id AND corrected.memory_id=${alias}.id AND (corrected.user_edited=1 OR corrected.user_hidden=1 OR corrected.original_text IS NOT NULL
       OR corrected.id IN (SELECT key FROM json_each(COALESCE((SELECT value FROM server_meta WHERE key='detail_access_edits:' || ${alias}.chat_id),'{}')))))
+    OR EXISTS(SELECT 1 FROM memory_dialogues corrected WHERE corrected.chat_id=${alias}.chat_id AND corrected.memory_id=${alias}.id AND (corrected.user_edited=1 OR corrected.user_hidden=1))
     OR EXISTS(SELECT 1 FROM relationship_events corrected WHERE (corrected.source_memory_id=${alias}.id
       OR corrected.source_detail_id IN (SELECT id FROM memory_details WHERE chat_id=${alias}.chat_id AND memory_id=${alias}.id)) AND (corrected.user_edited=1 OR corrected.user_hidden=1))`;
 }
@@ -55,7 +58,25 @@ export function refreshDetailFts(db:RcmDatabase, id:string):void {
 }
 
 /** User omission is independent of source validity and relationship projection. */
-export function patchMemoryLine(db: RcmDatabase, chatId: string, memoryId: string, id: string, kind: 'detail'|'event', patch: {text?:string; hidden?:boolean}) {
+export function patchMemoryLine(db: RcmDatabase, chatId: string, memoryId: string, id: string, kind: 'detail'|'event'|'dialogue', patch: {text?:string; hidden?:boolean; rewriteStory?:boolean}) {
+  if (kind === 'dialogue') {
+    return db.transaction(() => {
+      assertChatUnlocked(db, chatId);
+      const row = db.prepare(`SELECT d.* FROM memory_dialogues d JOIN memories m ON m.id=d.memory_id AND m.chat_id=d.chat_id
+        WHERE d.chat_id=? AND d.memory_id=? AND d.id=? AND m.active=1`).get(chatId, memoryId, id) as Record<string, any> | undefined;
+      if (!row) return undefined;
+      if (patch.text !== undefined) db.prepare('UPDATE memory_dialogues SET text=?,user_edited=1 WHERE id=?').run(patch.text, id);
+      if (patch.hidden !== undefined) db.prepare('UPDATE memory_dialogues SET user_hidden=? WHERE id=?').run(Number(patch.hidden), id);
+      const item = db.prepare('SELECT * FROM memory_dialogues WHERE id=?').get(id) as Record<string, any>;
+      refreshMemoryFts(db, memoryId);
+      db.prepare('DELETE FROM translation_cache WHERE chat_id=? AND item_id LIKE ?').run(chatId, `${memoryId}:dialogue:%`);
+      db.prepare('UPDATE chats SET revision=revision+1,updated_at=? WHERE id=?').run(Date.now(), chatId);
+      renewMemoryEpoch(db, chatId);
+      // Preserve story_spine_support provenance when skipping LLM rewrite so future access/source revocations still reach the node.
+      if (patch.rewriteStory === true || patch.text !== undefined) invalidateStorySupports(db, chatId, new Set([`dialogue:${id}`]));
+      return { id, text: item.text, userEdited: item.user_edited === 1, hidden: item.user_hidden === 1 };
+    })();
+  }
   const table = kind === 'detail' ? 'memory_details' : 'relationship_events';
   const parent = kind === 'detail' ? 'memory_id=?' : '(source_memory_id=? OR source_detail_id IN (SELECT id FROM memory_details WHERE memory_id=?))';
   const field = kind === 'detail' ? 'text' : 'reason';
@@ -78,7 +99,12 @@ export function patchMemoryLine(db: RcmDatabase, chatId: string, memoryId: strin
     db.prepare('DELETE FROM translation_cache WHERE chat_id=? AND item_id IN (?,?)').run(chatId,translationId,kind === 'detail' ? `social-cognition:${id}` : translationId);
     // Questions already made stay (owner decision); the scene fingerprint makes new and in-flight batches use the corrected lines.
     db.prepare('UPDATE chats SET revision=revision+1,updated_at=? WHERE id=?').run(Date.now(),chatId);
-    invalidateStorySupports(db,chatId,new Set([kind === 'detail' ? `detail:${id}` : `relationship_events:${id}`]));
+    renewMemoryEpoch(db, chatId);
+    const supportId = kind === 'detail' ? `detail:${id}` : `relationship_events:${id}`;
+    // Preserve story_spine_support provenance when skipping LLM rewrite so future access/source revocations still reach the node.
+    if (patch.rewriteStory !== false) {
+      invalidateStorySupports(db,chatId,new Set([supportId]));
+    }
     return {id,text:item[field],userEdited:item.user_edited===1,hidden:item.user_hidden===1};
   })();
 }

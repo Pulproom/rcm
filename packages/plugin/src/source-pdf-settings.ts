@@ -1,6 +1,6 @@
 import {sourcePdfUnavailable, type ServerLlmPublicConfig} from '@rcm/shared';
 
-const footerCopy='기억 추출 원문만 PDF로 보내요.';
+const footerCopy='기억 추출·상태 대조·퀴즈의 원문만 PDF로 보내요.';
 export function sourcePdfSettings(config:ServerLlmPublicConfig, engine:string):string {
   const reason=sourcePdfUnavailable({...config,engine}),enabled=config.sourcePdf?.enabled===true,fontPt=config.sourcePdf?.fontPt??6;
   return `<div class="setting-group" data-source-pdf><h3>원문 전송</h3><div class="form__row source-pdf-controls">

@@ -77,6 +77,7 @@ export interface PluginSettings {
   defaultUpcomingOccasions: boolean;
   defaultProfile: RpProfile;
   profiles: Record<string, RpProfile>;
+  statusClock: Record<string, import("@rcm/shared").StatusClockSetting>;
   /** Canonical name; empty string records an explicit omniscient choice for inheritance. */
   narrationViewpoint: Record<string, string>;
   /** Opaque downgrade data: preserve unchanged; never use for author retrieval or narration. */
@@ -111,6 +112,7 @@ export interface PluginSettings {
   dashboardTheme: DashboardTheme;
   dashboardSkin: "phone";
   homeWallpaper?: HomeWallpaper;
+  homeWidgets?: Partial<Record<"calendar" | "chapter" | "pairs" | "recent" | "sent" | "processing", boolean>>;
   christmasSnow: boolean;
   defaultMemoryBudget: MemoryBudgetPreset;
   memoryBudgets: Record<string, MemoryBudgetPreset>;
@@ -139,6 +141,8 @@ export interface RuntimeLog {
   event?: import("./support-diagnostics.js").SupportEvent;
   detail?: string;
   diagnostic?: import("./support-diagnostics.js").SupportDiagnostic;
+  /** Development builds only: numeric dashboard phase timings. */
+  timing?: import("./support-diagnostics.js").DashboardTimingLog;
   at: number;
   level: "info" | "warn" | "error";
   message: string;
@@ -153,6 +157,7 @@ export interface CurrentContext {
   chatTitles?: Record<string, string>;
   characterId: string;
   characterName: string;
+  storyNow?: import("@rcm/shared").StoryNow;
   narrationViewpoint?: string;
   identityHints: {
     userPersonaName?: string;
@@ -223,6 +228,7 @@ export interface RuntimeState {
     referenceTurnKey: string;
     sourceInputs: ReturnType<typeof import("./context.js").readMessageSourceInputs>;
     sourceHashes: CurrentContext["messageVisibility"];
+    storyNow?: import("@rcm/shared").StoryNow;
     narrationViewpoint?: string;
     memoryOnlyInjection?: boolean;
   upcomingOccasions?: boolean;

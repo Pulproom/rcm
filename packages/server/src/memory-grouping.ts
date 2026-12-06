@@ -33,7 +33,7 @@ function prepareGroup(db: RcmDatabase, chatId: string, batchIds: string[], revie
   const rows = rangeMessages(db, chatId).filter((row) => selectedMessages.has(row.id));
   const sources = buildSourceUnits(rows.map((row) => ({ id: row.id, content: row.content!, canonicalHash: row.canonicalHash })), { granularity: "sentence" });
   const selectedBatches = selected.map((row) => row.id);
-  const memories = (db.prepare("SELECT * FROM memories WHERE chat_id=? AND active=1 ORDER BY created_at,id").all(chatId) as any[])
+  const memories = (db.prepare("SELECT * FROM memories WHERE chat_id=? AND active=1 AND id NOT IN (SELECT memory_id FROM episodes WHERE chat_id=? AND resolution='compression' AND status='capsuled' AND memory_id IS NOT NULL) ORDER BY created_at,id").all(chatId,chatId) as any[])
     .filter((row) => selected.some((range) => range.memoryIds.includes(row.id)));
   const units: GroupInputUnit[] = [];
   const plotHolders = loadPlotKnowers(db, chatId, memories);

@@ -1,9 +1,16 @@
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { buildMaskToolSources } from "./build-mask-tools.mjs";
 import { pluginBanner, PLUGIN_VERSION } from "./build-banner.mjs";
+import { assertHtmlScriptSafe, makeHtmlScriptSafe } from "./html-script-safe.mjs";
+
+async function finishPluginBundle(file) {
+  const safe = makeHtmlScriptSafe(await readFile(file, "utf8"));
+  assertHtmlScriptSafe(safe, file);
+  await writeFile(file, safe);
+}
 
 const banner = pluginBanner({ updateUrl: process.env.RCM_DEV_UPDATE_URL, dev: true });
 const testArtifact = process.argv[2] === "--test-artifact";
@@ -28,6 +35,7 @@ await build({
   minify: false,
   sourcemap: true,
 });
+await finishPluginBundle(join(distDir, "risu-cognitive-memory.js"));
 if (testArtifact) {
   await rm(testDir, { recursive: true, force: true });
   await mkdir(testDir, { recursive: true });
@@ -42,5 +50,6 @@ if (testArtifact) {
     minify: true,
     sourcemap: false,
   });
+  await finishPluginBundle(join(testDir, `risu-cognitive-memory-v${PLUGIN_VERSION}.js`));
 }
 await buildMaskToolSources();

@@ -1,4 +1,6 @@
+import { compressionStoryScenes } from "./memory-compression.js";
 import { cleanupUnsupportedEntities } from "./entity-cleanup.js";
+import { cloneCalendarEventsForLineage } from "./calendar-events.js";
 import { userChatSql } from './chat-work.js';
 import { readMemoryPreferenceFields, writeMemoryPreferenceFields } from './memory-bookmarks.js';
 import { assertChatUnlocked, chatUpgradeLock } from './upgrade-lock.js';
@@ -41,7 +43,7 @@ import { personaHintKey, readPersonaName, readViewPreferences, writeViewPreferen
 
 type Candidate = { chatId: string; title: string; forkMessageId: string; forkOrdinal: number; firstSharedOrdinal: number; sharedMessages: number };
 type Counts = Record<string, number>;
-type CloneOptions = { preserveChildConfiguration?: boolean; preserveUserCorrections?: boolean; skipQuizzes?: boolean };
+type CloneOptions = { preserveRecentCompression?: boolean; preserveChildConfiguration?: boolean; preserveUserCorrections?: boolean; skipQuizzes?: boolean };
 type CandidateResolution = { candidates: Candidate[]; detection: "marker" | "message_identity" | "source_sequence" };
 
 const json = <T>(value: string | null | undefined, fallback: T): T => {
@@ -449,6 +451,8 @@ function cloneLineage(
       .flatMap(([id, terms]) => entityMap.has(id) ? [[entityMap.get(id)!, terms]] : []));
     if (Object.keys(removals).length) prepare("INSERT INTO server_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
       .run(removedAliasesKey(child), JSON.stringify(removals));
+    const parentEndForCalendar = (prepare('SELECT MAX(ordinal) n FROM messages WHERE chat_id=?').get(parent) as { n: number | null } | undefined)?.n ?? null;
+    cloneCalendarEventsForLineage(db, parent, child, fork, parentEndForCalendar);
     const parentCalibration = prepare("SELECT * FROM initial_calibrations WHERE chat_id=?").get(parent) as any;
     prepare(`INSERT OR REPLACE INTO initial_calibrations(chat_id,status,origin,setup_fingerprint,confirmation_required,locked_at,confirmed_at,last_error,setup_json,pending_force_backfill,pending_extraction_review,created_at,updated_at)
       VALUES(?,'inherited','inherited',?,0,?,?,NULL,NULL,0,NULL,?,?)`).run(child, parentCalibration?.setup_fingerprint ?? null, parentCalibration?.locked_at ?? null, parentCalibration?.confirmed_at ?? null, now, now);
@@ -478,7 +482,22 @@ function cloneLineage(
       if (ordinals.some((ordinal) => ordinal <= fork) && ordinals.some((ordinal) => ordinal > fork)) for (const item of located) if (item.ordinal <= fork) boundaryMessageIds.add(item.id);
       return ordinals.length === ids.length && ordinals.every((ordinal) => ordinal <= fork);
     };
-    for (const row of (prepare("SELECT * FROM memories WHERE chat_id=?").all(parent) as any[]).filter(eligibleMemory)) {
+    const inherited = (prepare("SELECT * FROM memories WHERE chat_id=?").all(parent) as any[]).filter(eligibleMemory);
+    const inheritedIds = new Set(inherited.map(m => m.id));
+    const unfolded = new Set<string>();
+    if (prepare("SELECT 1 FROM episodes WHERE chat_id=? AND resolution='compression' AND status='capsuled'").get(parent)) {
+      if (!options.preserveRecentCompression) {
+        const recent = compressionStoryScenes(db,parent).filter(m => inheritedIds.has(m.id)).slice(-20);
+        for (const m of recent) if (m.resolution === "compression") unfolded.add(m.id);
+      }
+      for (const row of prepare(`SELECT ep.memory_id,ep.end_ordinal,m.id childId FROM episodes ep LEFT JOIN memories m
+        ON m.chat_id=ep.chat_id AND m.capsule_parent_id=ep.memory_id AND m.active=1
+        WHERE ep.chat_id=? AND ep.resolution='compression' AND ep.status='capsuled'`).all(parent) as {memory_id:string;end_ordinal:number|null;childId:string|null}[]) {
+        if ((row.end_ordinal ?? 0)>fork || !inheritedIds.has(row.childId)) unfolded.add(row.memory_id);
+      }
+    }
+    // Omitting only the shell restores its surviving leaves when capsule_parent_id is remapped.
+    for (const row of inherited.filter(m => !unfolded.has(m.id))) {
       const id = randomUUID(); memoryMap.set(row.id, id);
       prepare(`INSERT INTO memories(id,chat_id,memory_key,type,title,content,participants_json,known_by_json,perspective,story_time,story_time_normalized,locations_json,landmark,landmark_kinds_json,evidence_json,salience,strength,recall_count,last_recalled_revision,pinned,active,capsule_parent_id,retention_class,atom_access_version,card_shape,created_revision,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
         id, child, row.memory_key, row.type, row.title, row.content, row.participants_json, row.known_by_json, row.perspective, row.story_time, row.story_time_normalized ?? normalizeStoryTime(row.story_time) ?? null, row.locations_json, row.landmark, row.landmark_kinds_json ?? "[]", row.evidence_json, row.salience, row.strength, row.recall_count, row.last_recalled_revision, row.pinned, row.active, null, row.retention_class, row.atom_access_version ?? 0, row.card_shape ?? 0, row.created_revision, now, now,
@@ -987,6 +1006,7 @@ function cloneLineage(
       if (originalBatch && batchMap.has(originalBatch)) prepare("UPDATE memories SET source_batch_id=? WHERE id=?").run(batchMap.get(originalBatch), inheritedId);
     }
     for (const row of prepare("SELECT * FROM episodes WHERE chat_id=? AND status='capsuled' AND COALESCE(end_ordinal,start_ordinal,?)<=?").all(parent, fork, fork) as any[]) {
+      if (row.resolution === "compression" && !memoryMap.has(row.memory_id)) continue;
       const id = randomUUID(); episodeMap.set(row.id, id);
       prepare(`INSERT INTO episodes(id,chat_id,title,summary,start_revision,end_revision,status,start_ordinal,end_ordinal,source_tokens,resolution,memory_id,last_error,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, child, row.title, row.summary, row.start_revision, row.end_revision, row.status, row.start_ordinal, row.end_ordinal, row.source_tokens, row.resolution, memoryMap.get(row.memory_id) ?? null, null, now, now);
       for (const item of prepare("SELECT * FROM episode_messages WHERE episode_id=? AND ordinal<=?").all(row.id, fork) as any[]) prepare("INSERT INTO episode_messages(episode_id,chat_id,message_id,ordinal,turn_index) VALUES(?,?,?,?,?)").run(id, child, item.message_id, item.ordinal, item.turn_index);
@@ -1615,7 +1635,7 @@ export function createRegenerationShadow(db: RcmDatabase, sourceChatId: string, 
     forkOrdinal,
     firstSharedOrdinal: prefix?.[0]?.ordinal ?? 0,
     sharedMessages: prefix?.length ?? 0,
-  }, "branch", "user", {preserveUserCorrections:true, skipQuizzes:true});
+  }, "branch", "user", {preserveUserCorrections:true, skipQuizzes:true, preserveRecentCompression:true});
   if (options.preserveUserCorrections !== false) {
     const parents=discardRegeneratedTextEdits(db,shadowChatId,{startOrdinal:cutOrdinal,endOrdinal:Number.MAX_SAFE_INTEGER});
     // Only protected suffix parents were copied across the cut. Once prose-only

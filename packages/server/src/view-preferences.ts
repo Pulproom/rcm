@@ -42,7 +42,7 @@ export const personaHintKey = (chatId: string): string => `persona_hint:${chatId
 export function writePersonaHint(db: RcmDatabase, chatId: string, hint: unknown): void {
   assertChatUnlocked(db,chatId);
   if (typeof hint !== "string" || !hint.trim()) return;
-  db.prepare("INSERT INTO server_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+  db.prepare("INSERT INTO server_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE server_meta.value<>excluded.value")
     .run(personaHintKey(chatId), JSON.stringify(hint.trim()));
 }
 

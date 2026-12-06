@@ -1,3 +1,4 @@
+import { currentStatusClock, scheduleStatusClock } from "./status-clock.js";
 import { withMemoryGuidance, canonicalizeSourceText, defaultCanonicalizationPolicy, imageComparisonText, sourceComparisonText, estimateTokens, selectTailStart, selectGigaTransTranslation, type CanonicalizationPolicy, type LineageProbeRequest, type MessageHostVisibility, type ResolvedSetupProjection, type SearchQuerySignal, type TurnPrepareRequest } from "@rcm/shared";
 import type { ChatScopeTiming, ContextReadTimings, CurrentContext, DashboardContext, RuntimeState } from "./types.js";
 import { resolveChatSetting, addLog, isChatMemoryEnabled, serverScopeKey } from "./settings.js";
@@ -309,13 +310,21 @@ interface HostChatSnapshot {
   chatId: string;
 }
 
-async function readCurrentChatIdentity(preferDescriptor = false, timing?: ChatScopeTiming): Promise<HostChatSnapshot> {
-  const characterIndex = await risuai.getCurrentCharacterIndex();
+async function readCurrentChatIdentity(preferDescriptor = false, timing?: ChatScopeTiming, verifySelection = true): Promise<HostChatSnapshot> {
+  const [indexRead, characterRead, chatRead] = await Promise.allSettled([
+    Promise.resolve().then(() => risuai.getCurrentCharacterIndex()),
+    Promise.resolve().then(() => risuai.getCharacter()),
+    Promise.resolve().then(() => risuai.getCurrentChatIndex()),
+  ]);
+  if (indexRead.status === 'rejected') throw indexRead.reason;
+  const characterIndex = indexRead.value;
   if (!Number.isInteger(characterIndex) || characterIndex < 0) throw new NoActiveChatError();
+  if (characterRead.status === 'rejected') throw characterRead.reason;
+  const character = characterRead.value;
   if (timing) timing.fullHostChatReads += 1;
-  const character = await risuai.getCharacter();
   if (!character || typeof character !== "object") throw new NoActiveChatError();
-  const chatIndex = await risuai.getCurrentChatIndex();
+  if (chatRead.status === 'rejected') throw chatRead.reason;
+  const chatIndex = chatRead.value;
   if (!Number.isInteger(chatIndex) || chatIndex < 0) throw new NoActiveChatError();
   const descriptor = character?.chats?.[chatIndex];
   // Both supported V3 implementations snapshot the same loaded chat slot in
@@ -329,7 +338,7 @@ async function readCurrentChatIdentity(preferDescriptor = false, timing?: ChatSc
   const chat = storyChat(rawChat);
   if (!chat) throw new NoActiveChatError();
   const characterId = String(character?.chaId ?? character?.id ?? characterIndex);
-  await assertHostSelection(characterIndex, chatIndex);
+  if (verifySelection) await assertHostSelection(characterIndex, chatIndex);
   if (!chat.id && character?.chats?.[chatIndex]?.id) throw new Error('HOST_CHAT_ID_LOADING');
   const chatId = String(chat.id || `${characterId}:${chatIndex}`);
   return { characterIndex, character, chatIndex, chat, chatId, rawChat };
@@ -402,6 +411,27 @@ export async function readDashboardLineageRequest(context: DashboardContext): Pr
   };
 }
 
+const pendingPocketReconciliations = new WeakMap<RuntimeState, Set<string>>();
+
+function reconcilePocketSlotAfterIdentity(state: RuntimeState, rawChat: any, chatId: string, characterId: string): void {
+  const enabled = isChatMemoryEnabled(state.settings, chatId, characterId);
+  if (!risuai.setChatToIndex || rawChat?.id !== chatId
+    || (slotWriteConfirmed(rawChat, chatId, enabled) && (!enabled || hasRecentPocketSlot(rawChat)))) return;
+  let pending = pendingPocketReconciliations.get(state);
+  if (!pending) pendingPocketReconciliations.set(state, pending = new Set());
+  if (pending.has(chatId)) return;
+  pending.add(chatId);
+  setTimeout(() => {
+    if (state.unloaded || state.mainRequest?.preparing || state.activeModelRequest || state.current?.chatId !== chatId) {
+      pending.delete(chatId);
+      return;
+    }
+    void syncCurrentPocketSlot(state, chatId, characterId).catch(() => {
+      if (state.logs) addLog(state.logs, "warn", "Pocket slot reconciliation will retry on the next identity read");
+    }).finally(() => pending.delete(chatId));
+  }, 0);
+}
+
 export async function syncCurrentPocketSlot(state: RuntimeState, chatId: string, characterId: string): Promise<boolean> {
   return withPocketSlotWrite(chatId, async () => {
     if (!risuai.setChatToIndex) throw new Error("이 호스트에서는 채팅 슬롯을 설정할 수 없어요.");
@@ -425,11 +455,17 @@ export async function syncCurrentPocketSlot(state: RuntimeState, chatId: string,
 }
 
 /** Dashboard/status identity: no source decoding, hashing, lore or all-bot database read. */
-export async function readDashboardContext(state: RuntimeState): Promise<DashboardContext> {
+export async function readDashboardContext(state: RuntimeState, onIdentity?: (chatId: string) => void): Promise<DashboardContext> {
   const generation = state.mainGeneration;
-  const { characterIndex, character, chatIndex, chat, chatId, rawChat } = await readCurrentChatIdentity();
-  const database = await risuai.getDatabase(["personas", "selectedPersona"]);
-  await assertHostSelection(characterIndex, chatIndex);
+  const identityRead = readCurrentChatIdentity(true, undefined, false);
+  const databaseRead = Promise.resolve().then(() => risuai.getDatabase(["personas", "selectedPersona"]));
+  // Attach a handler immediately while the independent identity reads are pending.
+  const databaseResult = Promise.allSettled([databaseRead]);
+  const { characterIndex, character, chatIndex, chat, chatId, rawChat } = await identityRead;
+  onIdentity?.(chatId);
+  const [result] = await databaseResult;
+  if (result.status === "rejected") throw result.reason;
+  const database = result.value;
   if (state.current?.chatId !== chatId) {
     state.statusSummary = undefined;
     state.lastPrepare = undefined;
@@ -441,25 +477,23 @@ export async function readDashboardContext(state: RuntimeState): Promise<Dashboa
   generation?.observe(chatId, chat);
   const identity = chatIdentityFields(characterIndex, character, chatIndex, chat);
   let installed = pocketSlotEnabled(chat);
-  const enabled = isChatMemoryEnabled(state.settings, chatId, identity.characterId);
-  if (rawChat?.id && risuai.setChatToIndex && !state.mainRequest?.preparing && !state.activeModelRequest
-    && (!slotWriteConfirmed(rawChat, chatId, enabled) || (enabled && !hasRecentPocketSlot(rawChat)))) {
-    try { installed = await syncCurrentPocketSlot(state, chatId, identity.characterId); }
-    catch { addLog(state.logs, "warn", "Could not reconcile the active chat's memory slot"); }
-    await assertHostSelection(characterIndex, chatIndex);
-  }
   const characterName = String(character?.name ?? "Character");
   const messages = Array.isArray(chat.message) ? chat.message : [];
-  const allBefore = messages.reduce((last: number, message: any, index: number) => message?.disabled === "allBefore" ? index : last, -1);
-  const messageVisibility = messages.map((message: any, ordinal: number) => ({
+  let visibility: DashboardContext["messageVisibility"];
+  const readVisibility = () => {
+    const allBefore = messages.reduce((last: number, message: any, index: number) => message?.disabled === "allBefore" ? index : last, -1);
+    visibility ??= messages.map((message: any, ordinal: number) => ({
     id: String(message?.chatId ?? message?.id ?? `${chatId}:${ordinal}`), ordinal,
     visibility: hostVisibility(messages, ordinal, allBefore), role: messageRole(message),
   }));
+    return visibility!;
+  };
   const scopeKey = serverScopeKey(state.settings, chatId);
   const context: DashboardContext = {
     pocketSlotEnabled: installed,
     ...identity, chatId, characterName, hostIdentity: !chat.id ? { kind: 'position', listFingerprint: '' } : undefined,
     identityHints: { userPersonaName: resolveUserPersonaName(database, chat), hostCharacterName: characterName, recentSpeakerNames: [], cachedPerspectives: [] },
+    storyNow: currentStatusClock(state, chatId, chat),
     narrationViewpoint: state.settings.narrationViewpoint[chatId] || undefined,
     profile: resolveChatSetting(state.settings, "profiles", chatId),
     includeUserMessages: resolveChatSetting(state.settings, "includeUserMessages", chatId),
@@ -471,21 +505,26 @@ export async function readDashboardContext(state: RuntimeState): Promise<Dashboa
     extractionGroupTurns: resolveChatSetting(state.settings, "extractionGroupTurns", chatId),
     memoryLanguage: resolveChatSetting(state.settings, "memoryLanguages", chatId),
     memoryLanguageSource: Object.hasOwn(state.settings.memoryLanguages, chatId) ? "chat" : "default",
-    sourceMessageCount: messages.length, sourceActiveMessageCount: messageVisibility.filter((item: any) => item.visibility === "active").length,
-    sourceMessageTimes: messages.flatMap((message: any, ordinal: number) => typeof message?.time === "number" && Number.isFinite(message.time) && message.time > 0
-      ? [{ id: String(message.chatId ?? message.id ?? `${chatId}:${ordinal}`), ordinal, time: message.time }] : []),
-    messageVisibility, serverInstanceId: state.settings.serverInstances[state.settings.serverUrl.replace(/\/$/, "")],
+    sourceMessageCount: messages.length,
+    get sourceActiveMessageCount() { return readVisibility().filter(item => item.visibility === "active").length; },
+    get sourceMessageTimes() { return messages.flatMap((message: any, ordinal: number) => typeof message?.time === "number" && Number.isFinite(message.time) && message.time > 0
+      ? [{ id: String(message.chatId ?? message.id ?? `${chatId}:${ordinal}`), ordinal, time: message.time }] : []); },
+    get messageVisibility() { return readVisibility(); }, serverInstanceId: state.settings.serverInstances[state.settings.serverUrl.replace(/\/$/, "")],
     backfillApproved: scopeKey ? state.settings.backfillApproved[scopeKey] === true : false, postExtractionReview: state.settings.postExtractionReview,
   };
   // Preserve a full source snapshot for source-dependent actions until they explicitly refresh it.
-  state.current = state.current?.chatId === chatId && "snapshot" in state.current ? { ...state.current, ...context } : context;
+  if (state.current?.chatId === chatId && "snapshot" in state.current) {
+    state.current = Object.defineProperties(Object.create(Object.getPrototypeOf(state.current),Object.getOwnPropertyDescriptors(state.current)), Object.getOwnPropertyDescriptors(context));
+  } else state.current = context;
+  scheduleStatusClock(state, character, chat, chatId);
+  reconcilePocketSlotAfterIdentity(state, rawChat, chatId, context.characterId);
   state.refreshStatusWidget?.();
   return context;
 }
 
-export async function readOptionalDashboardContext(state: RuntimeState): Promise<{ context?: DashboardContext | CurrentContext; error?: string }> {
+export async function readOptionalDashboardContext(state: RuntimeState, onIdentity?: (chatId: string) => void): Promise<{ context?: DashboardContext | CurrentContext; error?: string }> {
   const previous = state.current;
-  try { return { context: await readDashboardContext(state) }; }
+  try { return { context: await readDashboardContext(state, onIdentity) }; }
   catch (error) {
     if (isNoActiveChatError(error) && state.current === previous && await risuai.getCurrentCharacterIndex().catch(() => 0) < 0) state.current = undefined;
     state.refreshStatusWidget?.();
@@ -495,7 +534,7 @@ export async function readOptionalDashboardContext(state: RuntimeState): Promise
 
 /** Complete, stable IDs only: absent metadata must never imply host deletion. */
 export async function readCurrentChatPresence(): Promise<{ chatId: string; chatTitle?: string; inventory?: { characterId: string; chatIds: string[] } }> {
-  const { character, chatId, chat, chatIndex, characterIndex } = await readCurrentChatIdentity();
+  const { character, chatId, chat, chatIndex, characterIndex } = await readCurrentChatIdentity(true, undefined, false);
   const {chatTitle} = chatIdentityFields(characterIndex,character,chatIndex,chat);
   const characterId = character.chaId ?? character.id;
   const chats = character.chats;
@@ -605,6 +644,7 @@ export async function readOptionalCurrentContext(
 export async function readCurrentContext(
   state: RuntimeState,
   options: {
+    backgroundStatusClock?: boolean;
     snapshotMode?: "auto" | "full" | "tail"; timings?: ContextReadTimings;
     hostSnapshot?: HostChatSnapshot; sourceInputs?: ReturnType<typeof readMessageSourceInputs>;
     sourceReceipt?: ReturnType<typeof cachedSourceReceipt>; metadata?: Awaited<ReturnType<typeof readContextMetadata>>;
@@ -625,6 +665,7 @@ export async function readCurrentContext(
   // The injection caller will confirm this snapshot at its delivery boundary.
   const { characterIndex, character, chatIndex, chat, chatId } = options.hostSnapshot ?? await readCurrentChatIdentity();
   if (timing) timing.hostChatReadMs += performance.now() - hostReadStartedAt;
+  if (options.backgroundStatusClock) scheduleStatusClock(state, character, chat, chatId, true);
   const sourceHead = chatId === receiptChatId ? receipt : undefined;
   assertCompleteHostChat(chat);
   const descriptor = character?.chats?.[chatIndex];
@@ -748,6 +789,7 @@ export async function readCurrentContext(
     chatTitles,
     characterId,
     characterName,
+    storyNow: currentStatusClock(state, chatId, chat),
     narrationViewpoint: state.settings.narrationViewpoint[chatId] || undefined,
     identityHints: { userPersonaName, hostCharacterName: characterName, recentSpeakerNames, cachedPerspectives: [] },
     chat,
@@ -814,6 +856,7 @@ export function makePrepareRequest(
     profile: context.profile,
     includeUserMessages: context.includeUserMessages,
     memoryOnlyInjection: context.memoryOnlyInjection ?? false,
+    storyNow: context.storyNow,
     upcomingOccasions: context.upcomingOccasions ?? true,
     pairProgress: context.pairProgress ?? false,
     extractionGroupTurns: context.extractionGroupTurns,

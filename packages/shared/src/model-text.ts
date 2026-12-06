@@ -1,6 +1,20 @@
 /** Known Risu image markup, not a classifier for narrative content. */
 const markupTokens = /<!--[\s\S]*?-->|<\/?([a-z][\w:-]*)(?=[\s/>=])(?:"[^"]*"|'[^']*'|[^'"<>])*>/gi;
 
+/** Paired hidden thought blocks (both singular <Thought> and plural <thoughts>). */
+export const THOUGHT_BLOCK_PATTERN = /<(thoughts?)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
+
+export function thoughtBlockRanges(text: string): Array<{ start: number; end: number }> {
+  return [...text.matchAll(THOUGHT_BLOCK_PATTERN)].map((match) => ({
+    start: match.index!,
+    end: match.index! + match[0].length,
+  }));
+}
+
+export function stripThoughtBlocksText(text: string): string {
+  return text.replace(THOUGHT_BLOCK_PATTERN, "");
+}
+
 /** Image-only protocol regions. Offsets always refer to the unchanged source. */
 export function modelImageRanges(text: string): Array<{ start: number; end: number }> {
   const ranges: Array<{ start: number; end: number }> = [];
@@ -51,6 +65,30 @@ export function stripModelImageTags(text: string): string {
   }
   parts.push(text.slice(cursor));
   return parts.join("");
+}
+
+/** Clean presentation-only image/asset tags and hidden thought blocks for model-facing source excerpts. */
+export function cleanModelSourceText(value: string): string {
+  let text = stripThoughtBlocksText(value.replace(/\r\n/g, "\n"));
+  const ranges = modelImageRanges(text);
+  for (const range of ranges.reverse()) {
+    let start = range.start;
+    let end = range.end;
+    const lineStart = text.lastIndexOf("\n", start - 1) + 1;
+    const nextLine = text.indexOf("\n", end);
+    const lineEnd = nextLine < 0 ? text.length : nextLine;
+    if (/^[ \t]*$/.test(text.slice(lineStart, start)) && /^[ \t]*$/.test(text.slice(end, lineEnd))) {
+      start = lineStart;
+      end = nextLine < 0 ? lineEnd : nextLine + 1;
+    } else if (/[ \t]$/.test(text.slice(0, start)) && /^[ \t]/.test(text.slice(end))) {
+      end += text.slice(end).match(/^[ \t]+/)![0].length;
+    } else if (/[\p{L}\p{N}]$/u.test(text.slice(0, start)) && /^[\p{L}\p{N}]/u.test(text.slice(end))) {
+      text = text.slice(0, start) + " " + text.slice(end);
+      continue;
+    }
+    text = text.slice(0, start) + text.slice(end);
+  }
+  return text.replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 /** Keep JSON escaping valid when a prompt contains a serialized transcript. */

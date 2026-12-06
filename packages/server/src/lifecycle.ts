@@ -1,3 +1,4 @@
+import { unpackCompressedMemory } from "./memory-compression.js";
 import { assertChatUnlocked, upgradeLockSql } from './upgrade-lock.js';
 import { matchesCapturedYumiDisplay } from './lineage-matching.js';
 import { chatUpgradeLock } from './upgrade-lock.js';
@@ -143,6 +144,10 @@ function invalidateDerived(
       directPromiseIds.forEach(id => invalidatedSupports.add(`promises:${id}`));
     }
   }
+  // Release unaffected siblings before invalidating a changed source and all its derived cards.
+  const compressed = db.prepare(`SELECT DISTINCT ep.memory_id FROM evidence_spans s JOIN episodes ep ON ep.memory_id=s.memory_id
+    WHERE s.chat_id=? AND s.message_id=? AND ep.resolution='compression' AND ep.status='capsuled'`).all(chatId,messageId) as {memory_id:string}[];
+  for (const shell of compressed) unpackCompressedMemory(db,chatId,shell.memory_id);
   const memories = db.prepare(`SELECT DISTINCT memory_id FROM evidence_spans WHERE chat_id=? AND message_id=? AND memory_id IS NOT NULL`)
     .all(chatId, messageId) as Array<{ memory_id: string }>;
   if (memories.length === 0) return;

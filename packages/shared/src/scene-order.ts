@@ -7,6 +7,8 @@ import { parseStoryTime } from "./story-time.js";
  * Pass the full context when ordering a filtered view so S# stays consistent.
  */
 export function orderStoryMemories<T>(memories: T[], context: readonly any[] = memories): T[] {
+  if (memories.length && memories.every((memory:any)=>Number.isFinite(memory?.dashboardOrder))) return [...memories].sort((left:any,right:any)=>left.dashboardOrder-right.dashboardOrder);
+  if (memories.length && memories.every((memory:any)=>Number.isFinite(memory?.sceneNumber))) return [...memories].sort((left:any,right:any)=>left.sceneNumber-right.sceneNumber);
   const number = (value: unknown): number => value == null || value === "" || !Number.isFinite(Number(value)) ? Number.MAX_SAFE_INTEGER : Number(value);
   const describe = (memory: any) => {
     const raw = String(memory?.story_time ?? memory?.storyTime ?? "").trim();
@@ -45,5 +47,6 @@ export const storyScenes = (memories: any[]): any[] => orderStoryMemories(memori
 
 /** Chronological scene numbers (S#n), stable across screens. */
 export function sceneNumbers(memories: any[]): Map<string, number> {
+  if(memories.some(memory=>Object.hasOwn(memory,"sceneNumber"))) return new Map(memories.filter(memory=>memory.sceneNumber != null).map(memory=>[String(memory.id),Number(memory.sceneNumber)]));
   return new Map(storyScenes(memories).map((memory, index) => [String(memory.id), index + 1]));
 }

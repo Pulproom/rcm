@@ -1104,7 +1104,8 @@ export function lexicalCandidates(db: RcmDatabase, chatId: string, signals: Sear
     try {
       const rows = db.prepare(`
         SELECT memory_id, title, content, participants, bm25(memory_fts) AS rank FROM memory_fts
-        WHERE memory_fts MATCH ? AND chat_id=? ORDER BY rank LIMIT 80
+        WHERE memory_fts MATCH ? AND chat_id=? AND EXISTS (SELECT 1 FROM memories m WHERE m.id=memory_fts.memory_id
+          AND m.active=1 AND ${searchableMemoryParentSql("m")}) ORDER BY rank LIMIT 80
       `).all(ftsQuery, chatId) as Array<{ memory_id: string; title: string; content: string; participants: string }>;
       const local = new Map<string, number>();
       const matches: LexicalSearchResult["views"][number]["matches"] = new Map();
@@ -1129,7 +1130,7 @@ export function lexicalCandidates(db: RcmDatabase, chatId: string, signals: Sear
       });
       const details = db.prepare(`SELECT detail_id AS id,memory_id,text,participants,locations,bm25(memory_detail_fts) AS rank FROM memory_detail_fts
         WHERE memory_detail_fts MATCH ? AND chat_id=?
-          AND detail_id IN (SELECT d.id FROM visible_memory_details d WHERE d.chat_id=? AND NOT ${recognitionDetailSql('d')})
+          AND detail_id IN (SELECT d.id FROM visible_memory_details d JOIN memories m ON m.id=d.memory_id WHERE d.chat_id=? AND d.active=1 AND m.active=1 AND ${searchableMemoryParentSql('m')} AND NOT ${recognitionDetailSql('d')})
         ORDER BY rank LIMIT 120`).all(ftsQuery, chatId, chatId) as Array<{ id: string; memory_id: string; text: string; participants: string; locations: string }>;
       details.forEach((row) => {
         const { score, matched } = coverage(`${row.text} ${row.participants} ${row.locations}`);

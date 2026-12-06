@@ -141,7 +141,7 @@ export async function inheritLineageSettings(state: RuntimeState, target: string
 }
 
 type LineageSetting = "chatEnabled" | "profiles" | "includeUserMessages" | "upcomingOccasions" | "pairProgress"
-  | "memoryOnlyInjection" | "extractionGroupTurns" | "memoryLanguages" | "memoryBudgets" | "narrationViewpoint";
+  | "memoryOnlyInjection" | "extractionGroupTurns" | "memoryLanguages" | "memoryBudgets" | "narrationViewpoint" | "statusClock";
 
 /** Stage explicit parent choices once; absent entries continue to follow common settings. */
 export function stageLineageSettings(state: RuntimeState, chatId: string, parentId: string) {
@@ -156,7 +156,7 @@ export function stageLineageSettings(state: RuntimeState, chatId: string, parent
     pending.push(() => { if (!Object.hasOwn(state.settings[key], chatId)) Object.assign(state.settings[key], { [chatId]: value }); });
   };
   for (const key of ["chatEnabled", "profiles", "includeUserMessages", "upcomingOccasions", "pairProgress", "memoryOnlyInjection",
-    "extractionGroupTurns", "memoryLanguages", "memoryBudgets", "narrationViewpoint"] as const) copy(key);
+    "extractionGroupTurns", "memoryLanguages", "memoryBudgets", "narrationViewpoint", "statusClock"] as const) copy(key);
   if (!applied) settings.lineageSettingsFrom = { ...settings.lineageSettingsFrom, [chatId]: parentId };
   return { settings, async commit(): Promise<void> {
     if (applied || state.settings.lineageSettingsFrom[chatId] === parentId) return;

@@ -1,4 +1,4 @@
-import { validateCanonicalTranslation } from '@rcm/shared';
+import { validateCanonicalTranslation, SceneMergeSynthesisSchema, type SceneMergeSynthesis } from '@rcm/shared';
 import { inspectCanonicalProse, normalizeAuxiliaryResponse } from "@rcm/shared";
 import { recordJobShapeNormalizations } from "./jobs.js";
 import { expandEventWritingFormat, extractionDraftSchema } from "@rcm/shared";
@@ -79,14 +79,52 @@ export function extractionSourcePdf(job: Pick<LeasedJob,'userPrompt'|'memoryLang
   if (!config.sourcePdf?.enabled || sourcePdfUnavailable(config) || !job.userPrompt) return;
   try {
     // Product-owned extraction envelope: header, then one JSON line; additive/continuation text follows.
-    const payload=JSON.parse(job.userPrompt.split('\n')[1] ?? 'null');
+    const preparedText=prepareAuxiliaryText(job.userPrompt);
+    const payload=JSON.parse(preparedText.split('\n')[1] ?? 'null');
     if (!Array.isArray(payload?.messages) || !payload.messages.length) return;
     const sourceText=JSON.stringify(payload.messages);
+    if (!preparedText.includes(sourceText)) return;
     const pdf=buildSourcePdf(sourceText, config.sourcePdf.fontPt);
     return {sourceText,part:{inlineData:{mimeType:'application/pdf',data:pdf.bytes.toString('base64')}},
       languageLine:`The attached PDF is the full \`messages\` array of this request, laid out as plain text; the \`messages\` field above is left empty only because its content is in the PDF. Long lines wrap at the page edge: a wrapped line continues the same string, so never treat a wrap as a line break in the source. Its language says nothing about the output: whatever language the source is written in, write every prose field in ${canonicalLanguageNames[job.memoryLanguage]}, exactly as the instructions require.`,
       metadata:{kind:'pdf',pages:pdf.pages,fontPt:pdf.fontPt}};
   } catch { console.warn('[RCM] SOURCE_PDF_BUILD_FAILED: using original text'); }
+}
+
+/** Encodes only the 2nd-call `sources` array into a clean plain-text CID PDF while keeping all structured ledger/draft JSON and UUIDs in text. */
+export function stateSourcesPdf(userPrompt: string | undefined, config: StoredServerLlmConfig): ExtractionSourcePdf | undefined {
+  if (!config.sourcePdf?.enabled || sourcePdfUnavailable(config) || !userPrompt) return;
+  try {
+    const preparedText=prepareAuxiliaryText(userPrompt);
+    const payload=JSON.parse(preparedText);
+    if (!Array.isArray(payload?.sources) || !payload.sources.length) return;
+    const sourceText=JSON.stringify(payload.sources);
+    if (!preparedText.includes(sourceText)) return;
+    const plain=payload.sources.map((msg:any)=>
+      `=== Message #${msg.number} (${msg.role}) ===\n`
+      +(Array.isArray(msg.units) ? msg.units.map((u:any)=>`[${u.ref}] ${u.text}`).join('\n') : ''),
+    ).join('\n\n');
+    const pdf=buildSourcePdf(plain, config.sourcePdf.fontPt);
+    return {sourceText,part:{inlineData:{mimeType:'application/pdf',data:pdf.bytes.toString('base64')}},
+      languageLine:'The attached PDF contains the full `sources` (CURRENT SOURCE) messages and unit refs `[s1]`, `[s2]`, ... laid out as plain text. The `sources` field in the JSON below is left empty (`[]`) only because its full content is in the attached PDF. Long lines wrap at the page edge: a wrapped line continues the same unit text, so never treat a wrap as a line break in the source. Cite unit refs like `s12` exactly as shown in brackets `[s12]` in the attached PDF, and cross-check all IDs against the structured text JSON below.',
+      metadata:{kind:'pdf',pages:pdf.pages,fontPt:pdf.fontPt}};
+  } catch { console.warn('[RCM] STATE_SOURCE_PDF_BUILD_FAILED: using original text'); }
+}
+
+/** Encodes the quiz `Scenes` block into a CID PDF while keeping the Korean output reminder in text right after it. */
+export function quizSourcePdf(userPrompt: string | undefined, config: StoredServerLlmConfig): ExtractionSourcePdf | undefined {
+  if (!config.sourcePdf?.enabled || sourcePdfUnavailable(config) || !userPrompt) return;
+  try {
+    const preparedText=prepareAuxiliaryText(userPrompt);
+    const marker='\n\n[출력 언어 지시]';
+    const splitAt=preparedText.lastIndexOf(marker);
+    const sourceText=splitAt > 0 ? preparedText.slice(0, splitAt) : preparedText;
+    if (!sourceText.trim()) return;
+    const pdf=buildSourcePdf(sourceText, config.sourcePdf.fontPt);
+    return {sourceText,part:{inlineData:{mimeType:'application/pdf',data:pdf.bytes.toString('base64')}},
+      languageLine:'The attached PDF contains the full `Scenes` input laid out as plain text; the placeholder `[]` below stands in for it. Long lines wrap at the page edge: a wrapped line continues the same string. Read every scene, detail, dialogue, and source excerpt from the attached PDF. Regardless of the source language in the PDF, write every question, option, and explanation in natural Korean (해요체); keep only proper names and the optional quote field in the source wording.',
+      metadata:{kind:'pdf',pages:pdf.pages,fontPt:pdf.fontPt}};
+  } catch { console.warn('[RCM] QUIZ_SOURCE_PDF_BUILD_FAILED: using original text'); }
 }
 const CONFIG_KEY = "server_llm_config";
 const providers: ServerLlmProvider[] = ["gemini_api", "vertex", "llm_gateway", "openai_compatible", "vercel", "ollama_cloud", "copilot"];
@@ -1217,10 +1255,11 @@ export async function reconcileWithServerLlm(
   const sourceMessages = [{ role: "system" as const, content: prompts.systemPrompt + (accessRepair ? `\nAlso complete the independent source-access task. Keep decisions and sourceAccessCorrections as separate fields in the same JSON object.\n${accessRepair.plan.systemPrompt}` : "") },
     { role: "user" as const, content: accessRepair ? JSON.stringify({ ledger: JSON.parse(prompts.userPrompt), sourceAccess: JSON.parse(accessRepair.plan.userPrompt) }) : prompts.userPrompt }];
   const purpose = accessRepair ? "reconciliation_repair" : "reconciliation";
+  const pdf = prompts.stateExtraction ? stateSourcesPdf(prompts.userPrompt, store.config) : undefined;
   const stops = new Map<string, boolean>();
   const call = async (messages: Array<{ role: "system" | "user" | "assistant"; content: string }>, label: ServerLlmPurpose, repairReason?: string) => {
     let normalStop = false;
-    const output = await callProvider(store, jobId, messages, signal, label, prompts.stateExtraction ? value => { normalStop = value; } : undefined, repairReason);
+    const output = await callProvider(store, jobId, messages, signal, label, prompts.stateExtraction ? value => { normalStop = value; } : undefined, repairReason, pdf);
     stops.set(output, normalStop);
     return output;
   };
@@ -1380,14 +1419,45 @@ export async function consolidateStorySpineWithServerLlm(store: ServerLlmStore, 
 }
 
 
+export async function synthesizeMergedSceneWithServerLlm(
+  store: ServerLlmStore,
+  input: { systemPrompt: string; userPrompt: string },
+  signal: AbortSignal,
+  schema = SceneMergeSynthesisSchema,
+): Promise<SceneMergeSynthesis> {
+  const config = store.config;
+  const apiKey = store.apiKey;
+  if (config.engine !== "server" || !apiKey) {
+    throw Object.assign(new Error("서버 보조 모델이 연결되어 있어야 장면을 합칠 수 있어요."), { code: "SERVER_LLM_UNAVAILABLE", status: 503 });
+  }
+  const messages = withAuxiliaryStoryFraming(
+    [
+      { role: "system" as const, content: input.systemPrompt },
+      { role: "user" as const, content: input.userPrompt },
+    ],
+    config.relaxAuxiliaryCensorship === true,
+  ).map((message) => ({ ...message, content: prepareAuxiliaryText(message.content) }));
+  const measurement = measureAuxiliaryPrompt(messages, estimateTokens, config);
+  if (!measurement.fits) {
+    throw Object.assign(new Error(`AUXILIARY_INPUT_BUDGET_EXCEEDED: ${auxiliaryInputBudgetMessage(measurement.maxInputTokens)}`), { status: 400 });
+  }
+  const limit = Math.max(1024, Math.min(4096, config.maxOutputTokens));
+  const result = await requestStructuredProvider(store, config, apiKey, messages, signal, limit, undefined, "json", true);
+  assertProviderOutputAllowed(result.finishReason, result.refusal);
+  const completed = ensureCompleteOutput(result.content, result.finishReason, false);
+  const parsed = parseStructuredModelJson(completed, { normalStop: String(result.finishReason ?? "").trim().toUpperCase() === "STOP" });
+  return schema.parse(parsed.value);
+}
+
 export async function quizWithServerLlm(store: ServerLlmStore, job: LeasedJob, signal: AbortSignal): Promise<unknown> {
   const messages = [{ role: "system" as const, content: job.systemPrompt ?? "" }, { role: "user" as const, content: job.userPrompt ?? "" }];
+  const pdf = quizSourcePdf(job.userPrompt, store.config);
   const validate = (output: string, purpose: ServerLlmPurpose) => validateQuizResult(parseServerJson(store, job.id, output, purpose), new Set(Object.keys(job.quiz?.refs ?? {})));
-  const first = await callProvider(store, job.id, messages, signal, "quiz");
+  const first = await callProvider(store, job.id, messages, signal, "quiz", undefined, undefined, pdf);
   try { return validate(first, "quiz"); }
   catch (error) {
-    const repaired = await callRepairProvider(() => callProvider(store, job.id, buildAuxiliaryRepairMessages({ originalMessages: messages, invalidOutput: first, validationError: error, request: { kind: "quiz" } }), signal, "quiz_repair"));
-    return validateStructuredRepairOrRegenerate({ original: first, repaired, purpose: "quiz", regenerate: () => callProvider(store, job.id, messages, signal, "quiz"),
+    const repaired = await callRepairProvider(() => callProvider(store, job.id, buildAuxiliaryRepairMessages({ originalMessages: messages, invalidOutput: first, validationError: error, request: { kind: "quiz" } }), signal, "quiz_repair", undefined, undefined, pdf));
+    return validateStructuredRepairOrRegenerate({ original: first, repaired, purpose: "quiz", regenerate: () => callProvider(store, job.id, messages, signal, "quiz", undefined, undefined, pdf),
       validate: (output, phase) => validate(output, phase === "repair" ? "quiz_repair" : "quiz") });
   }
 }

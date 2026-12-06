@@ -287,8 +287,8 @@ ${addition ? "" : `  - Any other commitment in priorLedger: copy its id into pro
 `}${addition ? "  - Keep conditions, exceptions, cancellation triggers, time limits and the party who may refuse, in content and in the evidence that supports them." : "  - Keep conditions, exceptions, cancellation triggers, time limits and the party who may refuse, in content or amendment and in the evidence that supports them."} Never turn a conditional commitment into an unconditional one by dropping a clause.
 
 ${addition ? "" : `Changes and endings of saved records:
-- When the source changes a fact or belief in priorLedger, record the new current value ("X now lives in ...", "X's injury has healed") with action "supersede".
-- When the source ends a fact or belief with no new value, record an observation stating that it no longer holds ("X no longer ...") with action "end".
+- When the source replaces a fact or belief in priorLedger with a new continuing value ("X now lives in ..."), record the new current value with action "supersede".
+- When the source resolves, heals, lifts, completes, abandons or otherwise ends a saved fact or belief with no new continuing value ("X no longer ..."), use action "end". Never use "supersede" to write an ended/negative summary ("X's injury has healed", "X no longer ...", "X completed ...") as an active state.
 - A supplied promise changes only through its promise event (above).
 - Revealing, confessing, discovering or learning is an event. It comes with recognition or belief updates when supported. If it ends active concealment, END that secret through its action; do not create a new condition that only describes the reveal.
 
@@ -653,8 +653,8 @@ Linking each record to its details:
 - Write each record once; do not add a second copy without support.
 
 Changes and endings of saved records:
-- When the source changes a fact or belief in priorLedger, record the new current value ("X now lives in …", "X's injury has healed") with action "supersede".
-- When the source ends a fact or belief with no new value, record an observation stating that it no longer holds ("X no longer …") with action "end".
+- When the source replaces a fact or belief in priorLedger with a new continuing value ("X now lives in …"), record the new current value with action "supersede".
+- When the source resolves, heals, lifts, completes, abandons or otherwise ends a saved fact or belief with no new continuing value ("X no longer …"), use action "end". Never use "supersede" to write an ended/negative summary ("X's injury has healed", "X no longer …", "X completed …") as an active state.
 - A supplied promise changes only through its promise event (above).
 - Revealing, confessing, discovering or learning is an event. It comes with recognition or belief updates when supported. If it ends active concealment, END that secret; do not create a new condition that only describes the reveal.
 
@@ -885,14 +885,15 @@ Who knows a record:
 - Write each record once; do not add a second copy of a record you already wrote.
 
 Changes and endings of saved records:
-- When the source changes a saved fact or belief, record the new value with action "supersede". When a saved fact or belief stops holding with no new value, record that it no longer holds with action "end". A saved promise changes only through its promise event.
+- When the source replaces a saved fact or belief with a new continuing state ("X lives in B", "X now holds a different duty"), record that new current value with action "supersede".
+- When a saved fact or belief stops holding with no new continuing value — e.g. an injury or illness heals, a restriction/arrangement/surveillance is lifted, a goal is achieved or abandoned, an item is returned or lost, or concealment ends — close it with action "end" ("X no longer …"). Never use "supersede" to rewrite an ended record into a completion/closure summary ("X's injury has healed", "X no longer …", "X completed …", "the restriction is lifted") and leave it active. A saved promise changes only through its promise event.
 - Revealing, confessing, discovering or learning is an event. When it ends active concealment, end that secret. When a believer learns that a saved belief of theirs is wrong, supersede it with what they now know (stance "knows"), or end it when nothing replaces it. When someone new learns a saved condition or secret, reinforce it with the complete knowers. A belief the source does not show being corrected stays.
 
 Comparing with priorLedger (world_fact and character_belief; a promise has no action, its event sets the status):
 - create: a new item with no saved counterpart. coexist: a new belief beside saved beliefs of the same believer and subject; a different belief about the same subject coexists.
 - reinforce: the source confirms a saved record's current value, or shows someone new learning it.
-- supersede: the new value replaces a saved fact or belief. For a belief, only when the source shows the believer giving up the earlier belief. For a goal, only when the source establishes a new aim in its place; steps, plans or progress toward the aim leave it open.
-- end: a saved fact or belief stops being true, with no new value.
+- supersede: replaces a saved fact or belief with a new continuing value that still holds when the source ends. Never use supersede to record that a saved condition, goal or secret healed, finished, lifted, was abandoned or no longer holds (use end instead). For a belief, only when the source shows the believer giving up the earlier belief. For a goal, only when the source establishes a new aim in its place; steps, plans or progress toward the aim leave it open.
+- end: closes a saved fact or belief that stopped holding, resolved, healed, was achieved/abandoned, or was lifted, with no new continuing value replacing it.
 - dispute: the source contradicts a saved record without settling it.
 - create and coexist have empty targetIds; reinforce, supersede, end and dispute need targetIds from priorLedger with the same subject, property and direction. If the right target is not supplied, do not guess an id.
 - Silence, elapsed time, a passed deadline or a scheduled end never proves that a saved record changed or ended. Do not decide an outcome that happens off-screen.

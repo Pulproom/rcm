@@ -1,9 +1,9 @@
 import { renderProgress } from "./pair-progress.js";
-import { latestStoryTime, calculateOccasions, occasionOffsetLabel } from "@rcm/shared";
+import { currentStoryTime as storyToday, calculateOccasions, occasionOffsetLabel } from "@rcm/shared";
 import { formatStoryTime, RelationshipProjectionItemSchema } from "@rcm/shared";
 import type { SocialKnowledgeApiItem } from "../api-client.js";
 import type { DashboardData } from "../dashboard.js";
-import { displayText } from "../translation.js";
+import { displayText, translatedSearchText } from "../translation.js";
 import type { TranslationDisplay } from "../types.js";
 import { anniversaryDayOffset, buildAnniversaries, daysSinceFirstMet, earliestFirstMetStoryTime } from "./diary.js";
 import { birthdayPeople } from "./birthdays.js";
@@ -206,10 +206,10 @@ const renderEmotions = (data: DashboardData, directions: readonly Direction[], o
 
 /** The all-scenes count is shared with list cells and the detail hero. */
 export const pairSceneCount = (data: DashboardData, pair: PairSummary): number =>
-  buildSceneLog(data, pair, "all").reduce((sum, day) => sum + day.scenes.length, 0);
+  data.pairSceneCounts?.[pair.key] ?? buildSceneLog(data, pair, "all").reduce((sum, day) => sum + day.scenes.length, 0);
 
-export const pairOpenPromises = (data: DashboardData, pair: PairSummary): DashboardData["promises"] =>
-  (data.promises ?? []).filter((item: any) => item.status === "open" && pairKey(String(item.promisor), String(item.promisee)) === pair.key);
+import { pairOpenPromises } from "@rcm/shared";
+export { pairOpenPromises } from "@rcm/shared";
 
 /** A promise as an app row: what was promised, then who → whom as small avatars, 예정 and its scene. Shared by the pair and person sheets. */
 export function appPromiseRow(item: any, copy: (text: string, key: string) => string, sceneAt: (target: unknown) => { label: string } | null, accessEditing?: string): string {
@@ -224,17 +224,18 @@ export function appListCard(rows: string[], key: string, limit = 3): string {
 }
 
 export function renderRelationshipRow(pair: PairSummary, scenes: number, selectedKey = "", search = "", options: { translations?: ReadonlyMap<string, string>; display?: TranslationDisplay } = {}): string {
-  const translated = options.translations?.get(relationshipLabelTranslationKey(pair));
-  const label = pair.label ? displayText(pair.label, translated, options.display ?? "en") : "";
+  const key = relationshipLabelTranslationKey(pair);
+  const label = pair.label ? displayText(pair.label, options.translations?.get(key), options.display ?? "en") : "";
+  const baseSearch = search || [pair.a, pair.b, pair.label].filter(Boolean).join(" ");
   return contactRow({ names: [pair.a, pair.b], titleHtml: `${nameHtml(pair.a)} &amp; ${nameHtml(pair.b)}`,
     secondary: "", secondaryHtml: [label, `${scenes}장면`].filter(Boolean).join(" · "), action: "open-relationship",
-    data: { key: pair.key, search: [search || [pair.a, pair.b, pair.label].filter(Boolean).join(" "), translated].filter(Boolean).join(" ") }, current: pair.key === selectedKey, kind: "relationship" });
+    data: { key: pair.key, search: options.translations ? translatedSearchText(baseSearch, key, options.translations) : baseSearch }, current: pair.key === selectedKey, kind: "relationship" });
 }
 
 export function renderPairDetail(data: DashboardData, pair: PairSummary, options: PairDetailRenderOptions): string {
   const anniversaries = buildAnniversaries(data, pair, data.viewPreferences?.hiddenAnniversaries ?? []);
   const firstMet = earliestFirstMetStoryTime(anniversaries);
-  const days = daysSinceFirstMet(anniversaries, latestStoryTime(data));
+  const days = daysSinceFirstMet(anniversaries, storyToday(data));
   const persona = normalizeName(data.personaEntity);
   const [lead, other] = persona && normalizeName(pair.b) === persona ? [pair.b, pair.a] : [pair.a, pair.b];
   const directions = [
@@ -341,7 +342,7 @@ export function renderPairDetail(data: DashboardData, pair: PairSummary, options
   const promiseList = promises.map((item: any) => appPromiseRow(item, options.copy, sceneAt, options.accessEditing));
   const promiseCard = promises.length ? `<section class="psec"><h2 class="sec">약속 <span class="n">${promises.length}</span></h2>${appListCard(promiseList, `pair-promises:${pair.key}`)}</section>` : "";
 
-  const currentStoryTime = latestStoryTime(data);
+  const currentStoryTime = storyToday(data);
   const next = calculateOccasions({ asOf: currentStoryTime, memories: data.memories.map((memory: any) => ({ ...memory,
     landmarkKinds: (memory.landmarkKinds ?? []).filter((mark: any) => mark.pair && pairKey(...mark.pair as [string, string]) === pair.key) })),
     hidden: data.viewPreferences?.hiddenAnniversaries,

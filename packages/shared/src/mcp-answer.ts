@@ -1,4 +1,5 @@
 import { escapeMemoryText as escape, escapeMemoryAttribute } from "./memory-escaping.js";
+import { cleanModelSourceText } from "./model-text.js";
 import { memoryGuidanceBlock, memoryAccessLabel, memoryEvidenceLabel, sameMemoryLabels } from "./memory-presentation.js";
 import { projectMemoryScene, renderMemoryScene } from "./memory-scene.js";
 import { narrationLine } from "./knowledge-scope.js";
@@ -125,11 +126,14 @@ function renderRecord(record: McpEvidence[], index: number, reference: (id: stri
   // Admission stays relevance-first; only exact source display follows story order.
   quotes.sort((a,b) => (a[mcpSourcePresentation]?.ordinal ?? 0) - (b[mcpSourcePresentation]?.ordinal ?? 0)
     || (range(a)?.start ?? 0) - (range(b)?.start ?? 0));
-  const source = quotes.length ? `Source (exact text; narration does not show who knew it):\n${quotes.map((entry,index) => {
-    const previous=index?range(quotes[index-1]!):undefined, current=range(entry);
-    const gap=previous && current && (previous.messageId!==current.messageId
-      || (entry[mcpSourcePresentation]?.hasVisibleTextBetween?.(previous.end,current.start) ?? current.start>previous.end));
-    return `${index ? gap ? "\n\n[…]\n\n" : "\n\n" : ""}${escape(entry.text)}`;
+  const visibleQuotes = quotes
+    .map(entry => ({ entry, cleaned: cleanModelSourceText(entry.text) }))
+    .filter(item => item.cleaned.length > 0);
+  const source = visibleQuotes.length ? `Source (exact text; narration does not show who knew it):\n${visibleQuotes.map(({ entry, cleaned }, index) => {
+    const previous = index ? range(visibleQuotes[index - 1]!.entry) : undefined, current = range(entry);
+    const gap = previous && current && (previous.messageId !== current.messageId
+      || (entry[mcpSourcePresentation]?.hasVisibleTextBetween?.(previous.end, current.start) ?? current.start > previous.end));
+    return `${index ? gap ? "\n\n[…]\n\n" : "\n\n" : ""}${escape(cleaned)}`;
   }).join("")}` : "";
   if (card) {
     const item = {...card.item,
@@ -165,6 +169,7 @@ function renderRecord(record: McpEvidence[], index: number, reference: (id: stri
     const content = entry.kind === "dialogue" ? `${entry.speaker ? `${escape(entry.speaker)}: ` : ""}“${escape(entry.text)}”` : escape(entry.text);
     return `${entry.kind === "dialogue" ? "" : "- "}${access}${qualifier}${content}${timing}${suffix}`;
   });
+  if (!facts.length && !source) return "";
   const heading = first.atomKey.startsWith("state:") ? "State" : first.memoryId ? `Record ${index + 1}` : first.kind === "quote" ? "Source excerpt" : first.context ?? `Record ${index + 1}`;
   // Exact passages never inherit scene metadata and their text is left intact.
   return [`${heading}${isState && accessLabel ? ` [${escape(accessLabel.replace(/^Known by/,"known by").replace(/^No character knows/,"no character knows"))}]` : ""}${ref ? ` [ref=${escape(ref)}]` : ""}`, header, lines.join("\n"), source].filter(Boolean).join("\n");
@@ -198,10 +203,11 @@ export function renderMcpAnswer(answers: McpQuestionAnswer[], reference: (id: st
       // A citation with no expandable record disappears with its leading space.
       return refs.length ? ` ${[...new Set(refs)].join(" ")}` : "";
     }).trim();
-    const body = [synthesized ? `Memory answer\n${escape(synthesized)}` : "", ...[...records.values()].map((record, index) => `<record>\n${renderRecord(record, index, reference,
-      options?.cards.find(card => card.memoryId === record[0]?.memoryId),options?.viewpoint)}\n</record>`)].filter(Boolean).join("\n\n");
+    const renderedRecords = [...records.values()].map((record, index) => renderRecord(record, index, reference,
+      options?.cards.find(card => card.memoryId === record[0]?.memoryId), options?.viewpoint)).filter(Boolean);
+    const body = [synthesized ? `Memory answer\n${escape(synthesized)}` : "", ...renderedRecords.map(rendered => `<record>\n${rendered}\n</record>`)].filter(Boolean).join("\n\n");
     const status = answer.searchUnavailable ? "The lookup was incomplete. These records may leave out relevant past events."
-      : !entries.length && !synthesized ? answer.alreadyPresent || answer.evidence.length || answer.alreadyProvidedEvidence?.length
+      : !renderedRecords.length && !synthesized ? (answer.alreadyPresent || (answer.alreadyProvidedEvidence?.length ?? 0) > 0 || (answer.evidence.length > 0 && entries.length === 0))
         ? "The relevant memory is already present in this turn. No new details were retrieved."
         : "No matching memory was found. This does not mean it never happened." : "";
     return `${answers.length > 1 ? `Question: ${escape(answer.question)}\n` : ""}${[body, status].filter(Boolean).join("\n")}`;

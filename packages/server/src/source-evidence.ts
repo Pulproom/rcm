@@ -1,4 +1,4 @@
-import { escapeMemoryText, escapeMemoryAttribute as xml } from "@rcm/shared";
+import { cleanModelSourceText, escapeMemoryText, escapeMemoryAttribute as xml } from "@rcm/shared";
 import { sourceTurnMembership } from './turn-clock.js';
 import { NARRATOR_ARCHIVE_HOLDER, PENDING_ACCESS_HOLDER } from "./item-access.js";
 import type { RetrievalAudience } from "./retrieval.js";
@@ -97,8 +97,13 @@ export interface SourceEvidenceItem {
   startOffset?: number; endOffset?: number; ordinal: number; holders: string[]; score: number;
 }
 export function renderSourceEvidence(items: SourceEvidenceItem[]): string {
-  if (!items.length) return "";
-  return `<source_evidence>${items.map((item) => `<source_excerpt${item.holders.length ? ` known_by="${xml(item.holders.join(", "))}"` : ' narrator_only="true"'}${item.speaker ? ` speaker="${xml(item.speaker)}"` : ""} basis="${memoryEvidenceKind(item.epistemic)}">${escapeMemoryText(item.quote)}</source_excerpt>`).join("\n")}</source_evidence>`;
+  const rendered = items.flatMap((item) => {
+    const cleaned = cleanModelSourceText(item.quote);
+    if (!cleaned) return [];
+    return [`<source_excerpt${item.holders.length ? ` known_by="${xml(item.holders.join(", "))}"` : ' narrator_only="true"'}${item.speaker ? ` speaker="${xml(item.speaker)}"` : ""} basis="${memoryEvidenceKind(item.epistemic)}">${escapeMemoryText(cleaned)}</source_excerpt>`];
+  });
+  if (!rendered.length) return "";
+  return `<source_evidence>${rendered.join("\n")}</source_evidence>`;
 }
 export const sourceEvidenceAtomKey = (item: { id: string; quote: string }) => memoryAtomKey("source", item.id, item.quote);
 

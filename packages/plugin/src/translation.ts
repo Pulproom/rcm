@@ -1,3 +1,7 @@
+declare const __RCM_DISTRIBUTION__: boolean;
+import type { CachedTranslation, DashboardTranslations } from "@rcm/shared";
+import { recordDashboardTranslationLookup, recordDashboardTranslationWork } from "./dashboard/load-timing.js";
+import { memoryLocationTranslationRecords, withSceneTranslationContext, prepareTranslationSources, shownAsWritten, type TranslationSource, type TranslationRecord } from "@rcm/shared";
 import { SETTINGS_FAILURE_GUIDANCE, settingsFailureCode, settingsFailureMessage, auxiliaryUsageMetadata } from "@rcm/shared";
 import { risuModelSlot, runRisuModel } from "./worker.js";
 import { withAuxiliaryStoryFraming, planTranslation, translationSystemPrompt, validateTranslation, translationTimeoutMs, TranslationError, sanitizeDiagnosticText, prepareAuxiliaryText } from "@rcm/shared";
@@ -10,6 +14,126 @@ import { translationParts, splitTranslationBatch, untranslatedParts, TRANSLATION
 import { readCurrentChatReaderTranslations } from "./context.js";
 
 const chatTranslationGeneration = new Map<string, number>();
+const responseEpochs = new WeakMap<RuntimeState, number>();
+const responseStamps = new WeakMap<RuntimeState, WeakMap<object, {epoch:number;chatId:string;generation:number|undefined}>>();
+function responseStillCurrent(state:RuntimeState, bundle:DashboardTranslations):boolean {
+  const stamp=responseStamps.get(state)?.get(bundle);
+  return !stamp || stamp.epoch===(responseEpochs.get(state)??0) && stamp.generation===chatTranslationGeneration.get(stamp.chatId);
+}
+// Session cache uses the server's source-hash identity, never just the visible item ID.
+type CacheLookup = {
+  promise: Promise<void>;
+  resolve: () => void;
+  reject: (error: unknown) => void;
+};
+type ReaderCache = {
+  scope: string;
+  generation: number | undefined;
+  hits: Map<string, string>;
+  providers: Map<string, string>;
+  known: Set<string>;
+  pending: Map<string, CacheLookup>;
+  queued: Set<string>;
+  scheduled: boolean;
+  seeded: WeakSet<object>;
+};
+const readerCaches = new WeakMap<RuntimeState, ReaderCache>();
+function readerCache(state: RuntimeState, records: Pick<TranslationSource, 'serverInstanceId' | 'chatId'>[]) {
+  const scope = JSON.stringify([state.settings.serverUrl, records[0]?.serverInstanceId, records[0]?.chatId]);
+  const generation = chatTranslationGeneration.get(records[0]?.chatId ?? '');
+  let cache = readerCaches.get(state);
+  if (!cache || cache.scope !== scope || cache.generation !== generation) {
+    cache = { scope, generation, hits: new Map(), providers: new Map(), known: new Set(), pending: new Map(), queued: new Set(), scheduled: false, seeded: new WeakSet() };
+    readerCaches.set(state, cache);
+  }
+  return cache;
+}
+/** The envelope is scoped twice: by the request and by every source-hash key. */
+export function seedDashboardTranslations(state: RuntimeState, scope: Pick<TranslationSource, 'serverInstanceId' | 'chatId'>, bundle: DashboardTranslations): Map<string, string> {
+  if(!responseStillCurrent(state,bundle))return new Map();
+  let stamps=responseStamps.get(state);
+  if(!stamps)responseStamps.set(state,stamps=new WeakMap());
+  stamps.set(bundle,{epoch:responseEpochs.get(state)??0,chatId:scope.chatId,generation:chatTranslationGeneration.get(scope.chatId)});
+  const cache = readerCache(state, [scope]);
+  const inScope = (key: string) => { const fields = key.split('\u001f'); return fields.length === 7 && fields[0] === scope.serverInstanceId && fields[1] === scope.chatId && fields[6] === 'ko'; };
+  if (!cache.seeded.has(bundle)) {
+    cache.seeded.add(bundle);
+    for (const key of bundle.missingKeys)
+      if (inScope(key))
+        cache.known.add(key);
+    for (const row of bundle.items)
+      if (inScope(row.key)) {
+        cache.known.add(row.key);
+        cache.hits.set(row.key, row.translated);
+        if (row.provider)
+          cache.providers.set(row.key, row.provider);
+      }
+  }
+  return new Map(bundle.items.filter(row => inScope(row.key) && cache.hits.has(row.key)).map(row => [row.key.split('\u001f')[3]!, cache.hits.get(row.key)!]));
+}
+export function mergeDashboardTranslations(state:RuntimeState, previous: DashboardTranslations | undefined, next: DashboardTranslations | undefined): DashboardTranslations | undefined {
+  if (!next)
+    return previous;
+  if (!previous || !responseStillCurrent(state,previous))
+    return next;
+  const items = [...new Map([...previous.items, ...next.items].map(row => [row.key, row])).values()];
+  const hits = new Set(items.map(row => row.key));
+  return { items, missingKeys: [...new Set([...previous.missingKeys, ...next.missingKeys])].filter(key => !hits.has(key)) };
+}
+/** Gather independent visible groups before issuing parallel 500-key batches. */
+async function lookupUnknownTranslations(state: RuntimeState, cache: ReaderCache, prepared: Prepared[]): Promise<void> {
+  const pending: Promise<void>[] = [];
+  for (const item of prepared) {
+    if (shownAsWritten(item.source) || cache.known.has(item.key))
+      continue;
+    let lookup = cache.pending.get(item.key);
+    if (!lookup) {
+      let resolve!: () => void, reject!: (error: unknown) => void;
+      const promise = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
+      lookup = { promise, resolve, reject };
+      cache.pending.set(item.key, lookup);
+      cache.queued.add(item.key);
+    }
+    pending.push(lookup.promise);
+  }
+  if (cache.queued.size && !cache.scheduled) {
+    cache.scheduled = true;
+    setTimeout(() => {
+      cache.scheduled = false;
+      const keys = [...cache.queued];
+      cache.queued.clear();
+      for (let offset = 0; offset < keys.length; offset += 500) {
+        const batch = keys.slice(offset, offset + 500);
+        const endLookup = typeof __RCM_DISTRIBUTION__ === 'undefined' || !__RCM_DISTRIBUTION__ ? recordDashboardTranslationLookup(state) : undefined;
+        void clientFor(state).request<{
+          items: CachedTranslation[];
+        }>('/v1/translations/cache/lookup', { method: 'POST', body: JSON.stringify({ keys: batch }) }, 8000).then(result => {
+          for (const row of result.items) {
+            if (!batch.includes(row.key))
+              continue;
+            cache.hits.set(row.key, row.translated);
+            if (row.provider)
+              cache.providers.set(row.key, row.provider);
+          }
+          for (const key of batch) {
+            cache.known.add(key);
+            cache.pending.get(key)?.resolve();
+            cache.pending.delete(key);
+          }
+        }, error => {
+          for (const key of batch) {
+            cache.pending.get(key)?.reject(error);
+            cache.pending.delete(key);
+          }
+        }).finally(() => {
+          endLookup?.();
+        });
+      }
+    }, 0);
+  }
+  await Promise.all(pending);
+}
+
 export function invalidateChatTranslations(chatId: string): void {
   chatTranslationGeneration.set(chatId, (chatTranslationGeneration.get(chatId) ?? 0) + 1);
 }
@@ -40,61 +164,81 @@ const escapeDisplayText = (value: string): string => value
   .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
   .replaceAll('"', "&quot;").replaceAll("'", "&#039;");
 
+let translationTemplateSequence = 0;
+let captureDisplay: ((canonical: string, translated: string | undefined, display: TranslationDisplay) => string | undefined) | undefined;
+let captureSearch: ((key: string, render: (view: ReadonlyMap<string, string>) => string) => string | undefined) | undefined;
+/** Raw search attribute text; the row's existing attribute writer escapes it. */
+export function translatedSearchText(base: string, key: string, translations: ReadonlyMap<string, string>): string {
+  const render = (view: ReadonlyMap<string, string>) => [base, view.get(key)].filter(Boolean).join(' ');
+  return captureSearch?.(key, render) ?? render(translations);
+}
 export function displayText(canonical: string, translated: string | undefined, display: TranslationDisplay): string {
+  const slot = captureDisplay?.(canonical, translated, display);
+  if (slot !== undefined) return slot;
   if (display === "en") return escapeDisplayText(canonical);
   if (translated !== undefined && translated !== "") return escapeDisplayText(translated);
   return `${escapeDisplayText(canonical)}<span class="orig-mark">원문</span>`;
 }
 
-export interface TranslationSource {
-  serverInstanceId: string;
-  chatId: string;
-  kind: string;
-  itemId: string;
-  text: string;
-  sourceLanguage: MemoryLanguage;
-  /** Local provenance only; cache identity and rows never include scene metadata. */
-  scene?: { memoryId: string; participants: string[]; relationships: string[]; storyOrder?: number };
-  dialogue?: { speaker: string; messageId?: string };
-}
-export type TranslationRecord = Pick<TranslationSource, "kind" | "itemId" | "text" | "scene" | "dialogue">;
-
-/** Locations share stable reader keys across all scene surfaces; stored values stay untouched. */
-export function memoryLocationTranslationRecords(memory: any): TranslationRecord[] {
-  const locations = Array.isArray(memory?.locations) ? memory.locations : memory?.location ? [memory.location] : [];
-  return locations.map((text: unknown, index: number) => ({ kind: "memory-location", itemId: `${memory.id}:location:${index}`, text: String(text ?? "") }))
-    .filter((record: TranslationRecord) => record.text.trim());
-}
-
-/** Stored names, participant sets and source order only; no inference from dialogue text. */
-export function withSceneTranslationContext(records: TranslationRecord[], data: { memories?: any[]; relationships?: any[] }): TranslationRecord[] {
-  const byRecord = new Map<string, { scene: NonNullable<TranslationSource["scene"]>; dialogue?: TranslationSource["dialogue"] }>();
-  const from = (row: any) => String(row.from ?? row.from_entity ?? "");
-  const to = (row: any) => String(row.to ?? row.to_entity ?? "");
-  for (const memory of data.memories ?? []) {
-    const participants = [...new Set<string>((memory.participants ?? []).map(String))].map(name => name.slice(0, TRANSLATION_CONTEXT_LIMITS.speaker)).slice(0, 100);
-    const speakers = [...new Set<string>((memory.keyDialogues ?? []).map((line: any) => String(line.speaker ?? "")))];
-    const relationships = [...new Set(speakers.flatMap(speaker => participants.filter(name => name !== speaker).flatMap(other => {
-      const pair = (data.relationships ?? []).filter(row => row.summaryReady !== false && String(row.summary ?? "").trim()
-        && (from(row) === speaker && to(row) === other || from(row) === other && to(row) === speaker));
-      const row = pair.find(row => from(row) === speaker) ?? pair[0];
-      return row ? [`${from(row)} → ${to(row)}: ${row.summary}`.slice(0, TRANSLATION_CONTEXT_LIMITS.relationship)] : [];
-    }).slice(0, 3)))];
-    const scene = { memoryId: String(memory.id), participants, relationships, storyOrder: memory.source_ordinal == null ? undefined : Number(memory.source_ordinal) };
-    for (const field of ["title", "content"]) byRecord.set(`${memory.id}:${field}`, { scene });
-    for (const record of memoryLocationTranslationRecords(memory)) byRecord.set(record.itemId, { scene });
-    for (const detail of memory.details ?? []) {
-      byRecord.set(`${memory.id}:detail:${detail.id}`, { scene });
-      for (const record of memoryLocationTranslationRecords({ ...detail, id: `${memory.id}:detail:${detail.id}` })) byRecord.set(record.itemId, { scene });
+/** Compile the keyed displayText slots once. Other uses of Map values conservatively
+ * disable reuse, so conditionals/direct translations retain the ordinary renderer. */
+export function createTranslationTemplate(records: TranslationRecord[], translations: Map<string, string>, render: (view: Map<string, string>) => string) {
+  const sources = new Map(records.map(record => [record.itemId, record.text]));
+  const reads: Array<{ key: string; used: boolean }> = [];
+  const slots: Array<(view: Map<string, string>) => string> = [];
+  let last: typeof reads[number] | undefined;
+  let supported = true;
+  const view = new Proxy(translations, { get(target, property) {
+    if (property === 'get') return (key: string) => { last = { key, used: !sources.has(key) }; reads.push(last); return target.get(key); };
+    supported = false;
+    const value = Reflect.get(target, property, target);
+    return typeof value === 'function' ? value.bind(target) : value;
+  } });
+  const previous = captureDisplay;
+  const previousSearch = captureSearch;
+  // Detect callers that escape/transform displayText's HTML a second time.
+  const markerId = `\u0001${++translationTemplateSequence}-${Math.random().toString(36).slice(2)}:`;
+  const suffix = '&<>"\'';
+  const marker = `${markerId}${suffix}`;
+  let template: string;
+  captureDisplay = (canonical, translated, display) => {
+    const read = last;
+    last = undefined;
+    if (!read || (sources.get(read.key) !== canonical && sources.get(read.key)?.trim() !== canonical) || translations.get(read.key) !== translated) return;
+    read.used = true;
+    const index = slots.push(next => displayText(canonical, next.get(read.key), display)) - 1;
+    return `${marker}${index}\u0002`;
+  };
+  captureSearch = (key, render) => {
+    if (!sources.has(key)) return;
+    const index = slots.push(render) - 1;
+    return `${marker}${index}\u0002`;
+  };
+  try { template = render(view); } finally { captureDisplay = previous; captureSearch = previousSearch; }
+  const [head, ...parts] = template.split(markerId);
+  const parsed = parts.map(part => {
+    let prefix = suffix;
+    for (let escapes = 0; escapes <= 2; escapes++, prefix = escapeDisplayText(prefix)) {
+      if (!part.startsWith(prefix)) continue;
+      const end = part.indexOf('\u0002', prefix.length);
+      const index = Number(part.slice(prefix.length, end));
+      if (end >= 0 && Number.isInteger(index) && slots[index]) return { index, escapes, tail: part.slice(end + 1) };
     }
-    // These IDs are the reader builders' owned record grammar, not prose matching.
-    for (const record of records) if (record.kind === "evidence" && record.itemId.startsWith(`${memory.id}:evidence:`)) byRecord.set(record.itemId, { scene });
-    (memory.keyDialogues ?? []).forEach((line: any, index: number) => byRecord.set(`${memory.id}:dialogue:${index}`, {
-      scene, dialogue: { speaker: String(line.speaker ?? "").slice(0, TRANSLATION_CONTEXT_LIMITS.speaker), ...(line.messageId ? { messageId: String(line.messageId) } : {}) },
-    }));
+  });
+  if (parsed.some(part => !part)) {
+    const html = render(translations);
+    return { reusable: false, fill: () => html };
   }
-  return records.map(record => byRecord.has(record.itemId) ? { ...record, ...byRecord.get(record.itemId)! } : record);
+  const fill = (next: Map<string, string>) => head + parsed.map(part => {
+    let value = slots[part!.index]!(next);
+    for (let count = 0; count < part!.escapes; count++) value = escapeDisplayText(value);
+    return value + part!.tail;
+  }).join('');
+  return { reusable: supported && reads.every(read => read.used), fill };
 }
+
+export type { TranslationSource, TranslationRecord } from "@rcm/shared";
+export { memoryLocationTranslationRecords, withSceneTranslationContext } from "@rcm/shared";
 
 /** A position ratio in the source, never cross-language semantic matching. */
 function readerWindow(source: string, translation: string, quotes: string[]): string | undefined {
@@ -152,19 +296,7 @@ function translationFailure(state: RuntimeState, error: unknown, label = "Refere
 }
 
 const clientFor = (state: RuntimeState): ServerClient => new ServerClient(() => state.settings);
-async function sha256(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-const cacheKey = (source: TranslationSource, hash: string): string =>
-  [source.serverInstanceId, source.chatId, source.kind, source.itemId, hash, source.sourceLanguage, "ko"].join("\u001f");
-
-async function prepare(records: TranslationSource[]): Promise<Prepared[]> {
-  return Promise.all(records.map(async (source) => {
-    const sourceHash = await sha256(source.text);
-    return { source, sourceHash, key: cacheKey(source, sourceHash) };
-  }));
-}
+const prepare = prepareTranslationSources<TranslationSource>;
 
 async function withGoogleSlot<T>(task: () => Promise<T>): Promise<T> {
   checkCooldown();
@@ -460,9 +592,7 @@ function changeActivity(state: RuntimeState, delta: number, error?: string): voi
 // text that already contains Hangul is shown as written instead of being sent to
 // a translator again. This is a typographic script check, not a judgement of
 // meaning; any other text follows the memory language as before.
-const SOURCE_TEXT_KINDS = new Set(["evidence", "dialogue"]);
-export const shownAsWritten = (record: Pick<TranslationSource, "kind" | "text" | "sourceLanguage">): boolean =>
-  record.sourceLanguage === "ko" || SOURCE_TEXT_KINDS.has(record.kind) && /\p{Script=Hangul}/u.test(record.text);
+export { shownAsWritten } from "@rcm/shared";
 
 async function translateRecordsUnlocked(state: RuntimeState, records: TranslationSource[], provider = state.settings.translationProvider, isCurrent: () => boolean = () => true, background = false, replaceGoogle = false): Promise<TranslationResult[]> {
   if (!records.length) return [];
@@ -471,16 +601,12 @@ async function translateRecordsUnlocked(state: RuntimeState, records: Translatio
   isCurrent = () => requested() && canStore();
   if (records.every(shownAsWritten)) return records.map((source) => ({ ...source, translated: source.text, cached: true }));
   let pendingStarted = 0;
+  let endWork:(()=>void)|undefined;
   try {
     const prepared = await prepare(records);
-    const cachedRows: Array<{ key: string; translated: string; provider?: string }> = [];
-    for (let offset = 0; offset < prepared.length; offset += 500) {
-      const result = await clientFor(state).request<{ items: typeof cachedRows }>("/v1/translations/cache/lookup", {
-        method: "POST", body: JSON.stringify({ keys: prepared.slice(offset, offset + 500).map(item => item.key) }),
-      }, 8_000);
-      cachedRows.push(...result.items);
-    }
-    const cached = new Map(cachedRows.filter(row => !replaceGoogle || row.provider !== "google").map((row) => [row.key, row.translated]));
+    const session = readerCache(state, records);
+    await lookupUnknownTranslations(state,session,prepared);
+    const cached=new Map([...session.hits].filter(([key])=>!replaceGoogle || session.providers.get(key)!=='google'));
     const results = new Map<string, TranslationResult>();
     for (const item of prepared) {
       if (shownAsWritten(item.source)) results.set(item.key, { ...item.source, translated: item.source.text, cached: true });
@@ -488,9 +614,16 @@ async function translateRecordsUnlocked(state: RuntimeState, records: Translatio
     }
     const missing = [...new Map(prepared.filter(item => !results.has(item.key)).map(item => [item.key, item])).values()];
     for (const item of prepared) if (results.has(item.key)) backgroundRetries.get(state)?.get(item.source.chatId)?.delete(sourceIdentity(item.source));
-    if (!missing.length) return prepared.map((item) => results.get(item.key)!);
+    const remember = () => {
+      for (const item of prepared) {
+        const result = results.get(item.key);
+        if (result && !result.error) {session.hits.set(item.key, result.translated);session.known.add(item.key);if(!result.cached)session.providers.set(item.key,provider);}
+      }
+    };
+    if (!missing.length) { remember(); return prepared.map((item) => results.get(item.key)!); }
     if (!isCurrent()) return prepared.map(item => results.get(item.key)).filter((item): item is TranslationResult => Boolean(item));
     pendingStarted = missing.length; changeActivity(state, pendingStarted);
+    endWork=typeof __RCM_DISTRIBUTION__==='undefined'||!__RCM_DISTRIBUTION__?recordDashboardTranslationWork(state,missing.length):undefined;
     const fresh = new Map<string, string>();
     let batchError: string | undefined;
     let model = "";
@@ -551,11 +684,14 @@ async function translateRecordsUnlocked(state: RuntimeState, records: Translatio
     }
     if (provider !== "google" && state.translationStats) state.translationStats.items += cacheItems.length;
     changeActivity(state, -pendingStarted, batchError); pendingStarted = 0;
+    remember();
     return prepared.map((item) => results.get(item.key) ?? { ...item.source, translated: item.source.text, cached: false });
   } catch (error) {
     const message = translationFailure(state, error);
     changeActivity(state, pendingStarted ? -pendingStarted : 0, message);
     return records.map((source) => ({ ...source, translated: source.text, cached: false, error: message }));
+  } finally {
+    endWork?.();
   }
 }
 
@@ -610,7 +746,8 @@ export async function translateRecords(state: RuntimeState, records: Translation
     const results = await new Promise<TranslationResult[]>((resolve, reject) => batch.push({ records, current, resolve, reject }));
     failure = results.find(result => result.error)?.error;
     return results;
-  } finally { changeActivity(state, -records.length, failure); }
+  } finally {
+    changeActivity(state, -records.length, failure); }
 }
 
 type BackgroundRetry = { attempts: number; retryAt: number };
@@ -674,12 +811,11 @@ export async function translationCacheCount(state: RuntimeState): Promise<number
   return (await translationCacheStats(state)).items;
 }
 export async function readCachedTranslations(state: RuntimeState, records: TranslationSource[], provider: TranslationProvider): Promise<TranslationResult[]> {
+  if (!records.length) return [];
   const prepared = await prepare(records);
-  const cached = new Map<string, string>();
-  for (let offset = 0; offset < prepared.length; offset += 500) {
-    const response = await clientFor(state).request<{ items: Array<{ key: string; translated: string }> }>("/v1/translations/cache/lookup", { method: "POST", body: JSON.stringify({ keys: prepared.slice(offset, offset + 500).map(item => item.key) }) });
-    for (const row of response.items) cached.set(row.key, row.translated);
-  }
+  const cache = readerCache(state, records);
+  await lookupUnknownTranslations(state,cache,prepared);
+  const cached = cache.hits;
   // Source text already in Korean is shown as written, even over an older cached
   // re-translation, and needs no cache entry.
   return prepared.flatMap((item) => shownAsWritten(item.source) ? [{ ...item.source, translated: item.source.text, cached: true }]
@@ -687,8 +823,12 @@ export async function readCachedTranslations(state: RuntimeState, records: Trans
 }
 export async function clearTranslationCache(state: RuntimeState): Promise<void> {
   await clientFor(state).request("/v1/translations/cache", { method: "DELETE" });
+  readerCaches.delete(state);
+  responseEpochs.set(state,(responseEpochs.get(state)??0)+1);
 }
 export async function invalidateTranslationCache(state: RuntimeState, match: Partial<Pick<TranslationSource, "serverInstanceId" | "chatId" | "kind" | "itemId">> & { itemIdPrefix?: string }): Promise<void> {
+  readerCaches.delete(state);
+  responseEpochs.set(state,(responseEpochs.get(state)??0)+1);
   await clientFor(state).request("/v1/translations/cache/invalidate", { method: "POST", body: JSON.stringify(match) });
 }
 

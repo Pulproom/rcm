@@ -60,7 +60,7 @@ Items:
 
 2. memories: ONE MEMORY FOR EACH EVENT
 Splitting events:
-- A change of immediate goal or activity starts a separate memory, even when the participants, setting or broader narrative stay the same. Keep an event's cause, action and outcome together, including unresolved outcomes. Repeated narration of the same action is not a new event.
+- Keep a continuous scene in one memory when the same participants remain in the same setting and move naturally through connected dialogue, small beats, or ordinary topic/activity shifts. Start a separate memory only for a clear scene break — a time jump, a change of location, a significant arrival or departure that changes the scene, or a distinct independent event/turning point. Keep an event's cause, action and outcome together, including unresolved outcomes. Repeated narration of the same action is not a new event.
 - Never put independent events only in details under one batch-wide plot.
 - Lasting secrets, boundaries, revelations and turning points may each merit their own record with retention "arc" or "durable".
 - Choose events and details by recall value first, then attach evidence only to what each item describes. Evidence accounting must not change event boundaries, add filler details or broaden citations.
@@ -98,7 +98,7 @@ Fields of a detail, in order:
 - Example (invented): A writes a note saying "The spare key is under the stair", and B reads it silently. C sees the note change hands but cannot see the words, which A deliberately keeps from C. The plot tells this whole sequence and attributes the key claim to the note. One exception records the note's claim, with access A and B and hiddenFrom ["C"]; it does not assert that the key is really there.
 
 Fields of a key dialogue, in order:
-- speaker and text: text is a natural excerpt in the source language, voice and meaning. You may omit intervening narration, join utterances by the same speaker, and clean surrounding quotation marks or whitespace. Do not translate or invent dialogue.
+- speaker and text: record only words actually spoken aloud (or sent in a message/call/note); never put unspoken thoughts or internal monologue (e.g. '...', ‘...’, (...), （...）, *...*) in keyDialogues — record unspoken thoughts as details with basis "internal". Keep one utterance or topic per keyDialogue item; do not bundle separate spoken lines or topic shifts into one item. Only when intervening narration splits a single continuous utterance within one message may you omit that narration and join the split parts cleanly into one line without leftover quote brackets ("", “”, 「」, 『』) in the middle or around the edges. Do not translate or invent dialogue.
 - sourceRef lists every exact unit that supports the text, in source order.
 - kind says what the line does: promise, confession, threat, revelation, boundary, value (what someone holds important), reversal, or highlight for any other line that qualifies below.
 - access: as for a detail, for the utterance itself (section 8).
@@ -221,7 +221,7 @@ Items:
 
 2. memories: ONE MEMORY FOR EACH EVENT
 Splitting events:
-- A change of immediate goal or activity starts a separate memory, even when the participants, setting or broader narrative stay the same. Keep an event's cause, action and outcome together, including unresolved outcomes. Repeated narration of the same action is not a new event.
+- Keep a continuous scene in one memory when the same participants remain in the same setting and move naturally through connected dialogue, small beats, or ordinary topic/activity shifts. Start a separate memory only for a clear scene break — a time jump, a change of location, a significant arrival or departure that changes the scene, or a distinct independent event/turning point. Keep an event's cause, action and outcome together, including unresolved outcomes. Repeated narration of the same action is not a new event.
 - Never put independent events only in details under one batch-wide plot.
 - Lasting secrets, boundaries, revelations and turning points may each merit their own record with retention "arc" or "durable".
 - Choose events and details by recall value first, then attach evidence only to what each item describes. Evidence accounting must not change event boundaries, add filler details or broaden citations.
@@ -257,7 +257,7 @@ Fields of a detail, in order:
 - Example (invented): A writes a note saying "The spare key is under the stair", and B reads it silently. C sees the note change hands but cannot see the words, which A deliberately keeps from C. The plot tells this whole sequence and attributes the key claim to the note. One exception records the note's claim, with access A and B and hiddenFrom ["C"]; it does not assert that the key is really there.
 
 Fields of a key dialogue, in order:
-- speaker and text: text is a natural excerpt in the source language, voice and meaning. Within one message you may omit intervening narration, join utterances by the same speaker, and clean surrounding quotation marks or whitespace. Do not join utterances from different messages. Do not translate or invent dialogue.
+- speaker and text: record only words actually spoken aloud (or sent in a message/call/note); never put unspoken thoughts or internal monologue (e.g. '...', ‘...’, (...), （...）, *...*) in keyDialogues — record unspoken thoughts as details with basis "internal". Keep one utterance or topic per keyDialogue item; do not bundle separate spoken lines or topic shifts into one item. Only when intervening narration splits a single continuous utterance within one message may you omit that narration and join the split parts cleanly into one line without leftover quote brackets ("", “”, 「」, 『』) in the middle or around the edges. Do not join utterances from different messages. Do not translate or invent dialogue.
 - sourceRef lists every exact unit that supports the text, in source order. When you join utterances, cite every unit you took words from.
 - kind says what the line does: promise, confession, threat, revelation, boundary, value (what someone holds important), reversal, or highlight for any other line that qualifies below.
 - access: as for a detail, for the utterance itself (section 9).
@@ -397,7 +397,7 @@ Items:
 
 2. memories: ONE MEMORY FOR EACH EVENT
 Splitting events:
-- A change of immediate goal or activity starts a separate memory, even when the participants, setting or broader narrative stay the same. Keep an event's cause, action and outcome together, including unresolved outcomes. Repeated narration of the same action is not a new event.
+- Keep a continuous scene in one memory when the same participants remain in the same setting and move naturally through connected dialogue, small beats, or ordinary topic/activity shifts. Start a separate memory only for a clear scene break — a time jump, a change of location, a significant arrival or departure that changes the scene, or a distinct independent event/turning point. Keep an event's cause, action and outcome together, including unresolved outcomes. Repeated narration of the same action is not a new event.
 - Never put independent events only in details under one batch-wide plot.
 - Lasting secrets, boundaries, revelations and turning points may each merit their own record with retention "arc" or "durable".
 - Choose events and details by recall value first, then attach evidence only to what each item describes. Evidence accounting must not change event boundaries, add filler details or broaden citations.
@@ -433,7 +433,7 @@ Fields of a detail, in order:
 - Example (invented): A writes a note saying "The spare key is under the stair", and B reads it silently. C sees the note change hands but cannot see the words, which A deliberately keeps from C. The plot tells this whole sequence and attributes the key claim to the note. One exception records the note's claim, with access A and B and hiddenFrom ["C"]; it does not assert that the key is really there.
 
 Fields of a key dialogue, in order:
-- speaker and text: text is a natural excerpt in the source language, voice and meaning. Within one message you may omit intervening narration, join utterances by the same speaker, and clean surrounding quotation marks or whitespace. Do not join utterances from different messages. Do not translate or invent dialogue.
+- speaker and text: record only words actually spoken aloud (or sent in a message/call/note); never put unspoken thoughts or internal monologue (e.g. '...', ‘...’, (...), （...）, *...*) in keyDialogues — record unspoken thoughts as details with basis "internal". Keep one utterance or topic per keyDialogue item; do not bundle separate spoken lines or topic shifts into one item. Only when intervening narration splits a single continuous utterance within one message may you omit that narration and join the split parts cleanly into one line without leftover quote brackets ("", “”, 「」, 『』) in the middle or around the edges. Do not join utterances from different messages. Do not translate or invent dialogue.
 - sourceRef lists every exact unit that supports the text, in source order. When you join utterances, cite every unit you took words from.
 - kind says what the line does: promise, confession, threat, revelation, boundary, value (what someone holds important), reversal, or highlight for any other line that qualifies below.
 - access: as for a detail, for the utterance itself (section 9).

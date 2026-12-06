@@ -80,68 +80,12 @@ export function homeRecentMemories(memories: DashboardData["memories"]): Dashboa
   return recentScenes(memories, 4);
 }
 
-export function homeTranslationRecords(
-  manifest: InjectionManifest | undefined,
-  data: Pick<DashboardData, "memories" | "assertions" | "promises" | "beliefs"> & Partial<Pick<DashboardData, "socialKnowledge">>,
-  /** The full view of this turn's delivery is open, so every 현재 record it lists is visible. */
-  sentOpen = false,
-  dailyMemory?: any,
-): HomeTranslationRecord[] {
-  const visible = [
-    // Injected scene titles are short and lead the widget; 현재 records show only in the full view.
-    ...(manifest?.memoryIds ?? []).flatMap((id) => {
-      const memory: any = byId(data.memories as any[], id);
-      return memory ? [{ kind: "memory-title", itemId: `${memory.id}:title`, text: text(memory.title) }, ...memoryLocationTranslationRecords(memory)] : [];
-    }),
-    ...[...homeRecentMemories(data.memories), ...(dailyMemory ? [dailyMemory] : [])].flatMap((memory) => {
-      const lines: any[] = Array.isArray(memory.keyDialogues) ? memory.keyDialogues : [];
-      const index = lines.findIndex((line) => text(line?.text));
-      return [
-        { kind: "memory-title", itemId: `${memory.id}:title`, text: text(memory.title) },
-        ...memoryLocationTranslationRecords(memory),
-        ...(index < 0 ? [] : [{ kind: "dialogue", itemId: `${memory.id}:dialogue:${index}`, text: text(lines[index].text) }]),
-      ];
-    }),
-    ...(manifest && sentOpen ? [
-      ...manifest.assertionIds.flatMap((id) => { const item: any = byId(data.assertions as any[], id); return item ? [{ kind: "assertion", itemId: `assertion:${item.id}`, text: text(item.value) }] : []; }),
-      ...(manifest.beliefIds ?? []).flatMap((id) => { const item: any = byId(data.beliefs as any[], id); return item ? [{ kind: "belief", itemId: `belief:${item.id}`, text: text(item.value) }] : []; }),
-      ...manifest.promiseIds.flatMap((id) => { const item: any = byId(data.promises as any[], id); return item ? [{ kind: "promise", itemId: `promise:${item.id ?? item.promise_key}`, text: text(item.content) }] : []; }),
-      ...(data.socialKnowledge ?? []).filter((item: any) => manifest.stateEvidenceIds?.includes(`recognition:${item.holder}:${item.subject}`))
-        .flatMap((item: any) => (item.cognition ?? []).filter((detail: any) => !detail.userEdited)
-          .map((detail: any) => ({ kind: "social-cognition", itemId: `social-cognition:${detail.id}`, text: String(detail.text ?? "") }))),
-    ] : []),
-    // The phone home leads with the first overdue promise; it reads the same promise key as the ledger.
-    ...overduePromiseEntries(buildNowPage(data as DashboardData, (data as DashboardData).personaEntity ?? null, "promise", "recent")).slice(0, 1)
-      .map(({ row }) => ({ kind: "promise", itemId: `promise:${row.id}`, text: text(row.text) })),
-  ];
-  return [...new Map(visible.filter((record) => record.text).map((record) => [record.itemId, record])).values()];
-}
+export { homeTranslationRecords } from "@rcm/shared";
 
-const involves = (memory: any, pair: PairSummary): boolean => {
-  const names = (Array.isArray(memory?.participants) ? memory.participants : []).map(text);
-  return names.includes(pair.a) && names.includes(pair.b);
-};
-
-/** Main relationships for the call sheet: the persona-centred (tier 1) pairs only, persona named first. */
-export function buildHomePairs(data: DashboardData): HomePair[] {
-  const now = latestStoryTime(data);
-  const scenes = storyScenes(data.memories ?? []).filter((memory) => memory.active !== false);
-  const persona = normalizeName(data.personaEntity);
-  return buildPairs(data, data.personaEntity).filter((pair) => pair.tier === 1).map((pair) => {
-    const anniversaries = buildAnniversaries(data, pair, data.viewPreferences?.hiddenAnniversaries ?? []);
-    const shared = scenes.filter((memory) => involves(memory, pair));
-    const last: any = shared.at(-1);
-    const [a, b] = persona && normalizeName(pair.b) === persona ? [pair.b, pair.a] : [pair.a, pair.b];
-    return {
-      key: pair.key, a, b, label: pair.label,
-      days: daysSinceFirstMet(anniversaries, now),
-      scenes: shared.length,
-      lastScene: last ? text(last.story_time ?? last.storyTime) || null : null,
-    };
-  });
-}
-
+import { buildHomePairs as sharedHomePairs } from "@rcm/shared";
+export function buildHomePairs(data:DashboardData):HomePair[] { return data.homeView?.pairs ?? sharedHomePairs(data); }
 export function homePencilCounts(data: DashboardData): { overdue: number; attention: number } {
+  if(data.homeView) return {overdue:data.homeView.dueCount,attention:data.homeView.attention};
   const page = buildNowPage(data, data.personaEntity, "promise", "recent");
   return {
     overdue: overduePromiseEntries(page).length,

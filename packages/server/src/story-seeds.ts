@@ -200,10 +200,13 @@ export function recordSeedDelivery(db: RcmDatabase, chatId: string, seedAtomKeys
 
 export function dashboardStorySeeds(db: RcmDatabase, chatId: string) {
   const turn = (db.prepare("SELECT completed_turn_count FROM chats WHERE id=?").get(chatId) as {completed_turn_count:number}|undefined)?.completed_turn_count ?? 0;
-  return activeStorySeeds(db,chatId).map(row => {
+  const seeds=activeStorySeeds(db,chatId);
+  const ids=[...new Set(seeds.flatMap(row=>row.seed.status==='fulfilled' ? (row.seed.closureEvidence ?? []).map(evidence=>evidence.messageId) : []))];
+  const ordinals=new Map((ids.length ? db.prepare('SELECT message_id,ordinal FROM messages WHERE chat_id=? AND message_id IN (SELECT value FROM json_each(?))').all(chatId,JSON.stringify(ids)) as Array<{message_id:string;ordinal:number}> : []).map(row=>[row.message_id,row.ordinal]));
+  return seeds.map(row => {
     const seed = row.seed;
     const closureOrdinal = seed.status === 'fulfilled' ? seed.closureEvidence?.reduce((max, evidence) => {
-      const ordinal = (db.prepare("SELECT ordinal FROM messages WHERE chat_id=? AND message_id=?").get(chatId,evidence.messageId) as {ordinal:number}|undefined)?.ordinal;
+      const ordinal = ordinals.get(evidence.messageId);
       return Math.max(max,ordinal ?? -1);
     },-1) : undefined;
     return {id:row.id,memoryId:row.memory_id,text:row.text,userEdited:!!row.user_edited,noticedBy:seed.noticedBy,status:seed.status,...(row.autoClosed ? {autoClosed:true} : {}),

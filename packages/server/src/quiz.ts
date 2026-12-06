@@ -83,6 +83,23 @@ export function preserveRegenerationQuizzes(db: RcmDatabase, chatId: string, bef
   }
 }
 
+export function snapshotMergedSceneQuizzes(db: RcmDatabase, chatId: string, memoryIds: string[]): Map<string, string> {
+  const selected = new Set(memoryIds);
+  return new Map(quizSceneRows(db, chatId).filter((scene) => selected.has(scene.id)).map((scene) => [scene.id, sceneFingerprint(scene)]));
+}
+
+export function preserveMergedSceneQuizzes(db: RcmDatabase, chatId: string, targetId: string, before: ReadonlyMap<string, string>): void {
+  const after = quizSceneRows(db, chatId).find((scene) => scene.id === targetId);
+  const nextFingerprint = after ? sceneFingerprint(after) : null;
+  const updateValid = db.prepare(`UPDATE quiz_items SET memory_id=?,memory_fingerprint=? WHERE chat_id=? AND memory_id=?
+    AND retired_at IS NULL AND (memory_fingerprint IS NULL OR memory_fingerprint=?)`);
+  const repointOther = db.prepare("UPDATE quiz_items SET memory_id=? WHERE chat_id=? AND memory_id=?");
+  for (const [oldId, oldFingerprint] of before) {
+    if (nextFingerprint) updateValid.run(targetId, nextFingerprint, chatId, oldId, oldFingerprint);
+    if (oldId !== targetId) repointOther.run(targetId, chatId, oldId);
+  }
+}
+
 // A typed source reference in the existing quiz reference column; never a memory record.
 const SOURCE_REF = "source-chunk:";
 const QUIZ_SOURCE_LAG = 2;
@@ -525,7 +542,7 @@ function sourceExcerpt(db: RcmDatabase, chatId: string, memoryId: string, random
 function richText(db: RcmDatabase, chatId: string, memoryId: string, plain: string): string {
   const details = db.prepare(`SELECT text FROM visible_memory_details WHERE chat_id=? AND memory_id=? AND active=1
     ORDER BY CASE role WHEN 'core' THEN 0 ELSE 1 END, rowid LIMIT 8`).all(chatId, memoryId) as Array<{ text: string }>;
-  const dialogues = db.prepare(`SELECT speaker,text FROM memory_dialogues WHERE chat_id=? AND memory_id=? ORDER BY ordinal LIMIT 6`)
+  const dialogues = db.prepare(`SELECT speaker,text FROM memory_dialogues WHERE chat_id=? AND memory_id=? AND user_hidden=0 ORDER BY ordinal LIMIT 6`)
     .all(chatId, memoryId) as Array<{ speaker: string; text: string }>;
   const detailText = details.map(row => `- ${row.text}`).join("\n");
   const dialogueText = dialogues.map(row => `- ${row.speaker}: "${row.text}"`).join("\n");
@@ -538,7 +555,8 @@ export function buildQuizPrompt(material: QuizMaterial): { systemPrompt: string;
   const scenes = material.scenes.map(scene => ({ ...scene, history: scene.questions.join("\n") }));
   const render = () => "Scenes:\n\n" + scenes.map(scene => scene.text
     + (scene.excerpt ? `\nSource excerpt:\n${scene.excerpt}` : "")
-    + (scene.history ? `\nAlready asked (ask something different):\n${scene.history}` : "")).join("\n\n");
+    + (scene.history ? `\nAlready asked (ask something different):\n${scene.history}` : "")).join("\n\n")
+    + "\n\n[출력 언어 지시] 위 장면과 원문 발췌가 영어·일본어·중국어 등 어떤 언어로 적혀 있든, 모든 question·options·explanation은 반드시 자연스러운 한국어(해요체)로 작성하고 JSON 객체만 반환하세요. 인물 이름·고유 지명·상호와 quote 필드만 원문 표기를 유지합니다.";
   const fits = () => {
     const userPrompt = render();
     return userPrompt.length <= PROMPT_CAP && measureAuxiliaryPrompt([
@@ -582,6 +600,12 @@ choice4: exactly four different options. Wrong options are plausible and come fr
 explanation: a one-or-two-sentence mini replay of what happened, with a little feeling, rather than a grading justification. Even a wrong answer should leave the reader smiling. Retell only what the scenes state; add no atmosphere, causes or motives. Use plain 해요체 endings ("~였어요", "~했죠"), never "~답니다/~랍니다".
 quote: optional, a short line copied from that scene.
 Never ask about things the scenes do not state, about the future, or about the real world. Never reveal the answer in the question.
+출력 언어 필수 규칙 (한국어 고정):
+- 원문이 영어·일본어·중국어 등 어떤 언어로 쓰였더라도 question, options, explanation은 반드시 자연스러운 한국어(해요체)로 작성합니다.
+- 질문·보기·해설을 일본어(히라가나·카타카나·일본어 문장), 중국어, 영어 문장으로 출력하지 마세요. 고유명사(인물 이름·고유 지명·상호·제목)만 원문 표기를 유지하고, 대사 내용·행동·물건·일반 장소는 모두 한국어로 옮깁니다.
+- quote 필드만 원문 대사 한 줄을 그대로 복사할 수 있습니다.
+예시(외국어 원문 → 한국어 퀴즈):
+{"items":[{"format":"choice4","difficulty":"medium","question":"Sera가 부두 창고에서 Rin에게 들켰을 때 급히 숨긴 물건은 뭐였을까요?","options":["황동 열쇠","손전등","접힌 편지","오래된 시계"],"answerIndex":0,"explanation":"발소리를 듣고 당황한 Sera가 황동 열쇠를 주머니에 밀어 넣다 Rin과 눈이 마주쳤어요.","quote":"……見なかったことにして","memoryRef":"s1"}]}
 Return one JSON object: {"items":[{"format":"choice4"|"ox","difficulty":"easy"|"medium"|"hard","question":"Korean string","options":["Korean string"],"answerIndex":integer,"explanation":"Korean string","quote"?:string,"memoryRef":string}]}
 memoryRef is the supplied ref such as "s3".`;
 

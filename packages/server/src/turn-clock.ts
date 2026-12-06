@@ -3,7 +3,7 @@ import type { RcmDatabase } from "./db.js";
 export function editProtectedMessageIds(db: RcmDatabase, chatId: string, editProtectionTurns: number): Set<string> {
   const rows = db.prepare(`SELECT message_id,completed_turn_seq FROM messages
     WHERE chat_id=? AND completed_turn_seq IS NOT NULL AND lifecycle='committed' AND host_visibility IN ('active','all_before')
-    ORDER BY ordinal DESC,message_id DESC`).all(chatId) as Array<{ message_id: string; completed_turn_seq: number }>;
+    ORDER BY ordinal DESC,message_id DESC`).iterate(chatId) as Iterable<{ message_id: string; completed_turn_seq: number }>;
   const turnLimit = Math.min(5, Math.max(1, editProtectionTurns));
   const protectedIds = new Set<string>();
   let turnOccurrences = 0;
@@ -41,12 +41,15 @@ export function responseTurns<T extends {role:string;turn_key?:string|null}>(mes
 }
 
 /** Read boundaries before filtering excluded rows; no source bodies or per-user lookups. */
-export function sourceTurnMembership(db:RcmDatabase,chatId:string) {
-  const rows=db.prepare(`SELECT m.message_id,m.role,m.ordinal,m.lifecycle,m.extraction_state,m.completed_turn_seq,
+export type SourceTurnRow = {message_id:string;role:string;ordinal:number;lifecycle:string;host_visibility:string;extraction_state:string;completed_turn_seq:number|null;memory_excluded:number;available:number};
+
+export function sourceTurnMembership(db:RcmDatabase,chatId:string,sourceRows?:SourceTurnRow[]) {
+  const rows=sourceRows ? sourceRows.filter(row=>['committed','client_pruned'].includes(row.lifecycle) && ['active','all_before'].includes(row.host_visibility)
+    && ['user','assistant'].includes(row.role)).sort((a,b)=>a.ordinal-b.ordinal || Buffer.compare(Buffer.from(a.message_id),Buffer.from(b.message_id))) : db.prepare(`SELECT m.message_id,m.role,m.ordinal,m.lifecycle,m.host_visibility,m.extraction_state,m.completed_turn_seq,
     m.memory_excluded,m.content IS NOT NULL AS available FROM messages m WHERE m.chat_id=?
     AND m.lifecycle IN ('committed','client_pruned') AND m.host_visibility IN ('active','all_before')
     AND m.role IN ('user','assistant') ORDER BY m.ordinal,m.message_id`)
-    .all(chatId) as Array<{message_id:string;role:string;ordinal:number;lifecycle:string;extraction_state:string;completed_turn_seq:number|null;memory_excluded:number;available:number}>;
+    .all(chatId) as SourceTurnRow[];
   return responseTurns(rows).flatMap(turn=>{
     const response=turn.at(-1)!;
     if (response.memory_excluded || !response.available) return [];
@@ -55,8 +58,8 @@ export function sourceTurnMembership(db:RcmDatabase,chatId:string) {
 }
 
 /** Hydrate only selected complete turns; idle prepare never copies settled bodies. */
-export function sourceTurns(db:RcmDatabase,chatId:string,select:(turn:ReturnType<typeof sourceTurnMembership>[number])=>boolean=()=>true) {
-  const turns=sourceTurnMembership(db,chatId).filter(select);
+export function sourceTurns(db:RcmDatabase,chatId:string,select:(turn:ReturnType<typeof sourceTurnMembership>[number])=>boolean=()=>true,membership?:ReturnType<typeof sourceTurnMembership>) {
+  const turns=(membership ?? sourceTurnMembership(db,chatId)).filter(select);
   if (!turns.length) return [];
   const bodies=new Map((db.prepare(`SELECT message_id,
     CASE WHEN canonical_hash<>'' THEN canonical_content ELSE content END AS content,

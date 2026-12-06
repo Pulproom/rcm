@@ -1,3 +1,4 @@
+import { observeMemoryClock, currentStatusClock } from "./status-clock.js";
 import { consumeIncidentFeed } from './toasts.js';
 import { supportFailure, type ReplayCheck } from "./support-diagnostics.js";
 import { loadPrepareFailures, recordPrepareFailure } from "./prepare-diagnostics.js";
@@ -244,7 +245,8 @@ function isIntentionalEmptyPrepare(response: TurnPrepareResponse | undefined): b
 
 function preparedDeliverySettingsMatch(state: RuntimeState, prepared: NonNullable<RuntimeState["automaticTurnPacket"]>): boolean {
   const chatId = prepared.chatId;
-  return (prepared.upcomingOccasions ?? true) === (resolveChatSetting(state.settings, "upcomingOccasions", chatId))
+  return JSON.stringify(prepared.storyNow) === JSON.stringify(state.current?.chatId === chatId ? state.current.storyNow : undefined)
+    && (prepared.upcomingOccasions ?? true) === (resolveChatSetting(state.settings, "upcomingOccasions", chatId))
     && (prepared.pairProgress ?? false) === (resolveChatSetting(state.settings, "pairProgress", chatId))
     && (prepared.memoryOnlyInjection ?? false) === (resolveChatSetting(state.settings, "memoryOnlyInjection", chatId))
     && prepared.narrationViewpoint === (state.settings.narrationViewpoint[chatId] || undefined);
@@ -305,7 +307,7 @@ async function syncCommittedOutput(state: RuntimeState, client: ServerClient, ch
   if (state.unloaded) return;
   let completed = false;
   try {
-    const context = await readCurrentContext(state);
+    const context = await readCurrentContext(state, { backgroundStatusClock: true });
     if (state.unloaded) return;
     if (context.chatId !== chatId || !isChatMemoryEnabled(state.settings, context.chatId, context.characterId)) {
       addLog(state.logs, "info", `Post-response memory sync skipped for inactive chat ${chatId}`, "OUTPUT_SYNC_SKIPPED");
@@ -316,6 +318,7 @@ async function syncCommittedOutput(state: RuntimeState, client: ServerClient, ch
     void syncQuizEnabled(state, client).catch(() => undefined);
     const statusRevision = state.statusSummaryRevision ?? 0;
     const response = await client.prepare(makePrepareRequest(context, 0, { deferExtraction: false }), 5_000);
+    observeMemoryClock(state, chatId, response.memoryClock);
     if ((state.statusSummaryRevision ?? 0) === statusRevision) observeSetupAttention(state, chatId, response.initialCalibration?.status, response.lineage);
   } catch (error) {
     addLog(state.logs, "warn", `Post-response memory sync deferred: [오류 원문 제외]`, "OUTPUT_SYNC_DEFERRED");
@@ -688,7 +691,7 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
         const selectedMemoryBudget = resolveChatSetting(state.settings, "memoryBudgets", context.chatId);
         const totalMemoryBudget = selectedMemoryBudget;
         const turnKeyStartedAt = performance.now();
-        const turnKey = await sha256(`${context.chatId}\0${context.snapshot.at(-1)?.id ?? ""}\0${context.querySourceHash ?? context.query}\0${state.settings.memoryToolsEnabled}\0${context.memoryOnlyInjection ?? false}\0${context.upcomingOccasions ?? true}\0${context.pairProgress ?? false}`);
+        const turnKey = await sha256(`${context.chatId}\0${context.snapshot.at(-1)?.id ?? ""}\0${context.querySourceHash ?? context.query}\0${state.settings.memoryToolsEnabled}\0${context.memoryOnlyInjection ?? false}\0${context.upcomingOccasions ?? true}\0${JSON.stringify(context.storyNow)}\0${context.pairProgress ?? false}`);
         injectionTimings.turnKeyHashMs = performance.now() - turnKeyStartedAt;
         const referenceTurnKey = crypto.randomUUID();
         expectedReferenceTurnKey = referenceTurnKey;
@@ -807,6 +810,7 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
                   ...context,
                   profile: resolveChatSetting(settings, "profiles", context.chatId),
                   includeUserMessages: resolveChatSetting(settings, "includeUserMessages", context.chatId),
+                  storyNow: currentStatusClock(state, context.chatId, context.chat),
                   upcomingOccasions: resolveChatSetting(settings, "upcomingOccasions", context.chatId),
                   pairProgress: resolveChatSetting(settings, "pairProgress", context.chatId),
                   memoryOnlyInjection: resolveChatSetting(settings, "memoryOnlyInjection", context.chatId),
@@ -818,6 +822,7 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
                 const inheritedEnabled = isChatMemoryEnabled(settings, context.chatId, context.characterId);
                 const requestChanged = prepareRequest.profile !== context.profile
                   || prepareRequest.includeUserMessages !== context.includeUserMessages
+                  || JSON.stringify(prepareRequest.storyNow) !== JSON.stringify(context.storyNow)
                   || prepareRequest.upcomingOccasions !== context.upcomingOccasions
                   || prepareRequest.pairProgress !== context.pairProgress
                   || prepareRequest.memoryOnlyInjection !== context.memoryOnlyInjection
@@ -955,6 +960,7 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
               addLog(state.logs, "warn", "Prepare settings persistence failed: [오류 원문 제외]",
                 catchUpPending ? "CATCH_UP_STATE_SAVE_FAILED" : "SERVER_IDENTITY_SAVE_FAILED"));
           }
+          observeMemoryClock(state, context.chatId, response.memoryClock);
           state.lastPrepare = response;
           state.lastPromptSourceMessageIds = promptSourceMessageIds;
           state.memoryToolAvailability ??= {};
@@ -965,6 +971,7 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
             turnKey, chatId: context.chatId, referenceTurnKey, sourceInputs, sourceHashes,
             narrationViewpoint: context.narrationViewpoint,
             memoryOnlyInjection: context.memoryOnlyInjection ?? false,
+            storyNow: context.storyNow,
             upcomingOccasions: context.upcomingOccasions ?? true,
             pairProgress: context.pairProgress ?? false,
             requestedBudget: effectiveAutoBudget, promptSourceMessageIds,

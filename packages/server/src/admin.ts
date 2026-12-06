@@ -12,6 +12,7 @@ import type { RcmDatabase } from "./db.js";
 import type { EmbeddingService } from "./embedding.js";
 import { deleteDerivedRows, renewMemoryEpoch } from "./derived-state.js";
 import { materializeInitialRelationshipProjections } from "./initial-calibration.js";
+import { calendarEventsKey } from "./calendar-events.js";
 import { memoryBookmarksKey, memoryPreferencesKey } from "./memory-bookmarks.js";
 import { readPersonaName, viewPreferencesKey, writePersonaHint } from "./view-preferences.js";
 import { removedAliasesKey, userDeletionsKey, ledgerEditOriginsKey } from "./user-deletions.js";
@@ -73,7 +74,7 @@ function requireNoActiveLease(db: RcmDatabase, chatIds: string[]): void {
 
 export function listAdminChats(db: RcmDatabase, includeRetrievalDiagnostics = false): ChatAdminSummary[] {
   const rows = db.prepare(`
-    SELECT c.engaged_at,c.last_seen_at,c.id,c.chat_title,c.character_id,c.profile,c.memory_language,c.pending_memory_language,c.static_json,c.ingestion_state,c.updated_at,
+    SELECT c.engaged_at,c.last_seen_at,c.id,c.chat_title,c.character_id,c.profile,c.memory_language,c.pending_memory_language,CASE WHEN json_valid(c.static_json) THEN json_extract(c.static_json,'$.characterName') END AS character_name,c.ingestion_state,c.updated_at,
       ${upgradeLockSql('c.id')} AS upgrade_locked,
       l.status AS lineage_status,l.kind AS lineage_kind,l.parent_chat_id,
       COALESCE((SELECT chat_title FROM chats p WHERE p.id=l.parent_chat_id),l.parent_title) AS parent_title,l.fork_ordinal,
@@ -101,16 +102,12 @@ export function listAdminChats(db: RcmDatabase, includeRetrievalDiagnostics = fa
     FROM chats c LEFT JOIN chat_lineage l ON l.child_chat_id=c.id WHERE ${userChatSql('c')} ORDER BY c.updated_at DESC
   `).all() as Array<{
     upgrade_locked: number;
-    engaged_at: number | null; last_seen_at: number; id: string; chat_title: string | null; character_id: string; profile: string; memory_language: "en" | "ko" | "ja" | "zh"; pending_memory_language: "en" | "ko" | "ja" | "zh" | null; static_json: string | null; ingestion_state: "historical_pending" | "managed" | "cleared"; updated_at: number;
+    engaged_at: number | null; last_seen_at: number; id: string; chat_title: string | null; character_id: string; profile: string; memory_language: "en" | "ko" | "ja" | "zh"; pending_memory_language: "en" | "ko" | "ja" | "zh" | null; character_name: string | null; ingestion_state: "historical_pending" | "managed" | "cleared"; updated_at: number;
     messages: number; active_messages: number; has_imported_memory: number; committed_messages: number; client_pruned_messages: number; disabled_messages: number; memories: number; relationships: number; assertions: number; beliefs: number; promises: number; pending_reviews: number; embeddings: number; jobs: number; retrieval_diagnostics_enabled: number; reprocessable_messages: number; buffered_messages: number; waiting_for_assistant: number; recoverable_messages: number; approximate_bytes: number;
     lineage_status: string | null; lineage_kind: string | null; parent_chat_id: string | null; parent_title: string | null; fork_ordinal: number | null;
   }>;
   return rows.map((row) => {
-    let characterName = row.character_id;
-    try {
-      const projection = JSON.parse(row.static_json ?? "{}") as { characterName?: string };
-      if (projection.characterName?.trim()) characterName = projection.characterName.trim();
-    } catch { /* character ID remains a stable fallback */ }
+    const characterName = row.character_name || row.character_id;
     return {
       id: row.id,
       upgradeLocked:Boolean(row.upgrade_locked),
@@ -232,7 +229,7 @@ export function deleteChats(db: RcmDatabase, embeddings: EmbeddingService, chatI
       markSourceDeleted(db, chatId);
       renewMemoryEpoch(db,chatId);
       clearAuxiliaryInputs(db,chatId);
-      db.prepare("DELETE FROM server_meta WHERE key IN (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(`retrieval_trace_chat:${chatId}`, memoryBookmarksKey(chatId), memoryPreferencesKey(chatId), viewPreferencesKey(chatId), `user_deletions:${chatId}`, `persona_hint:${chatId}`, `ledger_edit_origins:${chatId}`, removedAliasesKey(chatId), detailAccessEditsKey(chatId), dialogueAccessIdentityKey(chatId), `quiz_history_boundary:${chatId}`, `source_coverage_retry:${chatId}`, `source_coverage_family:${chatId}`, `source_coverage_folded:${chatId}`, lineageRevisionKey(chatId));
+      db.prepare("DELETE FROM server_meta WHERE key IN (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(`retrieval_trace_chat:${chatId}`, memoryBookmarksKey(chatId), memoryPreferencesKey(chatId), viewPreferencesKey(chatId), calendarEventsKey(chatId), `user_deletions:${chatId}`, `persona_hint:${chatId}`, `ledger_edit_origins:${chatId}`, removedAliasesKey(chatId), detailAccessEditsKey(chatId), dialogueAccessIdentityKey(chatId), `quiz_history_boundary:${chatId}`, `source_coverage_retry:${chatId}`, `source_coverage_family:${chatId}`, `source_coverage_folded:${chatId}`, lineageRevisionKey(chatId));
     }
     for (const chatId of unique) db.prepare("DELETE FROM server_meta WHERE key IN (?,?,?)").run(chatPacketBudgetKey(chatId),narrationViewpointKey(chatId),jobLastServedKey(chatId));
     return db.prepare(`DELETE FROM chats WHERE id IN (${placeholders})`).run(...unique).changes;

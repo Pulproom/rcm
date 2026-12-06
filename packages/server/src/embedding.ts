@@ -2,11 +2,10 @@ import { beginChatWork, isChatWorkHeld, CHAT_WORK_HELD } from "./chat-work.js";
 import { chatUpgradeLock, assertChatUnlocked, upgradeLockSql } from './upgrade-lock.js';
 import { assertSourceSnapshotAccepted, isSourceSnapshotHeld } from './source-snapshot.js';
 import { jobQueueClassSql, UPGRADE_AGING_MS } from './jobs.js';
-import { EVERYONE_HOLDER, itemAccessKnowledge } from "./item-access.js";
+import { EVERYONE_HOLDER, NARRATOR_ARCHIVE_HOLDER, PENDING_ACCESS_HOLDER, itemAccessKnowledge, loadItemAccessScopes, storedItemAccessScope, type ItemAccessScope } from "./item-access.js";
 import { StateSearchIndex, stateEvidenceReader } from "./state-search-index.js";
 import type { StateEvidence } from "./state-evidence.js";
 import { recognitionDetailSql, searchableMemoryParentSql } from "./memory-group-search.js";
-import { loadItemAccess, resolveItemAccess } from "./item-access.js";
 import { createHash } from "node:crypto";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { buildSourceUnits, splitAuxiliarySource, estimateTokens, queryViewAuthority, type SearchQuerySignal } from "@rcm/shared";
@@ -549,18 +548,71 @@ export class EmbeddingService {
   }
 
   async #indexContextualDetails(chatId?: string): Promise<number> {
-    const rows = this.db.prepare(`SELECT d.* FROM visible_memory_details d JOIN memories m ON m.id=d.memory_id
+    const parseStringArray = (raw: string | null | undefined): string[] => {
+      try {
+        const parsed = JSON.parse(raw ?? "[]");
+        return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string" && item.trim().length > 0) : [];
+      } catch {
+        return [];
+      }
+    };
+    const normalizeHolder = (value: string): string => value.trim().toLocaleLowerCase();
+    const isRevokedScope = (scope: ItemAccessScope): boolean =>
+      scope.explicit && !scope.pending && !scope.narratorOnly && !scope.everyone && scope.holders.length === 0;
+    const isScopeSubsetOf = (
+      detail: { holders: string[]; narratorOnly: boolean; pending: boolean; revoked: boolean },
+      candidateHolders: string[],
+    ): boolean => {
+      if (detail.pending || detail.revoked) return false;
+      if (candidateHolders.length === 0 || candidateHolders.includes(PENDING_ACCESS_HOLDER)) return false;
+      if (detail.narratorOnly) return true;
+      if (detail.holders.length === 0) return false;
+      if (candidateHolders.includes(EVERYONE_HOLDER)) return true;
+      if (detail.holders.includes(EVERYONE_HOLDER)) return false;
+      const candidateSet = new Set(candidateHolders.map(normalizeHolder));
+      return detail.holders.every((holder) => candidateSet.has(normalizeHolder(holder)));
+    };
+    const rows = this.db.prepare(`SELECT d.*,m.title AS parent_title,m.story_time AS parent_story_time,
+        m.locations_json AS parent_locations_json,m.known_by_json AS parent_known_by_json
+      FROM visible_memory_details d JOIN memories m ON m.id=d.memory_id
       WHERE d.active=1 AND m.active=1 AND ${searchableMemoryParentSql("m")} AND NOT ${recognitionDetailSql('d')} ${chatId ? "AND d.chat_id=?" : ""}
       ORDER BY d.chat_id,d.memory_id,d.created_at,d.id`).all(...(chatId ? [chatId] : [])) as any[];
+    const scopesByChat = new Map<string, Map<string, ItemAccessScope>>();
+    const rowsByChat = new Map<string, any[]>();
+    for (const row of rows) rowsByChat.set(row.chat_id, [...(rowsByChat.get(row.chat_id) ?? []), row]);
+    for (const [targetChatId, chatRows] of rowsByChat) {
+      const items: Array<{ kind: "detail" | "memory"; id: string }> = [
+        ...chatRows.map((row) => ({ kind: "detail" as const, id: String(row.id) })),
+        ...[...new Set(chatRows.map((row) => String(row.memory_id)))].map((id) => ({ kind: "memory" as const, id })),
+      ];
+      scopesByChat.set(targetChatId, loadItemAccessScopes(this.db, targetChatId, items));
+    }
     const groups = new Map<string, any[]>();
     for (const row of rows) {
-      const access = loadItemAccess(this.db, row.chat_id, [{ kind: "detail", id: row.id }]);
-      const scope = resolveItemAccess(access, "detail", row.id, JSON.parse(row.known_by_json));
-      const holders = [...itemAccessKnowledge(scope)].sort();
-      const scopeKey = JSON.stringify(holders);
+      const scopes = scopesByChat.get(row.chat_id)!;
+      const scope = storedItemAccessScope(scopes, "detail", row.id, parseStringArray(row.known_by_json));
+      const revoked = isRevokedScope(scope);
+      const holders = revoked ? [] : [...itemAccessKnowledge(scope)].sort();
+      const scopeKey = JSON.stringify(
+        scope.pending ? [PENDING_ACCESS_HOLDER]
+          : revoked ? ["__revoked__"]
+            : scope.narratorOnly ? [NARRATOR_ARCHIVE_HOLDER]
+              : holders,
+      );
       const key = JSON.stringify([row.chat_id, row.memory_id, scopeKey]);
-      groups.set(key, [...(groups.get(key) ?? []), { ...row, holders, scopeKey }]);
+      groups.set(key, [...(groups.get(key) ?? []), {
+        ...row, holders, narratorOnly: scope.narratorOnly && !scope.pending, pending: scope.pending, revoked, scopeKey,
+      }]);
     }
+    const loadParentHolders = (targetChatId: string, memoryId: string, fallbackJson: string | null | undefined): string[] => {
+      const scopes = scopesByChat.get(targetChatId)!;
+      const fallback = parseStringArray(fallbackJson);
+      const scope = storedItemAccessScope(scopes, "memory", memoryId, fallback.length ? fallback : [NARRATOR_ARCHIVE_HOLDER]);
+      if (scope.pending) return [PENDING_ACCESS_HOLDER];
+      if (isRevokedScope(scope)) return [];
+      if (scope.narratorOnly) return [NARRATOR_ARCHIVE_HOLDER];
+      return [...itemAccessKnowledge(scope)].sort();
+    };
     let indexed = 0;
     for (const members of groups.values()) {
       if (indexed >= 240) break;
@@ -571,8 +623,48 @@ export class EmbeddingService {
         WHERE p.chat_id=? AND p.active=1 AND m.lifecycle IN ('committed','client_pruned') AND m.memory_excluded=0 AND m.host_visibility IN ('active','all_before')
         AND p.message_id IN (SELECT value FROM json_each(?)) ORDER BY m.ordinal,p.start_offset`)
         .all(first.chat_id, JSON.stringify(sourceIds)) as Array<{ quote: string; access_json: string; canonical_hash: string }>;
-      const contexts = passages.filter((row) => JSON.stringify((JSON.parse(row.access_json) as Array<{ holder: string }>).map((grant) => grant.holder).sort()) === first.scopeKey).map((row) => row.quote);
-      const documents = members.map((row) => `${row.kind}: ${row.text}\nParticipants: ${JSON.parse(row.participants_json).join(", ")}`);
+      const contexts: string[] = [];
+      let contextTokens = 0;
+      const MAX_CONTEXT_TOKENS = 4_000;
+      const pushContext = (text: string): void => {
+        const trimmed = text.trim();
+        if (!trimmed || contexts.includes(trimmed)) return;
+        const cost = estimateTokens(trimmed);
+        if (contextTokens + cost > MAX_CONTEXT_TOKENS) return;
+        contexts.push(trimmed);
+        contextTokens += cost;
+      };
+      const parentHolders = loadParentHolders(first.chat_id, first.memory_id, first.parent_known_by_json);
+      const canShareParentHeader = isScopeSubsetOf(first, parentHolders);
+      if (canShareParentHeader) {
+        const headerParts: string[] = [];
+        if (typeof first.parent_title === "string" && first.parent_title.trim()) {
+          headerParts.push(`Scene: ${first.parent_title.trim()}`);
+        }
+        if (typeof first.parent_story_time === "string" && first.parent_story_time.trim()) {
+          headerParts.push(`Time: ${first.parent_story_time.trim()}`);
+        }
+        const parentLocations = parseStringArray(first.parent_locations_json);
+        if (parentLocations.length) headerParts.push(`Locations: ${parentLocations.join(", ")}`);
+        if (headerParts.length) pushContext(headerParts.join(" | "));
+      }
+      if (!first.pending && !first.revoked) {
+        for (const row of passages) {
+          let passageHolders: string[];
+          try {
+            const grants = JSON.parse(row.access_json) as Array<{ holder: string }>;
+            passageHolders = Array.isArray(grants) ? grants.map((grant) => grant.holder).filter((holder): holder is string => typeof holder === "string") : [];
+          } catch {
+            continue;
+          }
+          if (isScopeSubsetOf(first, passageHolders)) pushContext(row.quote);
+        }
+      }
+      const documents = members.map((row) => {
+        const participants = parseStringArray(row.participants_json);
+        const locations = parseStringArray(row.locations_json);
+        return `${row.kind}: ${row.text}\nParticipants: ${participants.join(", ")}${locations.length ? `\nLocations: ${locations.join(", ")}` : ""}`;
+      });
       const inputs = [...contexts, ...documents];
       const groupHash = sha256(JSON.stringify({ scope: first.scopeKey, ids: members.map((row) => row.id), inputs }));
       const hashes = documents.map((content) => sha256(`${groupHash}\0${content}`));
@@ -647,8 +739,9 @@ export class EmbeddingService {
       SELECT item.rowid FROM embedding_items item
       LEFT JOIN memories memory ON memory.id=item.source_id AND memory.active=1 AND ${searchableMemoryParentSql("memory")}
       LEFT JOIN visible_memory_details detail ON detail.id=item.source_id AND detail.active=1
+      LEFT JOIN memories detail_parent ON detail_parent.id=detail.memory_id AND detail_parent.active=1 AND ${searchableMemoryParentSql("detail_parent")}
       LEFT JOIN story_spine_nodes spine ON spine.id=item.source_id AND spine.generation_id='active' AND spine.status='active' AND spine.hidden=0
-      WHERE ((item.kind='memory' AND memory.id IS NULL) OR (item.kind='memory_detail' AND detail.id IS NULL)
+      WHERE ((item.kind='memory' AND memory.id IS NULL) OR (item.kind='memory_detail' AND (detail.id IS NULL OR detail_parent.id IS NULL))
         OR (item.kind='story_overview')
         OR (item.kind IN ('story_arc','story_segment') AND spine.id IS NULL)) ${chatId ? "AND item.chat_id=?" : ""}
     `).all(...(chatId ? [chatId] : [])) as Array<{ rowid: number }>;
@@ -850,12 +943,13 @@ export class EmbeddingService {
   }
 
   removeDetail(id: string): void {
-    const rows=this.db.prepare("SELECT rowid FROM embedding_items WHERE kind='memory_detail' AND source_id=?").all(id) as Array<{rowid:number}>;
+    const rows=this.db.prepare("SELECT rowid FROM embedding_items WHERE item_id=?").all(`detail:${id}`) as Array<{rowid:number}>;
     this.#deleteRows(rows.map(row=>row.rowid));
   }
 
   removeMemory(memoryId: string): void {
-    const items = this.db.prepare("SELECT rowid FROM embedding_items WHERE item_id=? OR (kind='memory_detail' AND source_json LIKE ?)").all(`memory:${memoryId}`, `%${memoryId}%`) as Array<{ rowid: number }>;
+    const items = this.db.prepare(`SELECT rowid FROM embedding_items WHERE (kind='memory' AND source_id=?)
+      OR (kind='memory_detail' AND (source_id IN (SELECT id FROM memory_details WHERE memory_id=?) OR json_extract(source_json,'$[0]')=?))`).all(memoryId, memoryId, memoryId) as Array<{ rowid: number }>;
     this.#deleteRows(items.map((item) => item.rowid));
     this.db.prepare("DELETE FROM embedding_failures WHERE item_id=?").run(`memory:${memoryId}`);
   }

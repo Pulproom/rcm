@@ -194,12 +194,12 @@ export function extractionUnits(messages: PendingMessage[], includeUserMessages:
 }
 
 /** Select by response state after resolving complete original turns. */
-function originalExtractionUnits(db: RcmDatabase, chatId: string, ledger: boolean, states = ['pending']): PendingMessage[][] {
+function originalExtractionUnits(db: RcmDatabase, chatId: string, ledger: boolean, states = ['pending'], membership?: ReturnType<typeof import('./turn-clock.js').sourceTurnMembership>): PendingMessage[][] {
   const gaps=new Set((db.prepare('SELECT message_id FROM gap_recovery_messages WHERE chat_id=?').all(chatId) as Array<{message_id:string}>).map(row=>row.message_id));
   return sourceTurns(db,chatId,turn=>{
     const response=turn.at(-1)!;
     return states.includes(response.extraction_state) && (ledger || response.lifecycle==='committed') && !turn.some(row=>gaps.has(row.message_id));
-  }).map(turn=>turn.filter(row=>row.role==='assistant' || !['skipped_policy','excluded_episode'].includes(row.extraction_state)));
+  }, membership).map(turn=>turn.filter(row=>row.role==='assistant' || !['skipped_policy','excluded_episode'].includes(row.extraction_state)));
 }
 
 export function adaptiveExtractionGroups(units: PendingMessage[][], targetTurns: number, maxSourceTokens = 56_000): PendingMessage[][] {
@@ -278,13 +278,13 @@ export function settleJobLlmCall(db: RcmDatabase, jobId: string, purpose: string
   })();
 }
 
-export function extractionBufferStats(db: RcmDatabase, chatId: string): ExtractionBufferStats {
+export function extractionBufferStats(db: RcmDatabase, chatId: string, membership?: ReturnType<typeof import('./turn-clock.js').sourceTurnMembership>): ExtractionBufferStats {
   const chat = db.prepare("SELECT include_user_messages,extraction_group_turns,edit_protection_turns FROM chats WHERE id=?").get(chatId) as
     | { include_user_messages: number; extraction_group_turns: number; edit_protection_turns: number }
     | undefined;
   const includeUserMessages = chat?.include_user_messages !== 0;
   const inherited = Boolean(db.prepare("SELECT 1 FROM chat_lineage WHERE child_chat_id=? AND status='inherited'").get(chatId));
-  const pending = originalExtractionUnits(db,chatId,inherited).flat().filter(message => includeUserMessages || message.role === 'assistant');
+  const pending = originalExtractionUnits(db,chatId,inherited,['pending'],membership).flat().filter(message => includeUserMessages || message.role === 'assistant');
   const protectedMessageIds = editProtectedMessageIds(db, chatId, chat?.edit_protection_turns ?? 2);
   const pendingUnits = extractionUnits(pending, includeUserMessages);
   const units = extractionUnits(pending.filter((message) => !protectedMessageIds.has(message.message_id)), includeUserMessages);
@@ -384,7 +384,7 @@ ${WHOLE_ATOM_ACCESS_GUIDANCE}
 - Preserve consent, refusal, safety signals, and important interaction boundaries in a relationship memory with parties, current state, and evidence.
 - For a newly observed directional relationship with no existing baseline, add relationshipBaselines only when the transcript explicitly establishes a prior state or a genuine first meeting. Leave unsupported axes unknown. Do not repeatedly estimate baselines for established pairs.
 - Create a promise_event observation when a future-facing or recurring obligation is established, reinforced, fulfilled, broken, released, or clearly passes its source-grounded schedule. A statement about later action is not a promise-ledger item when it is casual or fully completed within the same scene; preserve it in episode memory or dialogue when useful.
-- scheduledFor is a short source-grounded scheduled point only when the transcript explicitly supplies one. scheduled_passed requires a referenceIndex open promise with scheduledFor, a clearly later current point, and no direct kept/broken/released outcome. Preserve scheduledFor and add a concise statusReason.
+- scheduledFor is a short source-grounded scheduled point only when the transcript explicitly supplies one (prefer YYYY-MM-DD or YYYY-MM-DD HH:mm when a concrete calendar date is stated). scheduled_passed requires a referenceIndex open promise with scheduledFor, a clearly later current point, and no direct kept/broken/released outcome. Preserve scheduledFor and add a concise statusReason.
 - Preserve consequential recognition limits as short source-backed details: which learned identity the holder recognizes, and any explicitly established limit on recognition or contact. Every emitted socialKnowledge record must reference its concise recognition description through memoryKey and a non-empty cognitionDetailKeys. Preserve explicit limits rather than reducing them to an enum or knownAs; do not create records for every possible pair. Only link details whose entire content the holder knows. When updating recognition, state the source-supported current description; do not carry forward a contradicted recognition limit. Do not invent a recognition checklist or a note for every pair.
 - aware_of does not mean never met; interacted means recognized direct interaction, including reciprocal letters, messages, or calls; never require an in-person meeting. No record means unknown, not unfamiliar. Employment, fame, co-presence, a narrator's introduction, or another person's recognition alone do not establish this holder's awareness. Meeting or recognition does not reveal hidden identity or private facts.
 - Track social acquaintance separately and directionally. aware_of means the holder learned that the subject exists; interacted means the holder recognized and directly interacted with the subject. Mere co-presence or narration does not prove either direction.
@@ -1686,17 +1686,28 @@ export function markJobComplete(db: RcmDatabase, jobId: string, workerId: string
   return payload.sourceMessageIds;
 }
 
-/** List consumers need progress, never extraction prompts, sources or staged output. */
-export function projectJobListPayload(payload: Record<string, unknown>, kind?: string): Record<string, unknown> {
-  const projected = Object.fromEntries([
+const JOB_LIST_PAYLOAD_KEYS = [
     "sourceCoverage", "coverageRetry", "coverageParentJobId",
     "sourceRecovery", "sourceRecoveryMetadata", "pipelineStage", "pipelineManualRetry", "pipelineRetryAttempt", "llmCallStats", "llmUsage", "llmCallDiagnostics",
     "backfillRunId", "operationStage", "operationStageOrdinal", "operationStageTotal", "modelResponseDiagnostic", "candidateStatus", "stateRecovery", "seedResolutionDrops", "stateObservationDrops", "progressSent", "progressReturned", "progressApplied", "progressDrops", "cacheResetDiagnostic", "auditAdditionDrops", "smallReviewCount",
-  ].filter(key => payload[key] !== undefined).map(key => [key, payload[key]]));
+  ];
+// Keep SQL selection and the public list projection on one allowlist. Extra fields
+// are inputs to the existing typed projection and failure metadata, never prompts.
+export const jobListPayloadSql = `json_set((SELECT json_group_object(key,CASE type
+  WHEN 'object' THEN json(value) WHEN 'array' THEN json(value)
+  WHEN 'true' THEN json('true') WHEN 'false' THEN json('false') ELSE value END)
+  FROM json_each(payload_json) WHERE key IN (${[...JOB_LIST_PAYLOAD_KEYS,
+    'providerFailure','cursor','applied','diagnostics','stateInput','trigger','level','startOrdinal','endOrdinal','targetGroupId',
+    'batchId','sourceMessageIds','includeUserMessages'].map(key => "'"+key+"'").join(',')})),
+  '$.canonicalTranslationChunkCount',COALESCE(json_array_length(payload_json,'$.chunks'),0))`;
+
+/** List consumers need progress, never extraction prompts, sources or staged output. */
+export function projectJobListPayload(payload: Record<string, unknown>, kind?: string): Record<string, unknown> {
+  const projected = Object.fromEntries(JOB_LIST_PAYLOAD_KEYS.filter(key => payload[key] !== undefined).map(key => [key, payload[key]]));
   if (projected.stateRecovery) projected.stateRecovery = { ...(projected.stateRecovery as any), drops: ((projected.stateRecovery as any).drops ?? []).map(({candidate: _candidate,identity:_identity, ...drop}: any) => drop) };
   if (payload.providerFailure) projected.providerFailure = providerFailureMetadata(payload.providerFailure);
   if (kind === 'canonical_translation') projected.canonicalTranslation = {
-    completedChunks: payload.cursor, totalChunks: (payload.chunks as unknown[])?.length ?? 0,
+    completedChunks: payload.cursor, totalChunks: (payload.chunks as unknown[])?.length ?? payload.canonicalTranslationChunkCount ?? 0,
     applied: payload.applied, diagnostics: payload.diagnostics,
   };
   if (payload.stateInput) projected.stateInput = payload.stateInput;

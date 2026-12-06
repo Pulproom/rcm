@@ -1,6 +1,16 @@
+import { StoryNowSchema, storyNowTime } from "@rcm/shared";
+import { dashboardTranslations } from "./dashboard-translations.js";
+import { sourceTurnMembership } from "./turn-clock.js";
+import { DashboardServerTiming } from "./dashboard-timing.js";
+import * as DashboardReadModel from "@rcm/shared";
+import {timelineRowSearchText} from "@rcm/shared";
+import { buildDashboardHomeView, buildMonthCalendarModel, buildUpcomingCalendarEntries, resolveCalendarAnchor, storyGroups, storyActPlaces, storyScenes, sceneNumbers, timelineMemoryView, orderStoryMemories, isScene, memoryHasCanonicalScriptIssue, type DashboardModel } from '@rcm/shared';
+import { dashboardJobStatus } from './dashboard-job-status.js';
 import { previewCanonicalTranslation, startCanonicalTranslation, completeCanonicalTranslationJob } from './canonical-translation.js';
 import { jobListMetadata } from './job-list-metadata.js';
+import { createItemAccessReadContext } from './item-access.js';
 import { isPersonEntityType } from "@rcm/shared";
+import { dashboardHomeMemory } from "@rcm/shared";
 import { auxiliaryUsageMetadata } from '@rcm/shared';
 import { recordTranslationCall } from './processing-records.js';
 import { readProcessingHistory, readProcessingToday, readProcessingUnit, readProcessingCalls, readTranslationCalls } from './processing-history.js';
@@ -19,11 +29,12 @@ import { availableMemoryKey, scopeMemoryKey } from './extraction-memory-keys.js'
 import { emitsMemoryPlot, narrationLine } from "@rcm/shared";
 import { buildEmissionPlan, factReasonsFor, omitStateLinkedDetails, buildManifest, emittedMemoryItems, emittedMemoryRecords, memoryCardHasContent, prependAlwaysCards, traceEmissionPlan, type EmissionPlan } from "./emission-plan.js";
 import { markChatEngaged, recordOpenChat, deleteUnengagedChats, recentChatCleanup } from "./chat-engagement.js";
-import { sourceSnapshotStatus, withSourceSnapshot, assertSourceSnapshotAccepted } from './source-snapshot.js';
+import { sourceSnapshotSummary, sourceSnapshotStatus, withSourceSnapshot, assertSourceSnapshotAccepted } from './source-snapshot.js';
 import { SETTINGS_FAILURE_GUIDANCE, settingsFailureCode, settingsFailureMessage } from "@rcm/shared";
 import { initialMemoryGuidanceBlock, memoryGuidanceBlock, sharedPastPacket, withMemoryGuidance, clipLandmarkDisplayText } from "@rcm/shared";
 import { editPairProgress, listPairProgress, pairProgressResponse, renderPairProgress } from "./pair-progress.js";
-import { prepareOccasions, renderOccasions } from "./occasions.js";
+import { prepareOccasions, renderOccasions, selectOccasions } from "./occasions.js";
+import { createCalendarEvent, deleteCalendarEvent, readCalendarEvents, updateCalendarEvent } from "./calendar-events.js";
 import { countPendingSmallReviews, readSmallReviews, visibleSmallReviews, resolveSmallReviews } from "./small-review.js";
 import { patchMemoryLine } from './memory-detail-edits.js';
 import { CharacterWorkRequestSchema } from "@rcm/shared";
@@ -56,7 +67,7 @@ import { timeout } from "hono/timeout";
 import { MemoryReferences } from "./memory-references.js";
 import { finalizeMcpAnswer, mcpRecognitionIds, renderAuthorMcpAnswer } from "./mcp-answer.js";
 import { AUTHOR_ACTIVATION_KEY, longtermFloorActive, automaticDeliveryHistory, recordAutomaticDelivery, persistAutomaticActivationObservations, deliveredActivationObservation, type AutomaticActivationObservation } from "./recall-activation.js";
-import { projectJobListPayload, stageJobModelOutput, manualRetryPayload } from "./jobs.js";
+import { jobListPayloadSql, projectJobListPayload, stageJobModelOutput, manualRetryPayload } from "./jobs.js";
 import { inspectDraftEvidence, rescueDraftDialogues, describeEvidenceReview, countBlockingExtractionAudits, describeWithheldRecognitions, evidenceReviewIsBlocking } from "./evidence-review.js";
 import { emptyPacketManifest, mergePacketManifests, type PacketManifest } from "./packet-manifest.js";
 import { queueSourceRecovery, retrieveSourceEvidence, renderSourceEvidence, sourceEvidenceAtomKey } from "./source-evidence.js";
@@ -123,20 +134,24 @@ import { completeEpisodeJob } from "./episode-completion.js";
 import { hardDeleteMessage, hasDerivedState, purgeExpiredContent, syncSnapshot, syncChatTitle } from "./lifecycle.js";
 import { nowAlwaysInjectCount, deliverablePromiseSql, inheritNowDelivery } from './now-delivery.js';
 import { alwaysInjectEstimate, prepareAlwaysInject, prependAlwaysInject, automaticHardMemoryLimit, automaticHardTokenCeiling, automaticMemoryLimit, consolidateMemoryPacket, renderAlwaysInjectPlan, processedHistoryCoverage, lexicalCandidates, retrieve, mcpRetrievalAudience, type RetrievalCandidateClass, type RetrievalDiagnostics, type RetrievalSelectionRole } from "./retrieval.js";
-import { ServerLlmStore, ProviderRequestError } from "./server-llm.js";
+import { ServerLlmStore, ProviderRequestError, synthesizeMergedSceneWithServerLlm } from "./server-llm.js";
+import { MemoryCompressionExecuteRequestSchema, MemoryCompressionPreviewRequestSchema, MemoryCompressionSynthesisSchema } from "@rcm/shared";
+import { applyCompressedGroup, appendFoldedScenes, foldedChildren, listCompressedMemories, prepareCompression, previewMemoryCompression, unpackCompressedMemory } from "./memory-compression.js";
+import { applySceneMerge, prepareSceneMerge } from "./scene-merge.js";
+import { SceneMergeRequestSchema } from "@rcm/shared";
 declare const __RCM_DISTRIBUTION__: boolean | undefined;
 import { ServerExtractionWorker } from "./server-worker.js";
 import { detachRetryStorySupports, chatPacketBudgetKey, compileStorySpine, createStorySpineCompiler, completeStoryConsolidationById, expandArcForMemory, expandArcHits, invalidateStorySpine, invalidateStorySupports, storyMemoryCascadeSupportIds, storyMemorySupportIds, listStorySpine, maybeEnqueueStorySpine, storyBudgetLimit, storyOverviewRenderBudgetLimit, updateStorySpineGroup } from "./story-spine.js";
 import { buildEntityIdentityResolver, deleteEntity, listEntities, modelEntityContext, mergeEntities, previewEntityDelete, previewEntityMerge, refreshMemoryParticipantCounts } from "./entities.js";
-import { EVERYONE_HOLDER, NARRATOR_ARCHIVE_HOLDER, PENDING_ACCESS_HOLDER, linkedDetailKnowledge, promiseLinkedSupport, snapshotKnowledgeGrants, correctedPromiseDetailIds, publicKnowledgeScope, publicMemoryContext, publicMcpAnswers, memoryDetailAccess, readDetailAccessEdits, writeDetailAccessEdits, pruneDetailAccessEdits, syncDetailKnownBy, projectPromiseRow, promiseContributionState } from "./item-access.js";
+import { EVERYONE_HOLDER, NARRATOR_ARCHIVE_HOLDER, PENDING_ACCESS_HOLDER, linkedDetailKnowledge, promiseLinkedSupport, snapshotKnowledgeGrants, correctedPromiseDetailIds, publicKnowledgeScope, publicMemoryContext, publicMcpAnswers, loadDashboardItemAccess, memoryDetailAccess, readDetailAccessEdits, writeDetailAccessEdits, pruneDetailAccessEdits, syncDetailKnownBy, projectPromiseRow, promiseContributionState } from "./item-access.js";
 import { normalizeUnitScore } from "./scores.js";
 import { listReconciliationReviews, prepareReconciliation, resolveReconciliationReview } from "./reconciliation.js";
 import { recordProgressSent, prepareStateExtraction, usesStateExtraction } from "./state-extraction.js";
 import { memoryAdditionStopsAfterEvents } from "@rcm/shared";
 import { applyExtractionAuditPatch } from "./extraction-audit.js";
-import { changeEpisodeStart, closeEpisodeHold, episodeOverview, previewEpisodeStart, retryEpisode, releaseManualEpisode, startEpisodeHold, syncEpisodeMembership } from "./episodes.js";
+import { changeEpisodeStart, closeEpisodeHold, episodeOverview, episodeActivity, previewEpisodeStart, retryEpisode, releaseManualEpisode, startEpisodeHold, syncEpisodeMembership } from "./episodes.js";
 import { resolveSceneCharacters, resolveNarrationViewpoint, narrationViewpointKey, storedNarrationViewpoint } from "./perspectives.js";
-import { hasBufferedSource, ingestionSummary } from "./ingestion-state.js";
+import { hasBufferedSource, ingestionSummary, ingestionSourceCounts } from "./ingestion-state.js";
 import { listDashboardConflicts, resolveConflict, type ConflictResolution } from "./conflicts.js";
 import { readMemoryBookmarks, rememberMemoryPreferenceFields, setMemoryBookmark } from "./memory-bookmarks.js";
 import { InvalidViewPreferencesPatchError, readViewPreferences, ViewPreferencesStorageError, writePersonaHint, writeViewPreferences } from "./view-preferences.js";
@@ -202,6 +217,17 @@ function lastMatchingIndex<T>(items: T[], predicate: (item: T) => boolean): numb
 
 function injectionManifest(packet: string, manifest: PacketManifest, perspectives: string[], storySpineNodeIds: string[] = []) {
   return { source: packet ? "fresh" as const : "empty" as const, ...mergePacketManifests([manifest]), perspectives, storySpineNodeIds };
+}
+
+/** Promise due dates compare against the status-window date when this turn read one, else the latest recorded scene. */
+function storyToday(storyNow: unknown, latestStoryTime: number | undefined, latestStoryTimeText: string | undefined) {
+  const text = storyNowTime(storyNow), end = storedStoryTimeEnd(text);
+  return end === undefined ? { latestStoryTime, latestStoryTimeText } : { latestStoryTime: end, latestStoryTimeText: text };
+}
+
+function readStoryNowQuery(value: unknown) {
+  if (typeof value !== "string" || value.length > 2000) return undefined;
+  try { return StoryNowSchema.safeParse(JSON.parse(value)).data; } catch { return undefined; }
 }
 
 export function buildMemoryToolOpportunity(
@@ -272,7 +298,26 @@ export function createApp(dependencies: Dependencies): Hono {
   const restartScheduler = dependencies.restartScheduler ?? scheduleManagedRestart;
   let managedRestartScheduled = false;
   const serverInstanceId = (db.prepare("SELECT value FROM server_meta WHERE key='instance_id'").get() as { value: string }).value;
-  app.use("*", cors({ origin: "*", allowHeaders: ["Content-Type", "Authorization", "X-RCM-Plugin-Version", "X-RCM-API-Revision", "X-HTTP-Method-Override", "X-RCM-Photo-Meta", "Range"], allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"], exposeHeaders: ["Retry-After", "Content-Range"] }));
+  // The existing chat revision does not cover appearance/calendar edits. SQLite's
+  // connection change sequence also covers those writes and deletes without a migration.
+  const dashboardSession = randomUUID();
+  let translationCacheChanges = 0;
+  const dashboardVersion = () => JSON.stringify([dashboardSession,
+    Number(connectionChanges.get()) - translationCacheChanges, db.pragma('data_version', { simple: true })]);
+  function translationCacheChange<T>(write: () => T): T {
+    const before = Number(connectionChanges.get());
+    try { return write(); }
+    finally { translationCacheChanges += Number(connectionChanges.get()) - before; }
+  }
+  app.use("*", cors({ origin: "*", allowHeaders: ["Content-Type", "Authorization", "X-RCM-Plugin-Version", "X-RCM-API-Revision", "X-HTTP-Method-Override", "X-RCM-Photo-Meta", "Range"], allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"], exposeHeaders: ["Retry-After", "Content-Range", "Server-Timing"] }));
+  const dashboardTimings = new WeakMap<Request, DashboardServerTiming>();
+  app.use("/v1/*", async (context, next) => {
+    if (!/^\/v1\/(?:chats\/[^/]+\/(?:dashboard-view|dashboard-screen|dashboard-memory\/[^/]+|status)|admin\/chats|albums)$/.test(context.req.path)) return next();
+    const timing = new DashboardServerTiming();
+    dashboardTimings.set(context.req.raw, timing);
+    await next();
+    context.header("Server-Timing", timing.header());
+  });
   const overrideMethod = methodOverride({ app, header: "X-HTTP-Method-Override" });
   app.use("*", async (context, next) => {
     const override = context.req.header("X-HTTP-Method-Override");
@@ -315,7 +360,7 @@ export function createApp(dependencies: Dependencies): Hono {
     const health = {
       ok: true, version: RCM_SERVER_VERSION, apiRevision: RCM_API_REVISION, instanceId: serverInstanceId,
       vectorEnabled, embeddingReady: embeddings.ready, embedding: embeddings.status, reranker: reranker.status, serverTranslationCache: true, completeMemoryBackup: true,
-      serverLlm: llmStore.publicConfig, translationConnection:translationConnection.publicConfig, mcpSelector:mcpSelector.publicConfig, serverWorker: serverWorker.status, capabilities: { stateReconciliationV2: true, stateReconciliationV3: true, pipelineProgressV2: true, providerJsonMode: true, pipelineRetryStatus: true, landmarkAuditPatches: true, manualTimelineMemory: true, storyOverviewEditing: true, turnMemoryToolOpportunity: true, relationshipLandmarks: true, physicalIntimacyAutoInject: true, recallPortfolioV2: true, mcpAtomDelta: true, memoryToolReadiness: true, initialCalibration: true, initialRelationshipProjection: true, relationshipProjectionCursor: true, offscreenPromises: true, extractionAudit: true, atomAccess: true, beliefLifecycle: true, reconciliationReview: true, messageVisibility: true, sourceRangeOrganization: true, stagedMemoryGrouping: true, perspectiveResolution: true, ingestionState: true, relationshipScaleV2: true, qualitativeRelationships: true, memoryDetails: true, memoryLineEditing: true, intimacyMilestones: true, npcProminence: true, adaptiveExtraction: true, multilingualCanonicalMemory: true, canonicalTranslation: true, extractionGrouping: true, promptCoverageSuppression: true, durableLedger: true, chatLineage: true, manualLineageTransfer: true, dashboardLineageProbe: true, readOnlyLineageProbe: true, recallCoverage: true, socialKnowledge: true, lineageAcknowledgement: true, packetContractV2: true, physicalIntimacy: true, typedLandmarks: true, resolvedRelationshipBaseline: true, manualLedgerEditing: true, memoryToolControl: true, shortMemoryRefs: true, multiGenerationLineage: true, quoteReviewRemoved: true, injectionManifest: true, ledgerHistory: true, typedSexMilestones: true, deepRecall: true, aspectProvenance: true, creativeUnknownStates: true, retrievalPlannerV2: true, extractionBatches: true, episodeRegeneration: true, canonicalSuffixRegeneration: true, fullColdStartSync: true, storySpine: true, storySpineV2: true, memoryQuiz: true, quizManagement: true, memoryBudgetPresets: true, holderMemoryTraces: true, canonicalSourceNormalization: true, editProtection: true, cognitiveActivation: true, serverServiceTier: true, ...(retrievalTrace.dashboardAvailable ? { retrievalDiagnostics: true } : {}) },
+      serverLlm: llmStore.publicConfig, translationConnection:translationConnection.publicConfig, mcpSelector:mcpSelector.publicConfig, serverWorker: serverWorker.status, capabilities: { memoryCompression: true, stateReconciliationV2: true, stateReconciliationV3: true, pipelineProgressV2: true, providerJsonMode: true, pipelineRetryStatus: true, landmarkAuditPatches: true, manualTimelineMemory: true, storyOverviewEditing: true, turnMemoryToolOpportunity: true, relationshipLandmarks: true, physicalIntimacyAutoInject: true, recallPortfolioV2: true, mcpAtomDelta: true, memoryToolReadiness: true, initialCalibration: true, initialRelationshipProjection: true, relationshipProjectionCursor: true, offscreenPromises: true, extractionAudit: true, atomAccess: true, beliefLifecycle: true, reconciliationReview: true, messageVisibility: true, sourceRangeOrganization: true, stagedMemoryGrouping: true, perspectiveResolution: true, ingestionState: true, relationshipScaleV2: true, qualitativeRelationships: true, memoryDetails: true, memoryLineEditing: true, intimacyMilestones: true, npcProminence: true, adaptiveExtraction: true, multilingualCanonicalMemory: true, canonicalTranslation: true, extractionGrouping: true, promptCoverageSuppression: true, durableLedger: true, chatLineage: true, manualLineageTransfer: true, dashboardLineageProbe: true, readOnlyLineageProbe: true, recallCoverage: true, socialKnowledge: true, lineageAcknowledgement: true, packetContractV2: true, physicalIntimacy: true, typedLandmarks: true, resolvedRelationshipBaseline: true, manualLedgerEditing: true, memoryToolControl: true, shortMemoryRefs: true, multiGenerationLineage: true, quoteReviewRemoved: true, injectionManifest: true, ledgerHistory: true, typedSexMilestones: true, deepRecall: true, aspectProvenance: true, creativeUnknownStates: true, retrievalPlannerV2: true, extractionBatches: true, episodeRegeneration: true, canonicalSuffixRegeneration: true, fullColdStartSync: true, storySpine: true, storySpineV2: true, memoryQuiz: true, quizManagement: true, memoryBudgetPresets: true, holderMemoryTraces: true, canonicalSourceNormalization: true, editProtection: true, cognitiveActivation: true, serverServiceTier: true, sceneMerge: true, dialogueHiding: true, memoryLineStoryRewriteOption: true, calendarEvents: true, dashboardProjection: true, dashboardViews: true, ...(retrievalTrace.dashboardAvailable ? { retrievalDiagnostics: true } : {}) },
     };
     Object.assign(health.capabilities, {
       methodOverride: true,
@@ -364,7 +409,7 @@ export function createApp(dependencies: Dependencies): Hono {
       const body=await context.req.json().catch(()=>({}));
       for (const key of ['sourceChatId','targetChatId','parentChatId']) if (typeof body[key]==='string') assertUserChat(db,body[key]);
     }
-    const readOnlyPost = context.req.method === 'POST' && /\/(?:lineage\/(?:probe|preview)|memory-transplant\/preview|memory-additions\/(?:sources|preview)|canonical-translation\/preview|memory-groups\/preview|extraction-batches\/[^/]+\/preview-regeneration|entities\/(?:[^/]+\/delete-preview|merge-preview))$/.test(context.req.path);
+    const readOnlyPost = context.req.method === 'POST' && /\/(?:lineage\/(?:probe|preview)|memory-transplant\/preview|memory-additions\/(?:sources|preview)|canonical-translation\/preview|memory-groups\/preview|memory-compression\/preview|extraction-batches\/[^/]+\/preview-regeneration|entities\/(?:[^/]+\/delete-preview|merge-preview))$/.test(context.req.path);
     const sourceWrite = context.req.method === 'POST' && (/\/(?:reprocess|gap-recovery|jobs\/(?:retry-failed|requeue-cancelled|[^/]+\/resplit)|episodes\/[^/]+\/(?:retry|release)|extraction-audits\/[^/]+\/retry|social-knowledge\/backfill|story-spine\/rebuild|embeddings\/retry-failed|initial-calibration\/(?:retry|confirm|skip)|memory-(?:additions|groups)\/(?:create|[^/]+\/(?:apply|retry))|extraction-batches\/[^/]+\/regenerate-(?:episode|canonical)|regenerations\/[^/]+\/apply(?:-with-keep)?)$/.test(context.req.path)
       || context.req.path.endsWith('/small-reviews/resolve') && (await context.req.json().catch(()=>null))?.action === 'retry');
     const projectionRetry = context.req.method === 'PATCH' && context.req.path.endsWith('/relationships')
@@ -437,8 +482,8 @@ export function createApp(dependencies: Dependencies): Hono {
     recordTranslationCall(db,{...record,chatId:context.req.param('id'),site:'risu',failure:record.code?{code:record.code}:undefined});
     return context.json({ok:true});
   });
-  app.get("/v1/chats/:id/dashboard-home", (context) => {
-    const chatId = context.req.param("id");
+  app.get("/v1/chats/:id/dashboard-version", context => context.json({ version: dashboardVersion() }));
+  function dashboardReaders(chatId:string, home:boolean, screen=false) {
     // Lazily share successful projections, keeping each dataset's failure boundary.
     let ingestion: ReturnType<typeof ingestionSummary> | undefined;
     let lineage: ReturnType<typeof getChatLineage> | undefined;
@@ -451,20 +496,27 @@ export function createApp(dependencies: Dependencies): Hono {
       calibration: () => calibration ??= initialCalibrationView(db, chatId),
     };
     const readers = {
-      memories: () => readDashboardMemories(chatId),
+      memories: () => readDashboardMemories(chatId, home),
       relationships: () => readDashboardRelationships(chatId),
       entities: () => readDashboardEntities(chatId),
       viewPreferences: () => readViewPreferences(db, chatId),
-      world: () => readDashboardWorld(chatId, { includeHistory: "true" }),
+      world: () => readDashboardWorld(chatId, { includeHistory: home ? undefined : "true" },!screen),
       conflicts: () => ({ items: common.conflicts() }),
-      jobs: () => readDashboardJobs(chatId, common.ingestion()),
+      jobs: () => readDashboardJobs(chatId, common.ingestion(), home),
       lineage: common.lineage,
-      status: () => readDashboardStatus(chatId, common),
+      status: () => home ? cachedDashboardStatus(chatId, common) : readDashboardStatus(chatId, common),
       initialCalibration: () => initialCalibrationLedger(db, chatId, common.calibration()),
-      storySpine: () => listStorySpine(db, chatId),
+      storySpine: () => listStorySpine(db, chatId, home),
       socialKnowledge: () => readDashboardSocialKnowledge(chatId),
+      calendarEvents: () => ({ items: readCalendarEvents(db, chatId) }),
       gapRecovery: () => listGapRecovery(db,chatId),
     };
+    return readers;
+  }
+  app.get("/v1/chats/:id/dashboard-home", (context) => {
+    const chatId = context.req.param("id");
+    const home = context.req.query('projection') === 'home-v1';
+    const readers = dashboardReaders(chatId,home);
     // Keep partial failures isolated, just like the individual dashboard reads.
     const datasets = Object.fromEntries(Object.entries(readers).map(([key, read]) => {
       try { return [key, { ok: true, value: read() }]; }
@@ -473,12 +525,903 @@ export function createApp(dependencies: Dependencies): Hono {
         return [key, { ok: false, error: "Internal Server Error" }];
       }
     }));
-    return context.json({ datasets });
+    return context.json({ datasets, ...(home ? { projection: 'home-v1', version: dashboardVersion() } : {}) });
+  });
+
+  // Small session cache: canonical rows never leave the server except for this view.
+  const dashboardSources = new Map<string, {
+    version: string;
+    sources: any[];
+    spans: Array<{
+      memoryId: string;
+      start: number;
+      end: number;
+    }>;
+  }>();
+  function cachedDashboardSources(chatId: string, timing?: DashboardServerTiming) {
+    const cached = dashboardSources.get(chatId);
+    const version = dashboardVersion();
+    if (cached?.version === version)
+      return cached;
+    const read = () => db.prepare(`SELECT message_id,message_id id,ordinal,event_time time,role,source_kind,lifecycle,host_visibility,completed_turn_seq,
+      extraction_state,memory_excluded,content IS NOT NULL available FROM messages WHERE chat_id=?`).all(chatId) as any[];
+    const sources = timing ? timing.measure("sources", read) : read();
+    const order = () => {
+      const ordinals = new Map(sources.map(row => [row.id, row.ordinal]));
+      const references = db.prepare("SELECT DISTINCT memory_id,message_id FROM evidence_spans WHERE chat_id=? AND memory_id IS NOT NULL").all(chatId) as Array<{
+        memory_id: string;
+        message_id: string;
+      }>;
+      const spans = new Map<string, {
+        memoryId: string;
+        start: number;
+        end: number;
+      }>();
+      for (const ref of references) {
+        const ordinal = ordinals.get(ref.message_id);
+        if (ordinal === undefined)
+          continue;
+        const previous = spans.get(ref.memory_id);
+        if (previous) {
+          previous.start = Math.min(previous.start, ordinal);
+          previous.end = Math.max(previous.end, ordinal);
+        }
+        else
+          spans.set(ref.memory_id, {
+            memoryId: ref.memory_id,
+            start: ordinal,
+            end: ordinal
+          });
+      }
+      return [...spans.values()];
+    };
+    const spans = timing ? timing.measure("source-order", order) : order();
+    const value = {
+      version: dashboardVersion(),
+      sources,
+      spans
+    };
+    dashboardSources.delete(chatId);
+    dashboardSources.set(chatId, value);
+    while (dashboardSources.size > 4)
+      dashboardSources.delete(dashboardSources.keys().next().value!);
+    return value;
+  }
+  const dashboardRows = new Map<string, {
+    version: string;
+    value: ReturnType<typeof readDashboardMemories>;
+  }>();
+  function cachedDashboardMemories(chatId: string, home = false, timing?: DashboardServerTiming) {
+    const key = `${chatId}:${home}`;
+    const version = dashboardVersion();
+    const cached = dashboardRows.get(key);
+    if (cached?.version === version)
+      return cached.value;
+    const sources = cachedDashboardSources(chatId, timing);
+    const read = () => readDashboardMemories(chatId, home, !home, undefined, sources.spans);
+    const value = timing ? timing.measure("memory-read", read) : read();
+    // Canonical day precision/order is computed once; projections retain the global coordinates.
+    const other = dashboardRows.get(`${chatId}:${!home}`);
+    const coordinates = other?.version === version ? new Map(other.value.items.map(item => [item.id, {
+      dashboardOrder: item.dashboardOrder,
+      sceneNumber: item.sceneNumber
+    }])) : undefined;
+    const order = () => coordinates ? value.items.map(item => Object.assign(item, coordinates.get(item.id))) : orderStoryMemories(value.items, value.items.filter(isScene));
+    const ordered = timing ? timing.measure("order", order) : order();
+    let number = 0;
+    const language = home ? "" : (db.prepare("SELECT memory_language FROM chats WHERE id=?").get(chatId) as {
+      memory_language: string;
+    } | undefined)?.memory_language ?? "en";
+    const names = home ? [] : readDashboardEntities(chatId).items.flatMap(item => [item.name, item.displayName, ...(item.aliases ?? [])]).filter(Boolean);
+    ordered.forEach((item, index) => {
+      if (!coordinates) {
+        item.dashboardOrder = index + 1;
+        if (isScene(item))
+          item.sceneNumber = ++number;
+      }
+      if (!home)
+        item.canonicalMixed = memoryHasCanonicalScriptIssue(item, language, {
+          names
+        });
+    });
+    dashboardRows.delete(key);
+    dashboardRows.set(key, {
+      version: dashboardVersion(),
+      value
+    });
+    while (dashboardRows.size > 4)
+      dashboardRows.delete(dashboardRows.keys().next().value!);
+    return value;
+  }
+  const dashboardStatuses = new Map<string, {
+    version: string;
+    value: ReturnType<typeof readDashboardStatus>;
+  }>();
+  function rememberDashboardStatus(key: string, value: ReturnType<typeof readDashboardStatus>) {
+    dashboardStatuses.delete(key);
+    dashboardStatuses.set(key, { version: dashboardVersion(), value });
+    while (dashboardStatuses.size > 4) dashboardStatuses.delete(dashboardStatuses.keys().next().value!);
+    return value;
+  }
+  function cachedDashboardStatus(chatId: string, common?: Parameters<typeof readDashboardStatus>[1], summary = false) {
+    const key = `${chatId}:${summary}`;
+    const version = dashboardVersion();
+    const cached = dashboardStatuses.get(key);
+    if (cached?.version === version)
+      return cached.value;
+    const value = readDashboardStatus(chatId, common, true, summary ? "summary" : false);
+    return rememberDashboardStatus(key, value);
+  }
+  function dashboardMemoryReader(chatId: string, id: string, query: Record<string, unknown> = {}) {
+    const all = cachedDashboardMemories(chatId);
+    const numbers = sceneNumbers(all.items);
+    const body = readDashboardMemories(chatId, false, false, id);
+    const source = body.items[0];
+    if (!source)
+      return undefined;
+    const evidence = JSON.parse((db.prepare("SELECT evidence_json FROM memories WHERE chat_id=? AND id=?").get(chatId, id) as {
+      evidence_json: string;
+    }).evidence_json);
+    const memory: any = {
+      ...source,
+      dashboardOrder: all.items.find(item => item.id === id)?.dashboardOrder,
+      sceneNumber: numbers.get(id),
+      dashboardEvidence: {
+        status: "ready",
+        items: evidence
+      }
+    };
+    const ids = new Set<string>([
+      ...evidence.map((item: any) => item.messageId),
+      ...(source.keyDialogues ?? []).map((item: any) => item.messageId),
+      ...(source.details ?? []).flatMap((item: any) => (item.evidence ?? []).map((item: any) => item.messageId)),
+    ].filter(Boolean));
+    const detailIds = new Set((source.details ?? []).map((item: any) => item.id));
+    const relationships = readDashboardRelationships(chatId);
+    const relationshipEvents = relationships.events.filter(event => event.sourceMemoryId === id || detailIds.has(event.sourceDetailId));
+    const physicalIntimacy = readDashboardPhysicalIntimacy(chatId).items.filter(item => item.sourceMemoryId === id);
+    for (const item of [...relationshipEvents, ...physicalIntimacy])
+      for (const evidence of (typeof item.evidence === "string" ? JSON.parse(item.evidence) : item.evidence ?? []))
+        if (evidence.messageId)
+          ids.add(evidence.messageId);
+    const messages = db.prepare("SELECT * FROM messages WHERE chat_id=? AND message_id IN (SELECT value FROM json_each(?)) ORDER BY ordinal").all(chatId, JSON.stringify([...ids]));
+    const filtered = timelineMemoryView(all.items, {
+      landmarkOnly: query.landmarkOnly === true || query.landmarkOnly === "true",
+      bookmarkedOnly: query.bookmarkedOnly === true || query.bookmarkedOnly === "true",
+      pinnedOnly: query.pinnedOnly === true || query.pinnedOnly === "true",
+      alwaysInjectOnly: query.alwaysInjectOnly === true || query.alwaysInjectOnly === "true",
+      includeInactive: query.includeInactive === true || query.includeInactive === "true"
+    });
+    const ordered = orderStoryMemories(filtered.topLevel, all.items.filter(isScene));
+    const index = ordered.findIndex(item => item.id === id);
+    return {
+      memory,
+      messages,
+      relationshipEvents,
+      physicalIntimacy,
+      previous: ordered[index - 1]?.id,
+      next: index >= 0 ? ordered[index + 1]?.id : undefined,
+      alwaysInject: body.alwaysInject ? {
+        ...body.alwaysInject,
+        items: [],
+        totalCount: body.alwaysInject.items.length
+      } : undefined
+    };
+  }
+  async function attachDashboardTranslations(chatId:string, screen:string, value:any, query:Record<string,string|undefined>, timing:DashboardServerTiming) {
+    if (query.translationTarget !== 'ko') return value;
+    const translations = await timing.measure('translations', () => dashboardTranslations(db, serverInstanceId, chatId, screen, value, query));
+    return {...value, translations};
+  }
+  app.get("/v1/chats/:id/dashboard-memory/:memoryId", async context => {
+    const reader = dashboardTimings.get(context.req.raw)!.measure("reader", () => dashboardMemoryReader(
+      context.req.param("id"), context.req.param("memoryId"), context.req.query(),
+    ));
+    return reader ? context.json(await attachDashboardTranslations(context.req.param("id"), "timeline", {
+      ...reader,
+      version: dashboardVersion()
+    }, context.req.query(), dashboardTimings.get(context.req.raw)!)) : context.json({
+      error: "Memory not found"
+    }, 404);
+  });
+  const dashboardViews = new Map<string, {
+    version: string;
+    value: any;
+  }>();
+  const dashboardViewQuery = z.object({
+    storyNow: z.string().optional(),
+    screen: z.enum(["overview", "timeline"]),
+    instance: z.string().optional(),
+    version: z.string().optional(),
+    selected: z.string().max(500).optional(),
+    parent: z.string().max(500).optional(),
+    display: z.enum(["en", "ko"]).default("en"),
+    reader: z.enum(["true", "false"]).default("true"),
+    cursor: z.string().max(4000).optional(),
+    query: z.string().max(2000).default(""),
+    sortOrder: z.enum(["ascending", "descending"]).default("descending"),
+    bookmarkedOnly: z.enum(["true", "false"]).default("false"),
+    landmarkOnly: z.enum(["true", "false"]).default("false"),
+    pinnedOnly: z.enum(["true", "false"]).default("false"),
+    alwaysInjectOnly: z.enum(["true", "false"]).default("false"),
+    includeInactive: z.enum(["true", "false"]).default("false"),
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    tz: z.string().default("UTC"),
+    offset: z.coerce.number().int().min(0).max(1000000).default(0),
+    memoryIds: z.string().max(20000).default(""),
+    stateIds: z.string().max(20000).default(""),
+    persona: z.string().max(500).optional()
+  });
+  type DashboardViewQuery = z.infer<typeof dashboardViewQuery>;
+  type DashboardViewResult = {
+    value: any;
+  } | {
+    error: Record<string, unknown>;
+    status: 400 | 409;
+  };
+  function readDashboardCursor(cursorValue: string | undefined, rows: any[], chatId: string, signature: string, pageVersion: string): {
+    start: number;
+  } | {
+    error: Record<string, unknown>;
+    status: 400 | 409;
+  } {
+    let start = 0;
+    if (cursorValue) {
+      try {
+        const cursor = JSON.parse(Buffer.from(cursorValue, "base64url").toString("utf8"));
+        if (cursor.version !== pageVersion || cursor.signature !== signature || cursor.chatId !== chatId)
+          return {
+            error: {
+              code: "DASHBOARD_CURSOR_EXPIRED",
+              error: "Reload the first page"
+            },
+            status: 409
+          };
+        start = rows.findIndex(row => row.id === cursor.after) + 1;
+        if (!start)
+          return {
+            error: {
+              code: "DASHBOARD_CURSOR_EXPIRED",
+              error: "Reload the first page"
+            },
+            status: 409
+          };
+      }
+      catch {
+        return {
+          error: {
+            error: "Invalid cursor"
+          },
+          status: 400
+        };
+      }
+    }
+    return {
+      start
+    };
+  }
+  function encodeDashboardCursor(chatId: string, signature: string, pageVersion: string, after: string): string {
+    return Buffer.from(JSON.stringify({
+      chatId,
+      signature,
+      version: pageVersion,
+      after
+    })).toString("base64url");
+  }
+  function buildOverviewDashboard(chatId: string, query: DashboardViewQuery, timing: DashboardServerTiming) {
+    const commonReaders = dashboardReaders(chatId, true, true);
+    const stateIds = new Set(query.stateIds.split(",").filter(Boolean));
+    const sources = cachedDashboardSources(chatId, timing).sources;
+    const sourceCounts = {
+      messages: sources.length,
+      activeMessages: sources.filter(row => row.source_kind !== "archive" && row.host_visibility === "active" && ["committed", "pending"].includes(row.lifecycle)).length,
+      hasImportedMemory: sources.some(row => row.source_kind === "archive"),
+      cancelled: sources.filter(row => !row.memory_excluded && row.extraction_state === "cancelled").length
+    };
+    let homeIngestion: ReturnType<typeof ingestionSummary> | undefined;
+    const homeCommon = {
+      ingestion: () => homeIngestion ??= ingestionSummary(db, chatId, false, ingestionSourceCounts(sources), sourceTurnMembership(db, chatId, sources)),
+      conflicts: () => listDashboardConflicts(db, chatId, true),
+      lineage: commonReaders.lineage,
+      calibration: () => initialCalibrationView(db, chatId)
+    };
+    const readers = {
+      ...commonReaders,
+      relationships: () => ({
+        items: listRelationshipProjections(db, chatId),
+        events: []
+      }),
+      world: () => ({
+        ...readDashboardWorldUncached(chatId, {}, false, "summary"),
+        homeStates: stateIds.size ? readDashboardWorldUncached(chatId, {}, false, [...stateIds]) : {
+          assertions: [],
+          beliefs: [],
+          promises: []
+        }
+      }),
+      conflicts: () => ({
+        items: []
+      }),
+      status: () => {
+        const status = readDashboardStatus(chatId, homeCommon, true, true, sourceCounts);
+        rememberDashboardStatus(`${chatId}:true`, { ...status, progress: undefined });
+        return status;
+      },
+      jobs: () => readDashboardJobs(chatId, homeCommon.ingestion(), true, false, sourceCounts.cancelled),
+      storySpine: () => listStorySpine(db, chatId, "chapter"),
+      gapRecovery: () => listGapRecovery(db, chatId, true),
+      socialKnowledge: () => ({
+        items: listSocialKnowledge(db, chatId, [...stateIds].filter(id => id.startsWith("recognition:"))),
+        jobs: {}
+      }),
+    };
+    const datasets: Record<string, any> = {};
+    for (const [key, read] of Object.entries(readers)) {
+      try {
+        datasets[key] = {
+          ok: true,
+          value: timing.measure(key, () => key === "memories" ? cachedDashboardMemories(chatId, true, timing) : read())
+        };
+      }
+      catch {
+        datasets[key] = {
+          ok: false,
+          error: "Internal Server Error"
+        };
+      }
+    }
+    const value = (key: string, fallback: any) => datasets[key]?.ok ? datasets[key].value : fallback;
+    const world = value("world", {});
+    const relationships = value("relationships", {
+      items: [],
+      events: []
+    });
+    const prefs = value("viewPreferences", {
+      personaEntity: null,
+      hiddenAnniversaries: []
+    });
+    const entities = value("entities", {
+      items: []
+    }).items;
+    const personaName = query.persona?.normalize("NFKC").trim().toLocaleLowerCase();
+    const persona = prefs.personaEntity ?? entities.find((entity: any) =>
+      [entity.name, ...(entity.aliases ?? [])].some(name =>
+        String(name).normalize("NFKC").trim().toLocaleLowerCase() === personaName))?.name ?? null;
+    const model: DashboardModel = {
+      ...world,
+      storyNow: readStoryNowQuery(query.storyNow),
+      memories: value("memories", {
+        items: []
+      }).items,
+      relationships: relationships.items,
+      relationshipEvents: timing.measure("dailyImpacts", () => (db.prepare(`SELECT source_memory_id AS sourceMemoryId,source_start_ordinal AS sourceOrdinal,
+          (SELECT json_group_array(json_object('impact',json_extract(value,'$.impact'))) FROM json_each(changes_json)) AS changes
+          FROM relationship_events WHERE chat_id=? AND active=1`).all(chatId) as any[]).map(row => ({
+        ...row,
+        changes: JSON.parse(row.changes)
+      }))),
+      entities,
+      physicalIntimacy: [],
+      personaEntity: persona,
+      viewPreferences: prefs,
+      calendarEvents: value("calendarEvents", {
+        items: []
+      }).items,
+      assertions: world.assertions ?? [],
+      beliefs: world.beliefs ?? [],
+      promises: world.promises ?? [],
+      endedAssertions: [],
+      endedBeliefs: [],
+      promiseHistory: [],
+      pendingReviews: value("status", {}).pendingReviews
+    };
+    const date = query.date ? new Date(`${query.date}T12:00:00`) : new Date();
+    const times = sources;
+    const view = timing.measure("view", () => buildDashboardHomeView(model, times, chatId, date, query.tz, query.offset, query.memoryIds.split(",").filter(Boolean)));
+    const groups = storyGroups(value("storySpine", {}));
+    const running = groups.at(-1);
+    const place = running ? storyActPlaces(value("storySpine", {})).get(running.key) : undefined;
+    const chapter = running ? {
+      ...running,
+      place,
+      scenes: orderStoryMemories(model.memories.filter(item =>
+        (running.group.linkedMemoryIds ?? []).includes(item.id) && !item.capsule_parent_id && !item.recognitionOnly),
+        model.memories.filter(isScene)).length
+    } : null;
+    const projectDataset = (key: string, value: any) => {
+      if (datasets[key]?.ok)
+        datasets[key] = {
+          ok: true,
+          value
+        };
+    };
+    projectDataset("memories", {
+      items: view.memories
+    });
+    projectDataset("relationships", {
+      items: relationships.items,
+      events: []
+    });
+    projectDataset("world", {
+      ...world.homeStates,
+      seeds: []
+    });
+    projectDataset("storySpine", {
+      overview: null,
+      arcs: [],
+      currentProgress: []
+    });
+    projectDataset("conflicts", {
+      items: []
+    });
+    projectDataset("calendarEvents", {
+      items: []
+    });
+    const jobState = value("jobs", {
+      items: []
+    });
+    projectDataset("jobs", {
+      ...jobState,
+      items: jobState.items.filter((job: any) => ["queued", "leased", "failed"].includes(job.status))
+    });
+    const social = value("socialKnowledge", {
+      items: []
+    });
+    projectDataset("socialKnowledge", {
+      items: social.items.filter((item: any) => stateIds.has(`recognition:${item.holder}:${item.subject}`)),
+      jobs: {}
+    });
+    return ({
+      instanceId: serverInstanceId,
+      version: dashboardVersion(),
+      projection: "screen-v1",
+      datasets,
+      homeView: {
+        ...view.homeView,
+        chapter
+      },
+      memoryClock: DashboardReadModel.latestStoryTime(model),
+      screenCalendar: view.screenCalendar
+    });
+  }
+  function buildTimelineDashboard(chatId: string, query: DashboardViewQuery, timing: DashboardServerTiming): DashboardViewResult {
+    const all = timing.measure("memories", () => cachedDashboardMemories(chatId, false, timing));
+    const view = {
+      ...query,
+      bookmarkedOnly: query.bookmarkedOnly === "true",
+      landmarkOnly: query.landmarkOnly === "true",
+      pinnedOnly: query.pinnedOnly === "true",
+      alwaysInjectOnly: query.alwaysInjectOnly === "true",
+      includeInactive: query.includeInactive === "true"
+    };
+    const numbers = sceneNumbers(all.items);
+    const filtered = timelineMemoryView(all.items, view);
+    const term = query.query.trim().toLocaleLowerCase();
+    const language = (db.prepare("SELECT memory_language FROM chats WHERE id=?").get(chatId) as {
+      memory_language: string;
+    } | undefined)?.memory_language ?? "en";
+    const entities = readDashboardEntities(chatId).items;
+    const names = entities.flatMap((item: any) => [item.name, item.displayName, ...(item.aliases ?? [])]).filter(Boolean);
+    const translated = new Map<string, string>();
+    if (term && query.display === "ko" && language !== "ko") {
+      const sources = new Map<string, string>();
+      for (const memory of all.items) {
+        sources.set(`${memory.id}:title`, String(memory.title ?? ""));
+        sources.set(`${memory.id}:content`, String(memory.content ?? ""));
+        (memory.locations ?? []).forEach((text: string, index: number) => sources.set(`${memory.id}:location:${index}`, String(text)));
+      }
+      const cached = db.prepare(`SELECT item_id,source_hash,translated FROM translation_cache
+        WHERE chat_id=? AND server_instance_id=? AND source_language=? AND target_language='ko'
+        AND item_kind IN ('memory-title','memory-content','memory-location')`)
+        .all(chatId, serverInstanceId, language) as Array<{
+        item_id: string;
+        source_hash: string;
+        translated: string;
+      }>;
+      for (const item of cached) {
+        const source = sources.get(item.item_id);
+        if (source !== undefined && createHash("sha256").update(source).digest("hex") === item.source_hash)
+          translated.set(item.item_id, item.translated);
+      }
+    }
+    const search = (memory: any) => !term || timelineRowSearchText(
+      memory, numbers.get(memory.id), language === "ko" ? "en" : query.display, translated,
+      memory.canonicalMixed ?? memoryHasCanonicalScriptIssue(memory, language, { names }),
+    ).includes(term);
+    const matching = filtered.matching.filter(search);
+    const matchingIds = new Set(matching.map(item => item.id));
+    const parents = new Set(matching.map(item => item.capsule_parent_id));
+    const rows = query.parent
+      ? matching.filter(item => item.capsule_parent_id === query.parent)
+      : filtered.topLevel.filter(item => matchingIds.has(item.id) || parents.has(item.id));
+    const signature = JSON.stringify([
+      query.parent,
+      query.display,
+      query.query,
+      query.sortOrder,
+      view.bookmarkedOnly,
+      view.landmarkOnly,
+      view.pinnedOnly,
+      view.alwaysInjectOnly,
+      view.includeInactive
+    ]);
+    const pageVersion = createHash("sha256").update(JSON.stringify(rows.map(row => [
+      row.id,
+      row.sceneNumber,
+      row.dashboardOrder,
+      row.updated_at,
+      row.story_time,
+      row.source_ordinal,
+      row.source_end_ordinal,
+      row.bookmarked,
+      row.pinned,
+      row.alwaysInject,
+      row.active
+    ]))).digest("hex");
+    const position = readDashboardCursor(query.cursor, rows, chatId, signature, pageVersion);
+    if ("error" in position)
+      return position;
+    const start = position.start;
+    const page = query.parent ? rows : rows.slice(start, start + 30);
+    const light = (item: any): any => ({
+      ...Object.fromEntries([
+        "id",
+        "cardShape",
+        "memoryKey",
+        "recognitionOnly",
+        "type",
+        "title",
+        "content",
+        "participants",
+        "locations",
+        "story_time",
+        "story_time_normalized",
+        "landmark",
+        "landmarkKinds",
+        "active",
+        "bookmarked",
+        "pinned",
+        "alwaysInject",
+        "capsule_parent_id",
+        "userOnlyRetry",
+        "source_ordinal",
+        "source_end_ordinal",
+        "created_revision",
+        "created_at",
+        "updated_at",
+        "episode",
+        "dashboardOrder",
+        "canonicalMixed"
+      ].map(key => [key, item[key]])),
+      timelineListRow: true,
+      matchesSearch: search(item),
+      canonicalMixed: item.canonicalMixed,
+      capsuleChildCount: item.episode?.resolution === "compression" ? item.capsuleChildCount : matching.filter(child => child.capsule_parent_id === item.id).length,
+      sceneNumber: numbers.get(item.id)
+    });
+    const items = page.map(light);
+    const reader = !query.parent && !query.cursor && query.reader === "true" ? dashboardMemoryReader(chatId, query.selected || page[0]?.id || "", view) : undefined;
+    if (reader) {
+      const index = items.findIndex(item => item.id === reader.memory.id);
+      if (index < 0)
+        items.push({
+          ...reader.memory,
+          timelineListRow: false
+        });
+      else
+        items[index] = {
+          ...items[index],
+          ...reader.memory
+        };
+    }
+    const next = start + page.length < rows.length && page.length ? encodeDashboardCursor(chatId, signature, pageVersion, page.at(-1)!.id) : null;
+    return {
+      value: ({
+        instanceId: serverInstanceId,
+        version: dashboardVersion(),
+        projection: "screen-v1",
+        timelinePage: {
+          ids: page.map(item => item.id),
+          total: query.parent ? rows.length : rows.filter(search).length,
+          next,
+          reader: reader ? {
+            id: reader.memory.id,
+            previous: reader.previous,
+            next: reader.next
+          } : undefined
+        },
+        datasets: {
+          memories: {
+            ok: true,
+            value: {
+              items,
+              alwaysInject: reader?.alwaysInject
+            }
+          },
+          entities: {
+            ok: true,
+            value: {
+              items: entities
+            }
+          },
+          relationships: {
+            ok: true,
+            value: {
+              items: [],
+              events: reader?.relationshipEvents ?? []
+            }
+          },
+          messages: {
+            ok: true,
+            value: {
+              items: reader?.messages ?? []
+            }
+          },
+          status: {
+            ok: true,
+            value: cachedDashboardStatus(chatId, undefined, true)
+          }
+        },
+        physicalIntimacy: reader?.physicalIntimacy ?? []
+      })
+    };
+  }
+  app.get("/v1/chats/:id/dashboard-view", async context => {
+    const chatId = context.req.param("id");
+    const timing = dashboardTimings.get(context.req.raw)!;
+    const query = dashboardViewQuery.parse(context.req.query());
+    try {
+      new Intl.DateTimeFormat("en", {
+        timeZone: query.tz
+      });
+    }
+    catch {
+      return context.json({
+        error: "Invalid time zone"
+      }, 400);
+    }
+    const translatedSearch = query.screen === "timeline" && query.display === "ko" && Boolean(query.query.trim());
+    if (!translatedSearch && query.instance === serverInstanceId && query.version === dashboardVersion())
+      return context.json({
+        version: dashboardVersion(),
+        notModified: true
+      });
+    const cacheKey = JSON.stringify([chatId, {
+      ...query,
+      instance: undefined,
+      version: undefined
+    }]);
+    const cached = dashboardViews.get(cacheKey);
+    if (!translatedSearch && cached?.version === dashboardVersion())
+      return context.json(await attachDashboardTranslations(chatId, query.screen, cached.value, context.req.query(), timing));
+    const finish = async (value: any) => {
+      dashboardViews.delete(cacheKey);
+      if (!translatedSearch && Object.values(value.datasets ?? {}).every((dataset: any) => dataset.ok))
+        dashboardViews.set(cacheKey, {
+          version: dashboardVersion(),
+          value
+        });
+      while (dashboardViews.size > 12)
+        dashboardViews.delete(dashboardViews.keys().next().value!);
+      return context.json(await attachDashboardTranslations(chatId, query.screen, value, context.req.query(), timing));
+    };
+    const result = query.screen === "overview" ? {
+      value: buildOverviewDashboard(chatId, query, timing)
+    } : buildTimelineDashboard(chatId, query, timing);
+    if ("error" in result)
+      return context.json(result.error, result.status);
+    return finish(result.value);
+  });
+  // One versioned response for the remaining screens; subreads stay parallel and isolated.
+  app.get("/v1/chats/:id/dashboard-screen", async (context) => {
+    const query = context.req.query();
+    const chatId = context.req.param("id");
+    const chat = encodeURIComponent(chatId);
+    const screen = query.screen ?? "";
+    const common = {
+      status: "status?view=screen&summary=true",
+      entities: "entities",
+      viewPreferences: "view-preferences",
+      initialCalibration: "initial-calibration",
+      storySpine: "story-spine",
+      conflicts: "conflicts",
+      reviews: "reconciliation-reviews?status=pending&view=list",
+      audits: "extraction-audits?view=list",
+      jobs: "jobs?view=screen",
+      calendarEvents: "calendar-events"
+    };
+    const scope = new URLSearchParams({
+      persona: query.persona ?? "",
+      selectedPerson: query.selectedPerson ?? ""
+    });
+    const memories = "memories?" + new URLSearchParams({
+      ...query,
+      view: screen
+    });
+    const fullPair = Boolean(query.selectedPair);
+    const paths: Record<string, Record<string, string | null>> = {
+      story: {
+        ...Object.fromEntries(["storySpine", "entities", "viewPreferences", "status"].map(key => [key, (common as any)[key]])),
+        memories,
+        relationships: "relationships?view=list"
+      },
+      initial: {
+        memories,
+        relationships: "relationships?view=list",
+        entities: common.entities,
+        viewPreferences: common.viewPreferences,
+        initialCalibration: common.initialCalibration,
+        status: common.status,
+        world: "world-state?includeHistory=true&view=person&" + scope,
+        socialKnowledge: "social-knowledge?view=person&" + scope,
+        physicalIntimacy: null
+      },
+      relationships: {
+        memories,
+        relationships: fullPair ? "relationships" : "relationships?view=list",
+        entities: common.entities,
+        viewPreferences: common.viewPreferences,
+        initialCalibration: common.initialCalibration,
+        status: common.status,
+        pairProgress: fullPair ? "pair-progress?userPersonaName=" + encodeURIComponent(query.persona ?? "") : null,
+        world: fullPair ? "world-state?includeHistory=true" : null,
+        socialKnowledge: fullPair ? "social-knowledge" : null,
+        physicalIntimacy: fullPair ? "physical-intimacy" : null
+      },
+      world: {
+        memories,
+        ...Object.fromEntries([
+          "entities",
+          "relationships",
+          "viewPreferences",
+          "calendarEvents",
+          "initialCalibration",
+          "conflicts",
+          "reviews",
+          "audits",
+          "status"
+        ].map(key => [key, key === "relationships" ? "relationships?view=list" : (common as any)[key]])),
+        world: query.calendar === "true" ? "world-state?view=calendar" : "world-state?includeHistory=true"
+      },
+      reviews: {
+        conflicts: common.conflicts,
+        reviews: common.reviews,
+        audits: common.audits,
+        status: common.status
+      },
+      conflicts: {
+        conflicts: common.conflicts,
+        status: common.status
+      },
+      operations: {
+        jobs: common.jobs,
+        status: "status?view=screen"
+      },
+      data: {
+        status: common.status
+      },
+      settings: {
+        status: common.status,
+        entities: common.entities
+      },
+    };
+    if (!paths[screen])
+      return context.json({
+        error: "Unknown dashboard screen"
+      }, 400);
+    if (query.instance === serverInstanceId && query.version === dashboardVersion())
+      return context.json({
+        version: dashboardVersion(),
+        notModified: true
+      });
+    const datasets = Object.fromEntries(await dashboardTimings.get(context.req.raw)!.measure("readers", () => Promise.all(Object.entries(paths[screen]!).map(async ([key, path]) => {
+      if (!path)
+        return [key, {
+          ok: true,
+          value: key === "world" ? {
+            assertions: [],
+            beliefs: [],
+            promises: [],
+            endedAssertions: [],
+            endedBeliefs: [],
+            promiseHistory: []
+          } : {
+            items: [],
+            jobs: {}
+          }
+        }];
+      try {
+        const response = await app.request("/v1/chats/" + chat + "/" + path, {
+          headers: context.req.raw.headers
+        });
+        const value = await response.json();
+        return [key, response.ok ? {
+          ok: true,
+          value
+        } : {
+          ok: false,
+          error: "Internal Server Error"
+        }];
+      }
+      catch {
+        return [key, {
+          ok: false,
+          error: "Internal Server Error"
+        }];
+      }
+    }))));
+    if (screen === "story" && datasets.storySpine?.ok && datasets.memories?.ok) {
+      const spine = datasets.storySpine.value;
+      const selection = DashboardReadModel.storySelection(spine, query);
+      const ids = new Set(datasets.memories.value.items.map((item: any) => item.id));
+      const project = (group: any, visible: boolean) => {
+        const { flows, beats, activeTransitions, ...metadata } = group;
+        return {
+          ...(visible ? group : metadata),
+          linkedMemoryIds: (group.linkedMemoryIds ?? []).filter((id: string) => ids.has(id))
+        };
+      };
+      const groups = new Map(DashboardReadModel.storyGroups(spine).map(item => [item.group, item.key]));
+      datasets.storySpine = {
+        ok: true,
+        value: {
+          ...spine,
+          arcs: (spine.arcs ?? []).map((part: any) => ({
+            ...project(part, part === selection.season?.part),
+            segments: (part.segments ?? []).map((group: any) => project(group, groups.get(group) === selection.act?.key))
+          })),
+          currentProgress: (spine.currentProgress ?? []).map((group: any) => project(group, groups.get(group) === selection.act?.key)),
+        }
+      };
+    }
+    if (screen === "world" && query.calendar === "true") {
+      const calendar = datasets.memories?.value?.screenCalendar;
+      if (calendar) {
+        datasets.world = {
+          ok: true,
+          value: {
+            assertions: [],
+            beliefs: [],
+            promises: [],
+            endedAssertions: [],
+            endedBeliefs: [],
+            promiseHistory: [],
+            seeds: []
+          }
+        };
+        datasets.relationships = {
+          ok: true,
+          value: {
+            items: [],
+            events: []
+          }
+        };
+        datasets.calendarEvents = {
+          ok: true,
+          value: {
+            items: [...new Map(calendar.entries.flatMap(([, entries]: any) => entries.filter((item: any) => item.event).map((item: any) => [item.event.id, item.event]))).values()]
+          }
+        };
+        for (const key of ["conflicts", "reviews", "audits"])
+          datasets[key] = {
+            ok: true,
+            value: {
+              items: []
+            }
+          };
+      }
+    }
+    return context.json(await attachDashboardTranslations(chatId, screen, {
+      instanceId: serverInstanceId,
+      version: dashboardVersion(),
+      datasets
+    }, query, dashboardTimings.get(context.req.raw)!));
   });
   app.post("/v1/translations/cache/lookup", async (context) => {
     const body = await context.req.json() as { keys?: unknown };
     const keys = Array.isArray(body.keys) ? body.keys.filter((key): key is string => typeof key === "string" && key.length <= 512).slice(0, 500) : [];
-    return context.json({ items: lookupTranslations(db, keys) });
+    const items = translationCacheChange(() => lookupTranslations(db, keys));
+    return context.json({ items });
   });
   app.post("/v1/translations/cache/upsert", async (context) => {
     const body = await context.req.json() as { items?: unknown };
@@ -487,18 +1430,18 @@ export function createApp(dependencies: Dependencies): Hono {
       .every((field) => typeof item[field] === "string"));
     if (items.length !== body.items.length) return context.json({ error: "Invalid translation cache item" }, 400);
     if (items.some((item: any) => isChatWorkHeld(db, item.chatId))) return context.json({ code: "CHAT_WORK_HELD", error: CHAT_WORK_HELD }, 409);
-    upsertTranslations(db, items);
+    translationCacheChange(() => upsertTranslations(db, items));
     return context.json({ ok: true, ...translationCacheStats(db) });
   });
   app.post("/v1/translations/cache/invalidate", async (context) => {
     const body = await context.req.json() as Record<string, unknown>;
     const match = Object.fromEntries(["serverInstanceId", "chatId", "kind", "itemId", "itemIdPrefix"]
       .flatMap((key) => typeof body[key] === "string" ? [[key, body[key]]] : []));
-    return context.json({ ok: true, removed: invalidateTranslations(db, match) });
+    return context.json({ ok: true, removed: translationCacheChange(() => invalidateTranslations(db, match)) });
   });
   app.get("/v1/translations/cache/stats", (context) => context.json(translationCacheStats(db)));
   app.delete("/v1/translations/cache", (context) => {
-    const removed = db.prepare("DELETE FROM translation_cache").run().changes;
+    const removed = translationCacheChange(() => db.prepare("DELETE FROM translation_cache").run().changes);
     return context.json({ ok: true, removed });
   });
   app.get("/v1/chats/:id/memory-tools/readiness", (context) => context.json(memoryToolReadiness(db, context.req.param("id"))));
@@ -592,6 +1535,7 @@ export function createApp(dependencies: Dependencies): Hono {
         requiresLanguageReprocess: languageState.pending_memory_language !== null,
         packet: "",
         stableAnchors: "",
+        memoryClock: readMemoryClock(parsed.chatId),
         estimatedTokens: 0,
         selected: [],
         injectionManifest: { source: "empty", perspectives: [], memoryIds: [], detailIds: [], atomKeys: [], storySpineNodeIds: [], relationshipPairs: [], beliefIds: [], assertionIds: [], promiseIds: [], intimacyMilestoneIds: [] },
@@ -852,7 +1796,7 @@ export function createApp(dependencies: Dependencies): Hono {
       }) : value;
     // Active stored memories are processed records; use the entire chat, not
     // only selected hits or the unprocessed newest prompt. Read once per packet.
-    const storyTimes = db.prepare("SELECT story_time FROM memories WHERE chat_id=? AND active=1 AND story_time IS NOT NULL").all(parsed.chatId) as Array<{ story_time: string }>;
+    const storyTimes = db.prepare("SELECT id,story_time FROM memories WHERE chat_id=? AND active=1 AND story_time IS NOT NULL").all(parsed.chatId) as Array<{ id: string; story_time: string }>;
     let latestStoryTimeText: string | undefined;
     const latestStoryTime = storyTimes.reduce<number | undefined>((latest, row) => {
       const end = storedStoryTimeEnd(row.story_time);
@@ -864,10 +1808,15 @@ export function createApp(dependencies: Dependencies): Hono {
     const preferredRelationshipNames = [parsed.identityHints?.userPersonaName, parsed.identityHints?.hostCharacterName,
       ...(db.prepare("SELECT entity_name FROM entity_prominence WHERE chat_id=? AND (tier='core' OR pinned=1)").all(parsed.chatId) as Array<{entity_name:string}>).map(row => row.entity_name)]
       .flatMap(name => { if (!name || !modelAllowsName(name)) return []; const identity = resolveRelationshipName(name); return identity.ambiguous || !modelAllowsName(identity.canonical) ? [] : [identity.canonical]; });
+    const occasions = parsed.upcomingOccasions === false ? { asOf: null, items: [] } : prepareOccasions(db, parsed.chatId, parsed.profile, retrievalPerspectives, parsed.identityHints?.userPersonaName, { kind: "author", sceneCharacters }, parsed.storyNow);
+    const occasionBudget = occasions.items.some((item) => item.kind === "calendar" || item.kind === "schedule") ? 260 : 160;
+    const deliveredOccasionItems = selectOccasions(occasions.asOf, occasions.items, occasionBudget, pricing);
+    const occasionDeliveredStateIds = new Set(deliveredOccasionItems.flatMap((item) => (item.stateItemId ? [item.stateItemId] : [])));
     const stateCandidates = automaticStateCandidates(stateCorpus, { perspectives: retrievalPerspectives, sceneCharacters, preferredRelationshipNames,
       activeNames: [...new Set([...namesPresent, ...namesMentioned])], query: retrievalSignals.map(signal => signal.text).join("\n"), semantic: semantic.stateScores,
-      covered: new Set(trustedPromptSourceMessageIds), latestStoryTime, latestStoryTimeText, trace: stateTrace, memoryOnly: parsed.memoryOnlyInjection,
-      namesRecognitionIds: new Set(sceneNames.recognitionIds), sceneRecognitionIds: new Set(sceneNames.sceneRecognitionIds) });
+      covered: new Set(trustedPromptSourceMessageIds), ...storyToday(parsed.storyNow, latestStoryTime, latestStoryTimeText), trace: stateTrace, memoryOnly: parsed.memoryOnlyInjection,
+      namesRecognitionIds: new Set(sceneNames.recognitionIds), sceneRecognitionIds: new Set(sceneNames.sceneRecognitionIds) })
+      .filter((row) => !occasionDeliveredStateIds.has(row.item.id));
     const stateBudget = parsed.memoryOnlyInjection ? 0 : sharedStateBudget(remainingBudget);
     // A mandatory row that cannot fit alone must not consume the memory lane
     // during portfolio selection, only to be dropped after all cards yielded.
@@ -876,7 +1825,6 @@ export function createApp(dependencies: Dependencies): Hono {
     const selectedState = selectAutomaticState(stateCandidates.filter(row=>!impossibleState.has(row.item.id)), stateBudget, pricing, allocation.sceneRelationships);
     const ceilingDroppedState = new Set<string>();
     let progress = parsed.pairProgress !== true ? "" : renderPairProgress(listPairProgress(db,parsed.chatId,parsed.identityHints?.userPersonaName).filter(pair=>modelAllowsName(pair.persona)&&modelAllowsName(pair.character)),namesPresent,{ initialSetupOnly });
-    const occasions = parsed.upcomingOccasions === false ? { asOf: null, items: [] } : prepareOccasions(db, parsed.chatId, parsed.profile, retrievalPerspectives, parsed.identityHints?.userPersonaName, { kind: "author", sceneCharacters });
     // Present calendar context is fixed output, charged before memories compete.
     let emissionPlan: EmissionPlan;
     const rebuildPacket = (viewpoint?: string) => {
@@ -890,7 +1838,7 @@ export function createApp(dependencies: Dependencies): Hono {
       emittedAtomKeys = new Set(emittedManifest.atomKeys);
       let body = consolidateMemoryPacket(db, parsed.chatId, bufferedSource, [...perspectiveSections, { name: "shared", data: state.xml }], selectedItems, "recall", "context", [...recentMemoryIds].filter((id) => selectedItems.some((item) => item.id === id)), activeTurnPerspectives, finalStory.xml, emittedManifest, latestStoryTime, sceneNames.text, undefined, emissionPlan, viewpoint);
       body=prependAlwaysInject(body,renderAlwaysInjectPlan(emissionPlan, viewpoint));
-      const calendar = renderOccasions(occasions.asOf, occasions.items, 160, viewpoint, pricing);
+      const calendar = renderOccasions(occasions.asOf, deliveredOccasionItems, occasionBudget, viewpoint, pricing);
       if (progress) body = (body || "<rp_memory_context></rp_memory_context>").replace("</rp_memory_context>", `${progress}\n</rp_memory_context>`);
       if (calendar) body = (body || "<rp_memory_context></rp_memory_context>").replace("</rp_memory_context>", `${calendar}\n</rp_memory_context>`);
       const deliveredDetails = selectedItems.flatMap(item => item.details
@@ -997,7 +1945,8 @@ export function createApp(dependencies: Dependencies): Hono {
         const peripheral = lastMatchingIndex(selectedItems, item => !protectedScene(item) && !floorProtected(item)
           && ["longterm", "association", "serendipity"].includes(selectedRoles.get(item.id) ?? ""));
         if (peripheral >= 0) { fitAt(peripheral); continue; }
-        if (occasions.items.length) { occasions.items.pop(); packet = rebuildPacket(); continue; }
+        // Trim the same selected whole items that rebuildPacket renders.
+        if (deliveredOccasionItems.length) { deliveredOccasionItems.pop(); packet = rebuildPacket(); continue; }
         // 2. State outside the active scene yields before older continuity.
         const outside = lastMatchingIndex(selectedState, row => !row.active && !row.alwaysInject && !row.protectedPromise && !row.pinned);
         if (allowStateRemoval && outside >= 0) { dropState(outside); continue; }
@@ -1134,6 +2083,7 @@ export function createApp(dependencies: Dependencies): Hono {
       requiresLanguageReprocess: languageState.pending_memory_language !== null,
       packet,
       stableAnchors,
+      memoryClock: DashboardReadModel.latestStoryTime({memories:storyTimes}),
       estimatedTokens: estimateTokens(packet),
       assembly,
       selected: emittedMemoryRecords(emissionPlan!).map(publicMemoryContext),
@@ -1996,7 +2946,8 @@ export function createApp(dependencies: Dependencies): Hono {
     let semantic: Awaited<ReturnType<EmbeddingService["searchBatchDetailed"]>> = [];
     let semanticStatus = body.focus ? "unavailable" : "not_requested";
     let embeddingMs = 0;
-    if (body.focus && embeddings.ready) {
+    const compressed = db.prepare("SELECT 1 FROM episodes WHERE chat_id=? AND memory_id=? AND resolution='compression' AND status='capsuled'").get(chatId,memoryId);
+    if (body.focus && embeddings.ready && !compressed) {
       const embeddingStarted = performance.now();
       const deadline = AbortSignal.timeout(2_000);
       const signal = AbortSignal.any([context.req.raw.signal, deadline]);
@@ -2025,6 +2976,7 @@ export function createApp(dependencies: Dependencies): Hono {
       new Set([...(body.alreadyPresentAtomKeys??[]),...(body.excludeAtomKeys??[])]));
     result.packet = appendSceneNames(renderAuthorMcpAnswer(result.answers ?? [],result.emissionPlan,result.eligibleCandidates,()=>body.ref,storedNarrationViewpoint(db,chatId),
         new Set([...(body.alreadyPresentAtomKeys??[]),...(body.excludeAtomKeys??[])])), names);
+    if (compressed) result.packet = appendFoldedScenes(db,chatId,memoryId,result.packet,body.focus ?? "",audience.sceneCharacters,body.tokenBudget);
     result.deliveredAtomKeys=[...new Set([...result.deliveredAtomKeys,...names.atomKeys])];
     result.estimatedTokens = estimateTokens(result.packet);
     const timings = { serverMs: performance.now() - started, rerankCalls: 0, rerankTotalTokens: 0, embeddingMs };
@@ -2039,7 +2991,7 @@ export function createApp(dependencies: Dependencies): Hono {
     });
     return context.json({ answers: publicMcpAnswers(result.answers ?? []), packet: result.packet, selected: result.selected.map(publicMemoryContext),
       deliveredAtomKeys: result.deliveredAtomKeys, deliveredSourceRanges: result.deliveredSourceRanges,
-      timings, semanticStatus });
+      estimatedTokens:result.estimatedTokens, timings, semanticStatus });
   });
 
   app.post("/v1/turn/delivery", async (context) => {
@@ -2074,7 +3026,16 @@ export function createApp(dependencies: Dependencies): Hono {
     return context.json({ ok: true });
   });
 
-  app.get("/v1/admin/chats", (context) => context.json({ items: listAdminChats(db, retrievalTrace.dashboardAvailable), recentCleanup: recentChatCleanup(db) }));
+  let dashboardInventory: { version: string; value: { items: ReturnType<typeof listAdminChats>; recentCleanup: ReturnType<typeof recentChatCleanup> } } | undefined;
+  app.get("/v1/admin/chats", (context) => {
+    const version = dashboardVersion();
+    if (dashboardInventory?.version === version) return context.json(dashboardInventory.value);
+    const value = dashboardTimings.get(context.req.raw)!.measure("inventory", () => ({
+      items: listAdminChats(db, retrievalTrace.dashboardAvailable), recentCleanup: recentChatCleanup(db),
+    }));
+    dashboardInventory = { version: dashboardVersion(), value };
+    return context.json(value);
+  });
   if (typeof __RCM_DISTRIBUTION__ === "undefined" || !__RCM_DISTRIBUTION__) app.put("/v1/admin/chats/:id/retrieval-diagnostics", async (context) => {
     if (!retrievalTrace.dashboardAvailable) return context.json({ error: "Not found" }, 404);
     const body = await context.req.json().catch(() => undefined) as { enabled?: unknown } | undefined;
@@ -2435,7 +3396,12 @@ export function createApp(dependencies: Dependencies): Hono {
     const jobs = db.prepare(`SELECT status,COUNT(*) count FROM jobs WHERE chat_id=? AND type='social_backfill' GROUP BY status`).all(chatId) as Array<{ status: string; count: number }>;
     return { items: listSocialKnowledge(db, chatId), jobs: Object.fromEntries(jobs.map((row) => [row.status, row.count])) };
   }
-  app.get("/v1/chats/:id/social-knowledge", (context) => context.json(readDashboardSocialKnowledge(context.req.param("id"))));
+  app.get("/v1/chats/:id/social-knowledge", (context) => {
+    const value=readDashboardSocialKnowledge(context.req.param('id'));
+    if(context.req.query('view')!=='person')return context.json(value);
+    const names=dashboardPersonScope(context.req.param('id'),context.req.query('selectedPerson'),context.req.query('persona'));
+    return context.json({...value,items:value.items.filter((item:any)=>[item.holder,item.subject].some(name=>names.has(String(name ?? '').normalize('NFKC').trim().toLocaleLowerCase())))});
+  });
   app.put("/v1/chats/:id/social-knowledge", async (context) => {
     try {
       const body = await context.req.json() as { holder?: unknown; subject?: unknown; level?: unknown; knownAs?: unknown; addressTerms?: unknown; previousHolder?: unknown; previousSubject?: unknown; description?: unknown; locked?: boolean };
@@ -2501,16 +3467,21 @@ export function createApp(dependencies: Dependencies): Hono {
   });
 
   function readExtractionAudits(chatId: string, list = false, auditId?: string) {
+    const blockingIds = list ? new Set((db.prepare(`SELECT a.id,j.status,j.payload_json -> '$.sourceRecovery' AS recovery
+      FROM extraction_audits a LEFT JOIN jobs j ON j.id=a.job_id AND j.chat_id=a.chat_id
+      WHERE a.chat_id=? AND a.status IN ('pending_review','failed')`).all(chatId) as Array<{ id: string; status?: string; recovery: string | null }>)
+      .filter(row => evidenceReviewIsBlocking(row.status, { sourceRecovery: JSON.parse(row.recovery ?? 'null') })).map(row => row.id)) : undefined;
     const items = db.prepare(`SELECT id,job_id AS jobId,status,source_message_ids_json AS sourceMessageIds,${list ? 'NULL' : 'source_fingerprint_json'} AS sourceFingerprint,source_revision AS sourceRevision,
-      ${list ? "CASE WHEN status IN ('pending_review','failed') THEN draft_json ELSE json_object('smallReviews',json(json_extract(draft_json,'$.smallReviews'))) END" : "draft_json"} AS draft,
+      ${list ? "CASE WHEN id IN (SELECT value FROM json_each(?)) THEN draft_json ELSE json_object('smallReviews',json(json_extract(draft_json,'$.smallReviews'))) END" : "draft_json"} AS draft,
       ${list ? "NULL" : "patch_json"} AS patch,error,${list ? "NULL" : "usage_json"} AS usage,attempts,created_at AS createdAt,updated_at AS updatedAt
-      FROM extraction_audits WHERE chat_id=?${auditId ? ' AND id=?' : ''} ORDER BY updated_at DESC`).all(chatId,...(auditId ? [auditId] : [])) as Array<Record<string, any>>;
-    return items.map((item) => {
+      FROM extraction_audits WHERE chat_id=?${auditId ? ' AND id=?' : ''} ORDER BY updated_at DESC`).all(...(list ? [JSON.stringify([...blockingIds!])] : []),chatId,...(auditId ? [auditId] : [])) as Array<Record<string, any>>;
+    return items.flatMap((item) => {
       const sourceMessageIds = JSON.parse(item.sourceMessageIds || "[]");
       const draft = JSON.parse(item.draft);
       const smallReviews = readSmallReviews(draft);
+      if (list && !blockingIds!.has(item.id) && !smallReviews.some(candidate => candidate.status === 'pending')) return [];
       const visible = visibleSmallReviews(db, chatId, sourceMessageIds, list ? smallReviews.filter(candidate => candidate.status === 'pending') : smallReviews);
-      const evidenceReview = ["pending_review", "failed"].includes(item.status) ? describeEvidenceReview(db, chatId, item.jobId, draft, sourceMessageIds) : undefined;
+      const evidenceReview = ["pending_review", "failed"].includes(item.status) && (!list || blockingIds!.has(item.id)) ? describeEvidenceReview(db, chatId, item.jobId, draft, sourceMessageIds) : undefined;
       if (list) return { id:item.id,jobId:item.jobId,status:item.status,updatedAt:item.updatedAt,detailsLoaded:false,
         ...(evidenceReview ? {evidenceReview:{blocking:evidenceReview.blocking,appliedMemories:evidenceReview.appliedMemories,issueCount:evidenceReview.issues.length}} : {}),
         smallReviews:visible.map(candidate => ({id:candidate.id,kind:candidate.kind,status:candidate.status,text:candidate.text,holder:candidate.holder,subject:candidate.subject,
@@ -2641,7 +3612,8 @@ export function createApp(dependencies: Dependencies): Hono {
     const chatId = context.req.param('id');
     const range = listSourceRanges(db, chatId).find((row) => row.id === context.req.param('batchId'));
     if (!range) return context.json({ error: '원문 구간을 찾을 수 없어' }, 404);
-    return context.json({ ...range, messages: rangeMessages(db, chatId).filter((row) => range.sourceMessageIds.includes(row.id))
+    const memories = range.memoryIds.flatMap((memoryId) => readDashboardMemories(chatId, false, false, memoryId).items);
+    return context.json({ ...range, memories, messages: rangeMessages(db, chatId).filter((row) => range.sourceMessageIds.includes(row.id))
       .map(row => ({ ...row, additionReason: additionMessageReason(db, chatId, row) })) });
   });
   app.put('/v1/chats/:id/messages/:messageId/memory-exclusion', async (context) => {
@@ -2907,31 +3879,60 @@ export function createApp(dependencies: Dependencies): Hono {
     )`;
   }
 
-  function readDashboardMemories(chatId: string) {
+  function readDashboardMemories(chatId: string, home = false, light = false, readerId?:string,sourceOrder?:Array<{memoryId:string;start:number;end:number}>):{alwaysInject:ReturnType<typeof alwaysInjectEstimate>|undefined;items:any[]} {
     const bookmarks = readMemoryBookmarks(db, chatId);
+    const spanSql=sourceOrder ? `spans AS (SELECT NULL memory_id,NULL source_ordinal,NULL source_end_ordinal WHERE 0)` : `source_refs AS (
+        SELECT DISTINCT e.chat_id,e.memory_id,e.message_id FROM evidence_spans e
+        JOIN memories parent ON parent.id=e.memory_id WHERE parent.chat_id=? ${readerId ? "AND parent.id=?" : ""}
+      ), spans AS (
+        SELECT e.memory_id,MIN(msg.ordinal) AS source_ordinal,MAX(msg.ordinal) AS source_end_ordinal
+        FROM source_refs e JOIN messages msg ON msg.chat_id=e.chat_id AND msg.message_id=e.message_id GROUP BY e.memory_id
+      )`;
+    const spanValues=sourceOrder ? [] : [chatId,...(readerId ? [readerId] : [])];
     const items = db.prepare(`
-      WITH ${userOnlyRetryMemoriesSql()}
-      SELECT m.id,m.card_shape AS cardShape,m.memory_key AS memoryKey,${recognitionOnlyMemorySql('m')} AS recognitionOnly,m.type,m.title,m.content,m.participants_json,m.known_by_json,m.perspective,m.story_time,m.story_time_normalized,m.locations_json,m.landmark,m.landmark_kinds_json,m.evidence_json,
+      WITH ${home ? "" : userOnlyRetryMemoriesSql()+","} ${spanSql}
+      SELECT m.id,m.card_shape AS cardShape,m.memory_key AS memoryKey,${recognitionOnlyMemorySql('m')} AS recognitionOnly,m.type,m.title,${home ? "NULL AS content" : "m.content"},m.participants_json,m.known_by_json,m.perspective,m.story_time,m.story_time_normalized,m.locations_json,m.landmark,m.landmark_kinds_json,${light ? "'[]' AS evidence_json" : home ? "(SELECT json_group_array(json_object('messageId',json_extract(value,'$.messageId'))) FROM json_each(m.evidence_json)) AS evidence_json" : "m.evidence_json"},
         m.salience,m.strength,m.recall_count,m.pinned,m.always_inject,m.active,m.capsule_parent_id,m.source_batch_id AS sourceBatchId,m.user_managed AS userManaged,m.created_revision,m.created_at,m.updated_at,
-        EXISTS (SELECT 1 FROM user_only_retry_memories retry WHERE retry.id=m.id) AS userOnlyRetry,
-        (SELECT MIN(msg.ordinal) FROM evidence_spans e JOIN messages msg ON msg.chat_id=e.chat_id AND msg.message_id=e.message_id WHERE e.memory_id=m.id) AS source_ordinal,
-        (SELECT MAX(msg.ordinal) FROM evidence_spans e JOIN messages msg ON msg.chat_id=e.chat_id AND msg.message_id=e.message_id WHERE e.memory_id=m.id) AS source_end_ordinal,
-        (SELECT msg.event_time FROM evidence_spans e JOIN messages msg ON msg.chat_id=e.chat_id AND msg.message_id=e.message_id WHERE e.memory_id=m.id ORDER BY msg.ordinal LIMIT 1) AS source_event_time
-      FROM memories m WHERE m.chat_id=? ORDER BY CASE WHEN source_ordinal IS NULL THEN 0 ELSE 1 END,CASE WHEN source_ordinal IS NULL THEN m.created_at END DESC,source_ordinal DESC,m.created_revision DESC
-    `).all(chatId,chatId) as Array<Record<string, unknown> & { id: string }>;
-    const dialogueQuery = db.prepare("SELECT id,speaker,text,message_id AS messageId,evidence_json AS evidence,kind FROM memory_dialogues WHERE memory_id=? ORDER BY ordinal");
-    const detailRows = db.prepare(`SELECT memory_id,id,detail_key AS key,kind,role,original_kind,text,participants_json AS participants,known_by_json AS knownBy,hidden_from_json AS hiddenFrom,seed_json AS seed,locations_json AS locations,
-      user_edited AS userEdited,user_hidden AS hidden,epistemic,salience,retention_class AS retention,evidence_json AS evidence,source_start_ordinal AS sourceOrdinal
-      FROM memory_details WHERE chat_id=? AND active=1 ORDER BY COALESCE(source_start_ordinal,2147483647),created_at,rowid`).all(chatId) as Array<Record<string, any>>;
-    // The old per-memory table scan resolved equal sort keys in rowid order.
-    const detailsByMemory = new Map<string, Array<Record<string, any>>>();
-    for (const { memory_id, ...detail } of detailRows) {
-      const details = detailsByMemory.get(memory_id) ?? [];
-      details.push(detail);
-      detailsByMemory.set(memory_id, details);
+        ${home ? "0" : "EXISTS (SELECT 1 FROM user_only_retry_memories retry WHERE retry.id=m.id)"} AS userOnlyRetry,
+        spans.source_ordinal,spans.source_end_ordinal,
+        ${light || home ? "NULL" : "(SELECT msg.event_time FROM evidence_spans e JOIN messages msg ON msg.chat_id=e.chat_id AND msg.message_id=e.message_id WHERE e.memory_id=m.id ORDER BY msg.ordinal LIMIT 1)"} AS source_event_time
+      FROM memories m LEFT JOIN spans ON spans.memory_id=m.id WHERE m.chat_id=? ${readerId ? "AND m.id=?" : ""} ORDER BY CASE WHEN source_ordinal IS NULL THEN 0 ELSE 1 END,CASE WHEN source_ordinal IS NULL THEN m.created_at END DESC,source_ordinal DESC,m.created_revision DESC
+    `).all(...(home ? [] : [chatId]),...spanValues,chatId,...(readerId ? [readerId] : [])) as Array<Record<string, unknown> & { id: string }>;
+    if (sourceOrder) {
+      const bounds = new Map(sourceOrder.map(span => [span.memoryId, span]));
+      for (const item of items) {
+        item.source_ordinal = bounds.get(item.id)?.start ?? null;
+        item.source_end_ordinal = bounds.get(item.id)?.end ?? null;
+      }
     }
-    const alwaysInject=alwaysInjectEstimate(db,chatId);
-    const alwaysTokens=new Map(alwaysInject.items.map(item=>[item.memoryId,item]));
+    // Strip the grouping key so child objects keep their public shape.
+    function groupRows(rows: unknown[]) {
+      const groups = new Map<string, Array<Record<string, any>>>();
+      for (const { parentId, ...item } of rows as Array<Record<string, any>>) {
+        const group = groups.get(parentId);
+        if (group) group.push(item); else groups.set(parentId, [item]);
+      }
+      return groups;
+    }
+    const dialoguesByMemory = groupRows(db.prepare(`SELECT memory_id AS parentId,id,speaker,text,message_id AS messageId,${home || light ? "'[]'" : "evidence_json"} AS evidence,kind,user_hidden AS hidden,user_edited AS userEdited
+      FROM memory_dialogues WHERE memory_id IN (SELECT id FROM memories WHERE chat_id=? ${readerId ? "AND id=?" : ""}) ORDER BY memory_id,ordinal,rowid`).all(chatId,...(readerId ? [readerId] : [])));
+    const detailsByMemory = groupRows(home ? [] : light ? db.prepare(`SELECT memory_id AS parentId,text FROM memory_details WHERE chat_id=? AND active=1`).all(chatId) : db.prepare(`SELECT memory_id AS parentId,id,detail_key AS key,kind,role,original_kind,text,participants_json AS participants,known_by_json AS knownBy,hidden_from_json AS hiddenFrom,seed_json AS seed,locations_json AS locations,
+      user_edited AS userEdited,user_hidden AS hidden,epistemic,salience,retention_class AS retention,evidence_json AS evidence,source_start_ordinal AS sourceOrdinal
+      FROM memory_details WHERE chat_id=?${readerId ? " AND memory_id=?" : ""} AND active=1 ORDER BY COALESCE(source_start_ordinal,2147483647),created_at,rowid`).all(chatId,...(readerId ? [readerId] : [])));
+    const episodesByMemory = groupRows(db.prepare(`SELECT memory_id AS parentId,id,status,resolution,source_tokens FROM episodes
+      WHERE memory_id IN (SELECT id FROM memories WHERE chat_id=? ${readerId ? "AND id=?" : ""}) ORDER BY rowid`).all(chatId,...(readerId ? [readerId] : [])));
+    const sectionsByEpisode = groupRows(db.prepare(`SELECT episode_id AS parentId,id,ordinal,${home || light ? "NULL AS title,NULL AS summary" : "title,summary"},source_message_ids_json AS sourceMessageIds,${home || light ? "'[]'" : "key_dialogues_json"} AS keyDialogues
+      FROM episode_sections WHERE episode_id IN (SELECT id FROM episodes WHERE memory_id IN (SELECT id FROM memories WHERE chat_id=? ${readerId ? "AND id=?" : ""}))
+      ORDER BY episode_id,ordinal,rowid`).all(chatId,...(readerId ? [readerId] : [])));
+    const itemAccess = home || light ? () => ({ holders: [], everyone: false, narratorOnly: true }) : loadDashboardItemAccess(db, chatId);
+    const alwaysInject=home || light ? undefined : alwaysInjectEstimate(db,chatId);
+    const childCounts = new Map<string,number>();
+    for (const child of items) {
+      if (typeof child.capsule_parent_id === "string" && child.active === 1) {
+        childCounts.set(child.capsule_parent_id,(childCounts.get(child.capsule_parent_id) ?? 0)+1);
+      }
+    }
+    const alwaysTokens=new Map(alwaysInject?.items.map(item=>[item.memoryId,item]));
     return { alwaysInject, items: items.map((item) => {
       let locations: string[] = [];
       let participants: string[] = [];
@@ -2946,43 +3947,148 @@ export function createApp(dependencies: Dependencies): Hono {
       const { locations_json: _locationsJson, landmark_kinds_json: _landmarkKindsJson, evidence_json: _evidenceJson, ...rest } = item;
       rest.recognitionOnly = Boolean(item.recognitionOnly);
       rest.userOnlyRetry = Boolean(item.userOnlyRetry);
-      const episode = db.prepare("SELECT id,status,resolution,source_tokens FROM episodes WHERE memory_id=? LIMIT 1").get(item.id) as any;
-      const sections = episode ? db.prepare("SELECT id,ordinal,title,summary,source_message_ids_json AS sourceMessageIds,key_dialogues_json AS keyDialogues FROM episode_sections WHERE episode_id=? ORDER BY ordinal").all(episode.id).map((section: any) => ({
+      const episode = episodesByMemory.get(item.id)?.[0];
+      const children = readerId && episode?.resolution === "compression" ? foldedChildren(db,chatId,item.id) : undefined;
+      const sections = (sectionsByEpisode.get(episode?.id) ?? []).map(section => ({
         ...section,
         sourceMessageIds: JSON.parse(section.sourceMessageIds || "[]"),
         keyDialogues: JSON.parse(section.keyDialogues || "[]"),
-      })) : [];
+      }));
       const details = (detailsByMemory.get(item.id) ?? []).map((detail) => {
-        const access = memoryDetailAccess(db, chatId, detail.id);
+        const access = itemAccess("detail", detail.id);
         return { ...detail, userEdited:detail.userEdited===1,hidden:detail.hidden===1, access, participants: JSON.parse(detail.participants || "[]"), knownBy: access.holders.map(holder => holder.name),
           hiddenFrom: JSON.parse(detail.hiddenFrom || "[]"), seed: readStorySeed(detail.seed),
           locations: JSON.parse(detail.locations || "[]"), evidence: JSON.parse(detail.evidence || "[]") };
       });
-      const keyDialogues = (dialogueQuery.all(item.id) as Array<Record<string,any>>).map(dialogue => ({...dialogue,access:memoryDetailAccess(db,chatId,dialogue.id,"dialogue"),evidence:JSON.parse(dialogue.evidence)}));
-      return { ...rest,
+      const keyDialogues = (dialoguesByMemory.get(item.id) ?? []).map(dialogue => ({...dialogue,hidden:dialogue.hidden===1,userEdited:dialogue.userEdited===1,access:itemAccess("dialogue", dialogue.id),evidence:JSON.parse(dialogue.evidence)}));
+      const result = { ...rest,
         // Message-only provenance also lets older readers fall back to their source-message view.
         evidence_json: JSON.stringify(messageIds.map(messageId => ({ messageId }))),
         evidenceSummary: { messageCount: messageIds.length, quoteCount: evidence.length, hasMissingQuotes: evidence.some(source => !source.quote) },
-        access: memoryDetailAccess(db, chatId, String(item.id), "memory"), known_by_json: JSON.stringify(publicKnowledgeScope(knownBy).knownBy), participants, ...publicKnowledgeScope(knownBy), locations, landmarkKinds, landmark: item.landmark === 1, pinned: item.pinned === 1,
+        access: itemAccess("memory", item.id, knownBy), known_by_json: JSON.stringify(publicKnowledgeScope(knownBy).knownBy), participants, ...publicKnowledgeScope(knownBy), locations, landmarkKinds, landmark: item.landmark === 1, pinned: item.pinned === 1,
         alwaysInject:item.always_inject===1,alwaysInjectEstimatedTokens:alwaysTokens.get(item.id)?.estimatedTokens ?? 0,alwaysInjectChargedTokens:alwaysTokens.get(item.id)?.chargedTokens ?? 0,
-        active: item.active === 1, bookmarked: bookmarks.has(item.id), keyDialogues, details, detailCount: details.filter(detail => !detail.hidden).length, episode, sections };
+        ...(episode ? {capsuleChildCount:children?.length ?? (readerId ? (db.prepare("SELECT COUNT(*) n FROM memories WHERE chat_id=? AND capsule_parent_id=? AND active=1").get(chatId,item.id) as {n:number}).n : childCounts.get(item.id) ?? 0)} : {}),
+        ...(children ? {foldedChildren:children} : {}), active: item.active === 1, bookmarked: bookmarks.has(item.id), keyDialogues, details, detailCount: details.filter(detail => !detail.hidden).length, episode, sections };
+      return home ? dashboardHomeMemory(result) : result;
     }) };
   }
-  for (const kind of ['detail','event'] as const) app.patch(`/v1/chats/:id/memories/:memoryId/${kind === 'detail' ? 'details' : 'events'}/:lineId`, async context => {
+  for (const kind of ['detail','event','dialogue'] as const) app.patch(`/v1/chats/:id/memories/:memoryId/${kind === 'detail' ? 'details' : kind === 'dialogue' ? 'dialogues' : 'events'}/:lineId`, async context => {
     const body = await context.req.json();
     return withChatWrite(db, context.req.param('id'), () => {
-      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => !['text','hidden'].includes(key))
+      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => !['text','hidden','rewriteStory'].includes(key))
         || (body.text === undefined && body.hidden === undefined) || (body.text !== undefined && (typeof body.text !== 'string' || !body.text.trim()))
-        || (body.hidden !== undefined && typeof body.hidden !== 'boolean')) return context.json({error:'Expected non-empty text and/or boolean hidden'},400);
+        || (body.hidden !== undefined && typeof body.hidden !== 'boolean')
+        || (body.rewriteStory !== undefined && typeof body.rewriteStory !== 'boolean')) return context.json({error:'Expected non-empty text and/or boolean hidden'},400);
       const chatId=context.req.param('id'), memoryId=context.req.param('memoryId'), id=context.req.param('lineId');
       const item=patchMemoryLine(db,chatId,memoryId,id,kind,body);
       if (!item) return context.json({error:'Active memory line not found'},404);
-      if (kind==='detail') embeddings.removeDetail(id);
-      void embeddings.indexPending(chatId);
+      if (kind==='detail') {
+        embeddings.removeDetail(id);
+        void embeddings.indexPending(chatId);
+      } else if (kind==='dialogue') {
+        void embeddings.indexPending(chatId);
+      }
       return context.json(item);
     });
   });
-  app.get("/v1/chats/:id/memories", (context) => context.json(readDashboardMemories(context.req.param("id"))));
+  app.get("/v1/chats/:id/calendar-events", (context) => {
+    const chatId = context.req.param("id");
+    return context.json({ items: readCalendarEvents(db, chatId) });
+  });
+  app.post("/v1/chats/:id/calendar-events", async (context) => {
+    const chatId = context.req.param("id");
+    try {
+      const body = await context.req.json().catch(() => null);
+      const item = withChatWrite(db, chatId, () => createCalendarEvent(db, chatId, body));
+      return context.json({ ok: true, item }, 201);
+    } catch (error: any) {
+      if (error instanceof Error && error.message === "CHAT_UPGRADING") throw error;
+      const status = typeof error?.status === "number" ? error.status : 400;
+      return context.json({ error: error?.message ?? String(error), ...(error?.code ? { code: error.code } : {}) }, status as 400 | 404);
+    }
+  });
+  app.patch("/v1/chats/:id/calendar-events/:eventId", async (context) => {
+    const chatId = context.req.param("id");
+    const eventId = context.req.param("eventId");
+    try {
+      const body = await context.req.json().catch(() => null);
+      const item = withChatWrite(db, chatId, () => updateCalendarEvent(db, chatId, eventId, body));
+      if (!item) return context.json({ error: "일정을 찾지 못했어요." }, 404);
+      return context.json({ ok: true, item });
+    } catch (error: any) {
+      if (error instanceof Error && error.message === "CHAT_UPGRADING") throw error;
+      const status = typeof error?.status === "number" ? error.status : 400;
+      return context.json({ error: error?.message ?? String(error), ...(error?.code ? { code: error.code } : {}) }, status as 400 | 404);
+    }
+  });
+  app.delete("/v1/chats/:id/calendar-events/:eventId", (context) => {
+    const chatId = context.req.param("id");
+    const eventId = context.req.param("eventId");
+    const ok = withChatWrite(db, chatId, () => deleteCalendarEvent(db, chatId, eventId));
+    return ok ? context.json({ ok: true }) : context.json({ error: "일정을 찾지 못했어요." }, 404);
+  });
+  app.get("/v1/chats/:id/memories", (context) => {
+    if(!['rows','story','initial','world','relationships'].includes(context.req.query('view') ?? ''))return context.json(readDashboardMemories(context.req.param('id')));
+    const view=context.req.query('view'),chatId=context.req.param('id');
+    const all=cachedDashboardMemories(chatId),numbers=sceneNumbers(all.items);
+    const project=(item:any)=>({...Object.fromEntries(['id','cardShape','memoryKey','recognitionOnly','type','title','participants','knownBy','locations','story_time','story_time_normalized','landmark','landmarkKinds','active','bookmarked','pinned','alwaysInject','capsule_parent_id','userOnlyRetry','source_ordinal','source_end_ordinal','created_revision','created_at','updated_at','episode','dashboardOrder','canonicalMixed'].map(key=>[key,item[key]])),
+      ...(view==='rows' || view==='relationships' && item.bookmarked ? {content:item.content} : {}),
+      ...(view==='story' ? {keyDialogues:dashboardHomeMemory(item).keyDialogues} : {}),sceneNumber:numbers.get(item.id)});
+    if(view==='rows')return context.json({items:all.items.filter(item=>!context.req.query('parent') || item.capsule_parent_id===context.req.query('parent')).map(project)});
+    if(view==='story'){
+      const screen=DashboardReadModel.buildStoryScreen(all.items,listStorySpine(db,chatId),context.req.query());
+      const entities=readDashboardEntities(chatId).items,prefs=readViewPreferences(db,chatId),hint=context.req.query('persona')?.normalize('NFKC').trim().toLocaleLowerCase();
+      const persona=prefs.personaEntity ?? entities.find((entity:any)=>[entity.name,...(entity.aliases ?? [])].some(name=>String(name).normalize('NFKC').trim().toLocaleLowerCase()===hint))?.name ?? null;
+      const cast=DashboardReadModel.buildCast({...readDashboardWorld(chatId,{},false),entities,memories:all.items,relationships:readDashboardRelationships(chatId).items,relationshipEvents:[],physicalIntimacy:[],personaEntity:persona,viewPreferences:prefs} as DashboardModel,persona);
+      return context.json({items:all.items.filter(item=>screen.ids.has(item.id)).map(project),storyView:screen.summary,dashboardCast:cast});
+    }
+    const entities=readDashboardEntities(chatId).items,preferences=readViewPreferences(db,chatId),relations=readDashboardRelationships(chatId),world=readDashboardWorld(chatId,{includeHistory:'true'},view==='world' && context.req.query('calendar')!=='true');
+    const hint=context.req.query('persona')?.normalize('NFKC').trim().toLocaleLowerCase();
+    const persona=preferences.personaEntity ?? entities.find((entity:any)=>[entity.name,...(entity.aliases ?? [])].some(name=>String(name).normalize('NFKC').trim().toLocaleLowerCase()===hint))?.name ?? null;
+    const model:DashboardModel={...world,storyNow:readStoryNowQuery(context.req.query("storyNow")),entities,memories:all.items,relationships:relations.items,relationshipEvents:relations.events,physicalIntimacy:readDashboardPhysicalIntimacy(chatId).items,
+      viewPreferences:preferences,personaEntity:persona,initialCalibration:initialCalibrationLedger(db,chatId)} as DashboardModel;
+    const pairs=DashboardReadModel.buildPairs(model,persona);
+    const pairSceneCounts=Object.fromEntries(pairs.map(pair=>[pair.key,DashboardReadModel.buildSceneLog(model,pair,'all').reduce((sum,day)=>sum+day.scenes.length,0)]));
+    const scenes=storyScenes(all.items).filter(memory=>memory.active!==false);
+    const people=DashboardReadModel.dashboardPeople(model);
+    const normalize=(value:unknown)=>String(value ?? '').normalize('NFKC').trim().toLocaleLowerCase();
+    const peopleSceneCounts=Object.fromEntries(people.map(person=>{
+      const names=new Set([person.name,person.displayName,person.internalName,...(person.aliases ?? [])].map(normalize));
+      return [String(person.id),scenes.filter(scene=>(scene.participants ?? []).some((name:string)=>names.has(normalize(name)))).length];
+    }));
+    // Open pair sheets genuinely render their scene log and axis history. The tab's list does not.
+    if(view==='relationships')return context.json({items:context.req.query('selectedPair') ? all.items.map(project) : [],dashboardPairs:pairs,pairSceneCounts,peopleSceneCounts});
+    if(view==='world' && context.req.query('calendar')==='true'){
+      model.calendarEvents=readCalendarEvents(db,chatId);
+      const month=Number(context.req.query('month')),year=Number(context.req.query('year'));
+      const anchor=resolveCalendarAnchor(model,{...(Number.isInteger(month)&&month>=1&&month<=12&&Number.isInteger(year)&&year>=1&&year<=9999?{year,month}:{}),...(context.req.query('selectedDate')?{selectedDate:context.req.query('selectedDate')}:{} )});
+      const calendar=buildMonthCalendarModel(model,anchor.year,anchor.month,anchor.asOfIso,new Map(),'en');
+      const scenes=calendar.scenesByDate.get(anchor.selectedDate) ?? [],ids=new Set(scenes.map(scene=>scene.id));
+      // The grid needs dots; only the selected day's agenda needs scene titles.
+      const screenCalendar={anchor,entries:[...calendar.entriesByDate].map(([date,items])=>[date,date===anchor.selectedDate?items:[...new Map(items.map(item=>[item.kind,{kind:item.kind,date}])).values()]]),scenes:[...calendar.scenesByDate].map(([date,items])=>[date,date===anchor.selectedDate?items:items.length?[{id:'',no:0,titleHtml:'',time:''}]:[]])};
+      return context.json({items:all.items.filter(item=>ids.has(item.id)).map(project),screenCalendar,dashboardPairs:pairs,pairSceneCounts,peopleSceneCounts});
+    }
+    const selectedId=context.req.query('selectedPerson');
+    const person=selectedId ? people.find(person=>String(person.id)===selectedId) : people.find(person=>[person.name,person.displayName,person.internalName].some(name=>normalize(name)===normalize(persona)));
+    const names=new Set(person ? [person.name,person.displayName,person.internalName,...(person.aliases ?? [])].map(normalize) : []);
+    const records=[...model.assertions,...model.beliefs,...model.promises,...(model.endedAssertions ?? []),...(model.endedBeliefs ?? []),...(model.promiseHistory ?? []),...(model.seeds ?? [])]
+      .filter(item=>view!=='initial' || [item.subject,item.holder,item.promisor,item.promisee].some(name=>names.has(normalize(name))));
+    const sourceOrder=[...scenes].filter(memory=>Number.isFinite(Number(memory.source_ordinal))).sort((a,b)=>Number(a.source_ordinal)-Number(b.source_ordinal));
+    const ids=new Set<string>();
+    for(const record of records){
+      for(const value of [record.lastMention?.ordinal,record.sourceOrdinal,record.source_ordinal,record.valid_from_ordinal,record.valid_to_ordinal,record.validFromOrdinal,record.validToOrdinal]){
+        if(value==null || value==='' || !Number.isFinite(Number(value)))continue;
+        const scene=sourceOrder.filter(memory=>Number(memory.source_ordinal)<=Number(value)).at(-1);if(scene)ids.add(scene.id);
+      }
+    }
+    const latest=DashboardReadModel.latestStoryTime(model);
+    for(const memory of all.items)if(latest && [memory.story_time,memory.story_time_normalized].includes(latest))ids.add(memory.id);
+    let clock:any;
+    for(const memory of all.items){if(memory.active===false || !memory.story_time_normalized)continue;const parsed=DashboardReadModel.parseStoryTime(memory.story_time_normalized);if(parsed.calendar==='unknown')continue;
+      if(!clock || (DashboardReadModel.compareParsedStoryTimes(DashboardReadModel.parseStoryTime(clock.story_time_normalized),parsed) ?? 0)<0)clock=memory;}
+    if(clock)ids.add(clock.id);
+    return context.json({items:all.items.filter(memory=>ids.has(memory.id)).map(project),dashboardPairs:pairs,pairSceneCounts,peopleSceneCounts});
+  });
   app.get("/v1/chats/:id/memories/:memoryId/evidence", context => {
     const memory = db.prepare("SELECT evidence_json,updated_at FROM memories WHERE chat_id=? AND id=?")
       .get(context.req.param("id"), context.req.param("memoryId")) as { evidence_json: string; updated_at: number } | undefined;
@@ -3327,11 +4433,89 @@ export function createApp(dependencies: Dependencies): Hono {
         : context.json({ error: "Memory not found" }, 404);
     });
   });
+  app.post("/v1/chats/:id/memory-compression/preview", async context =>
+    context.json(previewMemoryCompression(db,context.req.param("id"),MemoryCompressionPreviewRequestSchema.parse(await context.req.json()))));
+  app.get("/v1/chats/:id/memory-compression/list", context =>
+    context.json({items:listCompressedMemories(db,context.req.param("id"))}));
+  app.post("/v1/chats/:id/memory-compression/:memoryId/unpack", context => {
+    const chat = context.req.param("id");
+    const restored = unpackCompressedMemory(db,chat,context.req.param("memoryId"));
+    embeddings.removeMemory(restored.parentId);
+    void embeddings.indexPending(chat);
+    return context.json(restored);
+  });
+  app.post("/v1/chats/:id/memory-compression/execute", async context => {
+    const chat = context.req.param("id");
+    const body = MemoryCompressionExecuteRequestSchema.parse(await context.req.json());
+    const groups = body.mode === "auto" ? body.groups : [body];
+    const ids = groups.flatMap(g => g.memoryIds);
+    if (new Set(ids).size !== ids.length) return context.json({error:"같은 기억을 두 번 선택할 수 없어요."},400);
+    const work = beginChatWork(db,chat);
+    try {
+      const plans = groups.map(g => prepareCompression(db,chat,g.memoryIds,body.allowMixedAccess));
+      const ready: Array<{plan:ReturnType<typeof prepareCompression>; synthesis:{title:string;content:string}}> = [];
+      for (const plan of plans) {
+        const signal = AbortSignal.any([context.req.raw.signal,work.controller.signal,AbortSignal.timeout(llmStore.config.llmTimeoutMs)]);
+        signal.throwIfAborted();
+        const synthesis = await synthesizeMergedSceneWithServerLlm(llmStore,plan,signal,MemoryCompressionSynthesisSchema);
+        signal.throwIfAborted();
+        ready.push({plan,synthesis});
+      }
+      const results = withChatWrite(db,chat,() => db.transaction(() => ready.map(({plan,synthesis}) => applyCompressedGroup(db,plan,synthesis)))());
+      for (const result of results) for (const id of [...result.foldedOriginalIds,...result.obsoleteParentIds]) embeddings.removeMemory(id);
+      void embeddings.indexPending(chat);
+      return context.json({results});
+    } catch (error) {
+      if (work.controller.signal.aborted) return context.json({error:CHAT_WORK_HELD,code:"CHAT_WORK_HELD"},409);
+      if (error instanceof ProviderRequestError) return context.json({error:error.message},502);
+      if (error instanceof Error && "status" in error && error.status === 503) return context.json({error:error.message},503);
+      throw error;
+    } finally { work.finish(); }
+  });
+  app.post("/v1/chats/:id/memories/merge", async (context) => {
+    const chatId = context.req.param("id");
+    const work = beginChatWork(db, chatId);
+    try {
+      if (work.controller.signal.aborted) {
+        return context.json({ error: CHAT_WORK_HELD, code: "CHAT_WORK_HELD" }, 409);
+      }
+      const parsed = SceneMergeRequestSchema.safeParse(await context.req.json().catch(() => null));
+      if (!parsed.success) return context.json({ error: "합칠 장면을 2개 이상 12개 이하로 선택해 주세요." }, 400);
+      const prepared = prepareSceneMerge(db, chatId, parsed.data.memoryIds);
+      const timeoutMs = Math.max(15_000, Math.min(120_000, llmStore.config.llmTimeoutMs));
+      const signal = AbortSignal.any([context.req.raw.signal, work.controller.signal, AbortSignal.timeout(timeoutMs)]);
+      const synthesized = await synthesizeMergedSceneWithServerLlm(llmStore, prepared, signal);
+      const merged = await withChatWrite(db, chatId, () => {
+        if (work.controller.signal.aborted || isChatWorkHeld(db, chatId)) {
+          throw Object.assign(new Error(CHAT_WORK_HELD), { code: "CHAT_WORK_HELD", status: 409 });
+        }
+        return applySceneMerge(db, prepared, synthesized);
+      });
+      for (const absorbedId of merged.mergedIds.slice(1)) embeddings.removeMemory(absorbedId);
+      void embeddings.indexPending(chatId);
+      return context.json({ ok: true, ...merged, alwaysInject: alwaysInjectEstimate(db, chatId) });
+    } catch (error: any) {
+      if (error instanceof Error && error.message === "CHAT_UPGRADING") throw error;
+      if (work.controller.signal.aborted) {
+        return context.json({ error: CHAT_WORK_HELD, code: "CHAT_WORK_HELD" }, 409);
+      }
+      const status = typeof error?.status === "number" ? error.status : error instanceof ProviderRequestError ? 502 : 400;
+      return context.json({ error: error?.message ?? String(error), ...(error?.code ? { code: error.code } : {}) }, status as 400 | 404 | 409 | 502 | 503);
+    } finally {
+      work.finish();
+    }
+  });
   app.delete("/v1/chats/:id/memories/:memoryId", (context) => {
     return withChatWrite(db, context.req.param('id'), () => {
       const chatId = context.req.param("id");
       const memoryId = context.req.param("memoryId");
       const result = db.transaction(() => {
+        const compressed = db.prepare(`SELECT ep.memory_id FROM episodes ep JOIN memories m ON m.id=? AND m.chat_id=ep.chat_id
+          WHERE ep.chat_id=? AND ep.resolution='compression' AND ep.status='capsuled' AND ep.memory_id IN (m.id,m.capsule_parent_id)`).get(memoryId,chatId) as {memory_id:string}|undefined;
+        if (compressed) {
+          unpackCompressedMemory(db,chatId,compressed.memory_id);
+          if (compressed.memory_id===memoryId) return 1;
+        }
         rememberMemoryDeletion(db,chatId,memoryId);
         const userOnlyRetry = !!db.prepare(`WITH ${userOnlyRetryMemoriesSql()}
           SELECT 1 FROM user_only_retry_memories WHERE id=?`).get(chatId,memoryId);
@@ -3350,23 +4534,31 @@ export function createApp(dependencies: Dependencies): Hono {
       return context.json({ ok: result === 1 });
     });
   });
-  function readDashboardRelationships(chatId: string) {
+  function dashboardPersonScope(chatId:string,selectedId?:string,hint?:string) {
+    const entities=readDashboardEntities(chatId).items,preferences=readViewPreferences(db,chatId),normalize=(value:unknown)=>String(value ?? '').normalize('NFKC').trim().toLocaleLowerCase();
+    const persona=preferences.personaEntity ?? entities.find((entity:any)=>[entity.name,...(entity.aliases ?? [])].some(name=>normalize(name)===normalize(hint)))?.name ?? null;
+    return DashboardReadModel.dashboardPersonNames({entities,initialCalibration:initialCalibrationLedger(db,chatId),personaEntity:persona} as unknown as DashboardModel,selectedId);
+  }
+  function readDashboardRelationships(chatId: string):{items:any[];events:any[]} {
     const events = (db.prepare(`SELECT id,from_entity AS "from",to_entity AS "to",changes_json AS changes,reason,evidence_json AS evidence,
       user_edited AS userEdited,user_hidden AS hidden,source_memory_id AS sourceMemoryId,source_detail_id AS sourceDetailId,source_start_ordinal AS sourceOrdinal,created_revision AS createdRevision
       FROM relationship_events WHERE chat_id=? AND active=1 ORDER BY COALESCE(source_start_ordinal,2147483647),created_at`).all(chatId) as Array<Record<string, any>>)
       .map((event) => ({ ...event, userEdited:event.userEdited===1,hidden:event.hidden===1, changes: JSON.parse(event.changes || "[]"), evidence: JSON.parse(event.evidence || "[]") }));
     return { items: listRelationshipProjections(db, chatId), events };
   }
-  app.get("/v1/chats/:id/relationships", (context) => context.json(readDashboardRelationships(context.req.param("id"))));
-  app.get("/v1/chats/:id/physical-intimacy", (context) => {
+  app.get("/v1/chats/:id/relationships", (context) => context.json(context.req.query('view')==='list'
+    ? {items:listRelationshipProjections(db,context.req.param('id')),events:[]} : readDashboardRelationships(context.req.param("id"))));
+  function readDashboardPhysicalIntimacy(chatId:string):{items:any[]} {
+    const itemAccess=loadDashboardItemAccess(db,chatId);
     const items = db.prepare(`SELECT p.id,p.participant_a AS participantA,p.participant_b AS participantB,p.milestone_key AS milestoneKey,p.act,p.custom_label AS customLabel,
       p.initiator,p.interaction_context AS interactionContext,p.circumstance,p.evidence_json AS evidence,p.source_memory_id AS sourceMemoryId,
       m.title AS sourceMemoryTitle,p.auto_inject AS autoInject,p.manual_override AS manualOverride,
       'milestone' AS status,p.source_start_ordinal AS sourceOrdinal,p.created_revision AS createdRevision
       FROM physical_intimacy_milestones p LEFT JOIN memories m ON m.id=p.source_memory_id WHERE p.chat_id=? AND p.active=1
-      ORDER BY COALESCE(p.source_start_ordinal,2147483647),p.created_at,p.milestone_key`).all(context.req.param("id")) as Array<Record<string, any>>;
-    return context.json({ items: items.map((item) => ({ ...item, autoInject: item.autoInject === 1, manualOverride: item.manualOverride === 1, access: memoryDetailAccess(db, context.req.param("id"), item.id, "physical_milestone") })) });
-  });
+      ORDER BY COALESCE(p.source_start_ordinal,2147483647),p.created_at,p.milestone_key`).all(chatId) as Array<Record<string, any>>;
+    return { items: items.map((item) => ({ ...item, autoInject: item.autoInject === 1, manualOverride: item.manualOverride === 1, access: itemAccess("physical_milestone",item.id) })) };
+  }
+  app.get("/v1/chats/:id/physical-intimacy",context=>context.json(readDashboardPhysicalIntimacy(context.req.param("id"))));
   app.post("/v1/chats/:id/physical-intimacy", async (context) => {
     const chatId = context.req.param("id");
     const body = await context.req.json() as { participantA?: string; participantB?: string; act?: string; customLabel?: string; initiator?: string; interactionContext?: string; circumstance?: string; sourceMessageId?: string; autoInject?: boolean };
@@ -3635,92 +4827,37 @@ export function createApp(dependencies: Dependencies): Hono {
   function readDashboardStatus(chatId: string, common?: {
     ingestion: () => ReturnType<typeof ingestionSummary>; conflicts: () => ReturnType<typeof listDashboardConflicts>;
     lineage: () => ReturnType<typeof getChatLineage>; calibration: () => ReturnType<typeof initialCalibrationView>;
-  }) {
+  }, screen = false, home: boolean | "summary" = false, homeSources?: {messages:number;activeMessages:number;hasImportedMemory:boolean}) {
     const worker = serverWorker.statusForChat(chatId);
-    const jobs = db.prepare(`SELECT
-      SUM(CASE WHEN status IN ('queued','leased') AND type<>'quiz' THEN 1 ELSE 0 END) AS queued,
-      SUM(CASE WHEN status IN ('done','archived') AND type<>'quiz' THEN 1 ELSE 0 END) AS completed,
-      MAX(CASE WHEN status IN ('done','archived') AND type<>'quiz' THEN updated_at END) AS lastCompleted,
-      SUM(CASE WHEN status='failed' AND type<>'quiz' THEN 1 ELSE 0 END) AS failed,
-      SUM(CASE WHEN status='failed' AND type IN ('extract','audit_retry','episode','social_backfill','initial_calibration') THEN 1 ELSE 0 END) AS blockingFailed,
-      SUM(CASE WHEN status='failed' AND type IN ('ledger_consistency','relationship_projection','story_consolidation') THEN 1 ELSE 0 END) AS advisoryFailed
-      FROM jobs WHERE chat_id=?`).get(chatId) as { completed: number | null; lastCompleted: number | null; queued: number | null; failed: number | null; blockingFailed: number | null; advisoryFailed: number | null };
+    const { jobs, latestBackfill, groupProgress, downstreamJobs, taskProgress, activePipeline,
+      ledgerProgress, ledgerBarrierActive, callProgress } = dashboardJobStatus(db, chatId, Boolean(home));
     const pendingReconciliations = (db.prepare("SELECT count(*) AS count FROM reconciliation_items WHERE chat_id=? AND status='pending'").get(chatId) as { count: number }).count;
     const pendingExtractionAudits = countBlockingExtractionAudits(db, chatId);
     const pendingSmallReviews = countPendingSmallReviews(db, chatId);
-    const pendingConflicts = (common?.conflicts() ?? listDashboardConflicts(db,chatId)).filter(item => item.status === 'pending').length;
-    const ingestion = common?.ingestion() ?? ingestionSummary(db, chatId);
+    const pendingConflicts = (common?.conflicts() ?? listDashboardConflicts(db,chatId,Boolean(home))).filter(item => item.status === 'pending').length;
+    const ingestion = common?.ingestion() ?? ingestionSummary(db, chatId, home === "summary");
     const embeddingJobs = db.prepare("SELECT count(*) AS pending FROM embedding_blocks WHERE chat_id=? AND status='queued'").get(chatId) as { pending: number };
     const embeddingFailures = embeddings.failedWork(chatId);
-    const sourceProgress = db.prepare(`SELECT SUM(CASE WHEN memory_excluded=0 THEN 1 ELSE 0 END) total,
+    const sourceProgress = home ? {total:0,processed:0} : db.prepare(`SELECT SUM(CASE WHEN memory_excluded=0 THEN 1 ELSE 0 END) total,
       SUM(CASE WHEN memory_excluded=0 AND extraction_state IN ('done','encapsulated','skipped_policy') THEN 1 ELSE 0 END) processed
       FROM messages WHERE chat_id=? AND lifecycle IN ('committed','client_pruned') AND host_visibility IN ('active','all_before') AND content IS NOT NULL`).get(chatId) as { total: number; processed: number | null };
-    const derivedCounts = db.prepare(`SELECT
+    const derivedCounts = home ? {memories:0,details:0,projectionPairs:0} : db.prepare(`SELECT
       (SELECT COUNT(*) FROM memories WHERE chat_id=? AND active=1) memories,
       (SELECT COUNT(*) FROM visible_memory_details WHERE chat_id=? AND active=1) details,
       (SELECT COUNT(*) FROM relationship_projection_queue WHERE chat_id=?) projectionPairs`).get(chatId, chatId, chatId) as { memories: number; details: number; projectionPairs: number };
-    const latestBackfill = db.prepare(`SELECT json_extract(payload_json,'$.backfillRunId') runId,created_at createdAt
-      FROM jobs WHERE chat_id=? AND type IN ('initial_calibration','extract','episode','ledger_consistency','relationship_projection','story_consolidation')
-        AND json_extract(payload_json,'$.backfillRunId') IS NOT NULL
-      ORDER BY created_at DESC,rowid DESC LIMIT 1`).get(chatId) as { runId: string; createdAt: number } | undefined;
-    const groupProgress = (latestBackfill?.runId
-      ? db.prepare(`SELECT COUNT(*) total,
-          SUM(CASE WHEN status IN ('done','archived') THEN 1 ELSE 0 END) processed,
-          SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) failed
-          FROM jobs WHERE chat_id=? AND type IN ('extract','episode','social_backfill') AND json_extract(payload_json,'$.backfillRunId')=?`).get(chatId, latestBackfill.runId)
-      : db.prepare(`SELECT COUNT(*) total,
-          SUM(CASE WHEN status IN ('done','archived') THEN 1 ELSE 0 END) processed,
-          SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) failed
-          FROM jobs WHERE chat_id=? AND type IN ('extract','episode','social_backfill')`).get(chatId)) as { total: number | null; processed: number | null; failed: number | null };
-    const downstreamJobs = (latestBackfill?.runId ? db.prepare(`SELECT
-      COUNT(CASE WHEN type='relationship_projection' THEN 1 END) projectionTotal,
-      SUM(CASE WHEN type='relationship_projection' AND status IN ('done','failed','archived') THEN 1 ELSE 0 END) projectionProcessed,
-      SUM(CASE WHEN type='relationship_projection' AND status IN ('queued','leased') THEN 1 ELSE 0 END) projectionJobs,
-      SUM(CASE WHEN type='relationship_projection' AND status='failed' THEN 1 ELSE 0 END) projectionFailed,
-      COUNT(CASE WHEN type='story_consolidation' THEN 1 END) storyTotal,
-      SUM(CASE WHEN type='story_consolidation' AND status IN ('done','failed','archived') THEN 1 ELSE 0 END) storyProcessed,
-      SUM(CASE WHEN type='story_consolidation' AND status IN ('queued','leased') THEN 1 ELSE 0 END) storyJobs,
-      SUM(CASE WHEN type='story_consolidation' AND status='failed' THEN 1 ELSE 0 END) storyFailed
-      FROM jobs WHERE chat_id=? AND json_extract(payload_json,'$.backfillRunId')=?`).get(chatId, latestBackfill.runId)
-      : { projectionTotal: 0, projectionProcessed: 0, projectionJobs: 0, projectionFailed: 0, storyTotal: 0, storyProcessed: 0, storyJobs: 0, storyFailed: 0 }) as { projectionTotal: number | null; projectionProcessed: number | null; projectionJobs: number | null; projectionFailed: number | null; storyTotal: number | null; storyProcessed: number | null; storyJobs: number | null; storyFailed: number | null };
-    const taskProgress = db.prepare(`SELECT
-      COUNT(*) total,
-      SUM(CASE WHEN status IN ('done','archived') THEN 1 ELSE 0 END) processed,
-      SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) failed
-      FROM jobs WHERE chat_id=? AND type IN ('extract','episode','social_backfill','audit_retry','ledger_consistency','relationship_projection','story_consolidation')`).get(chatId) as { total: number; processed: number | null; failed: number | null };
-    const activePipeline = db.prepare(`SELECT COALESCE(json_extract(payload_json,'$.pipelineStage'),json_extract(payload_json,'$.operationStage')) stage,
-      json_extract(payload_json,'$.pipelineManualRetry') manualRetry,
-      json_extract(payload_json,'$.pipelineRetryAttempt') retryAttempt,
-      json_extract(payload_json,'$.pipelineMaxAttempts') retryMax,
-      CASE WHEN type='extract' THEN json_extract(payload_json,'$.operationStageOrdinal') END groupOrdinal,
-      CASE WHEN type='extract' THEN json_extract(payload_json,'$.operationStageTotal') END groupTotal
-      FROM jobs WHERE chat_id=? AND status IN ('leased','queued')${latestBackfill?.runId ? " AND json_extract(payload_json,'$.backfillRunId')=?" : ""}
-      ORDER BY status='leased' DESC,CASE WHEN json_extract(payload_json,'$.pipelineStage')='retrying' THEN 0 ELSE 1 END,created_at,rowid LIMIT 1`).get(...(latestBackfill?.runId ? [chatId, latestBackfill.runId] : [chatId])) as { stage: string | null; manualRetry: number | null; retryAttempt: number | null; retryMax: number | null; groupOrdinal: number | null; groupTotal: number | null } | undefined;
-    const ledgerProgress = latestBackfill?.runId
-      ? db.prepare(`SELECT COUNT(*) total,SUM(CASE WHEN status IN ('done','failed','archived') THEN 1 ELSE 0 END) processed,SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) failed
-          FROM jobs WHERE chat_id=? AND type='ledger_consistency' AND json_extract(payload_json,'$.backfillRunId')=?`).get(chatId, latestBackfill.runId) as { total: number; processed: number | null; failed: number | null }
-      : { total: 0, processed: 0, failed: 0 };
-    const ledgerBarrierActive = Boolean(latestBackfill?.runId && db.prepare(`SELECT 1 FROM jobs WHERE chat_id=? AND type IN ('extract','episode','ledger_consistency')
-      AND status IN ('queued','leased') AND json_extract(payload_json,'$.backfillRunId')=? LIMIT 1`).get(chatId, latestBackfill.runId));
-    const callProgress = latestBackfill?.runId ? db.prepare(`SELECT
-      SUM(COALESCE(json_extract(payload_json,'$.llmCallStats.total'),0)) total,
-      SUM(COALESCE(json_extract(payload_json,'$.llmCallStats.repairs'),0)) repairs,
-      SUM(CASE WHEN status IN ('queued','leased') THEN 1 ELSE 0 END) active
-      FROM jobs WHERE chat_id=? AND json_extract(payload_json,'$.backfillRunId')=?`).get(chatId, latestBackfill.runId) as { total: number | null; repairs: number | null; active: number | null }
-      : { total: 0, repairs: 0, active: 0 };
     const acknowledged = latestBackfill?.runId ? Boolean(db.prepare("SELECT 1 FROM server_meta WHERE key=?").get(`backfill_ack:${chatId}:${latestBackfill.runId}`)) : true;
     const responseFailure = db.prepare("SELECT json_extract(payload_json,'$.modelResponseDiagnostic') diagnostic FROM jobs WHERE chat_id=? AND status='failed' AND json_type(payload_json,'$.modelResponseDiagnostic')='object' ORDER BY updated_at DESC LIMIT 1").get(chatId) as { diagnostic: string } | undefined;
     const calibration = common?.calibration() ?? initialCalibrationView(db, chatId);
-    const lastJob = db.prepare("SELECT json_extract(payload_json,'$.sourceRecoveryMetadata') metadata FROM jobs WHERE chat_id=? AND type<>'quiz' AND status IN ('done','failed') ORDER BY updated_at DESC,rowid DESC LIMIT 1").get(chatId) as { metadata: string | null } | undefined;
     const calibrationPending = ["unseeded", "awaiting_setup", "queued", "awaiting_confirmation"].includes(calibration.status);
     const chat = db.prepare(`SELECT id,character_id AS characterId,profile,revision,memory_language,pending_memory_language AS pendingMemoryLanguage,
-      (SELECT COUNT(*) FROM messages WHERE chat_id=c.id) messages,
+      ${home ? "0 AS messages,0 AS activeMessages,0 AS hasImportedMemory," : `(SELECT COUNT(*) FROM messages WHERE chat_id=c.id) messages,
       (SELECT COUNT(*) FROM messages WHERE chat_id=c.id AND source_kind<>'archive' AND host_visibility='active' AND lifecycle IN ('committed','pending')) activeMessages,
-      EXISTS(SELECT 1 FROM messages WHERE chat_id=c.id AND source_kind='archive') hasImportedMemory,
+      EXISTS(SELECT 1 FROM messages WHERE chat_id=c.id AND source_kind='archive') hasImportedMemory,`}
       EXISTS(SELECT 1 FROM memories WHERE chat_id=c.id) OR EXISTS(SELECT 1 FROM relationship_projections WHERE chat_id=c.id)
         OR EXISTS(SELECT 1 FROM assertions WHERE chat_id=c.id) OR EXISTS(SELECT 1 FROM beliefs WHERE chat_id=c.id) OR EXISTS(SELECT 1 FROM promises WHERE chat_id=c.id) hasDerived
       FROM chats c WHERE id=?`).get(chatId) as {id:string;characterId:string;profile:string;revision:number;memory_language:MemoryLanguage;pendingMemoryLanguage:MemoryLanguage|null;messages:number;activeMessages:number;hasImportedMemory:number;hasDerived:number} | undefined;
-    const memoryUpdatedAt = (db.prepare("SELECT MAX(updated_at) value FROM memories WHERE chat_id=? AND active=1").get(chatId) as { value: number | null }).value;
+    if(home && chat && homeSources)Object.assign(chat,homeSources);
+    const memoryUpdatedAt = home ? null : (db.prepare("SELECT MAX(updated_at) value FROM memories WHERE chat_id=? AND active=1").get(chatId) as { value: number | null }).value;
     return {
       serverInstanceId, memoryLanguage: chat?.memory_language,
       chat:chat ? {id:chat.id,characterId:chat.characterId,profile:chat.profile,memoryLanguage:chat.memory_language,pendingMemoryLanguage:chat.pendingMemoryLanguage ?? undefined,
@@ -3734,7 +4871,7 @@ export function createApp(dependencies: Dependencies): Hono {
       embeddingError: embeddingFailures.lastError,
       embeddingRetryAt: embeddingJobs.pending ? embeddings.status.retryAt : undefined,
       auxiliaryAuthFailed: (db.prepare("SELECT last_error FROM jobs WHERE chat_id=? AND status='failed'").all(chatId) as Array<{ last_error: string | null }>).some(job => isProviderAuthenticationError(job.last_error)),
-      progress: { processedMessages: Number(sourceProgress.processed ?? 0), totalMessages: Number(sourceProgress.total ?? 0), excludedMessages: ingestion.excludedMessages,
+      progress: home === "summary" ? undefined : { processedMessages: Number(sourceProgress.processed ?? 0), totalMessages: Number(sourceProgress.total ?? 0), excludedMessages: ingestion.excludedMessages,
         processedGroups: Number(groupProgress.processed ?? 0), totalGroups: Number(groupProgress.total ?? 0), failedGroups: Number(groupProgress.failed ?? 0),
         memories: derivedCounts.memories, details: derivedCounts.details,
         pendingRelationshipPairs: derivedCounts.projectionPairs, pendingRelationshipProjectionJobs: Number(downstreamJobs.projectionJobs ?? 0),
@@ -3751,9 +4888,9 @@ export function createApp(dependencies: Dependencies): Hono {
       initialCalibration: calibration,
       upgrade: readUpgradeStatus(chatId),
       worker,
-      episode: (episodeOverview(db, chatId) as any).active,
+      episode: home ? null : episodeActivity(db, chatId),
       lineage: common?.lineage() ?? getChatLineage(db, chatId),
-      ...sourceSnapshotStatus(db, chatId),
+      ...(screen ? sourceSnapshotSummary(db,chatId) : sourceSnapshotStatus(db, chatId)),
     };
   }
   const upgradeDismissKey = (chatId: string) => `upgrade-dismissed:${chatId}`;
@@ -3793,8 +4930,12 @@ export function createApp(dependencies: Dependencies): Hono {
     db.prepare('INSERT INTO server_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(upgradeDismissKey(context.req.param('id')),'true');
     return context.json({ok:true});
   });
-  app.get("/v1/chats/:id/status", (context) => context.json(readDashboardStatus(context.req.param("id"))));
-  app.get('/v1/chats/:id/source-head', (context) => context.json({...sourceSnapshotStatus(db, context.req.param('id')),memoryEpoch:memoryEpoch(db,context.req.param('id')),upgradeLock:chatUpgradeLock(db,context.req.param('id'))}));
+  app.get("/v1/chats/:id/status", (context) => context.json(context.req.query("view")==="screen" ? cachedDashboardStatus(context.req.param("id"),undefined,context.req.query("summary")==="true") : readDashboardStatus(context.req.param("id"))));
+  function readMemoryClock(chatId: string): string | null {
+    const memories = db.prepare('SELECT story_time,story_time_normalized FROM memories WHERE chat_id=? AND active=1').all(chatId) as any[];
+    return DashboardReadModel.latestStoryTime({memories});
+  }
+  app.get('/v1/chats/:id/source-head', (context) => context.json({...sourceSnapshotStatus(db, context.req.param('id')),memoryEpoch:memoryEpoch(db,context.req.param('id')),memoryClock:readMemoryClock(context.req.param('id')),upgradeLock:chatUpgradeLock(db,context.req.param('id'))}));
   app.patch("/v1/chats/:id/relationships", async (context) => {
     const body = await context.req.json() as Record<string, unknown>;
     return withChatWrite(db, context.req.param('id'), () => {
@@ -3815,7 +4956,16 @@ export function createApp(dependencies: Dependencies): Hono {
       }
     });
   });
-  function readDashboardWorld(chatId: string, query: { atRevision?: string; atOrdinal?: string; includeHistory?: string } = {}) {
+  const dashboardWorldCache=new Map<string,{version:string;value:ReturnType<typeof readDashboardWorldUncached>}>();
+  function readDashboardWorld(chatId:string,query:{atRevision?:string;atOrdinal?:string;includeHistory?:string}={},includeSeeds=true) {
+    const key=JSON.stringify([chatId,query.atRevision,query.atOrdinal,query.includeHistory,includeSeeds]),version=dashboardVersion(),cached=dashboardWorldCache.get(key);
+    if(cached?.version===version)return cached.value;
+    const value=readDashboardWorldUncached(chatId,query,includeSeeds);dashboardWorldCache.delete(key);dashboardWorldCache.set(key,{version:dashboardVersion(),value});
+    while(dashboardWorldCache.size>4)dashboardWorldCache.delete(dashboardWorldCache.keys().next().value!);
+    return value;
+  }
+  function readDashboardWorldUncached(chatId: string, query: { atRevision?: string; atOrdinal?: string; includeHistory?: string } = {}, includeSeeds = true, home?: readonly string[] | "summary") {
+    const reads = createItemAccessReadContext(db,chatId);
     const atRevision = Number(query.atRevision);
     const atOrdinal = Number(query.atOrdinal);
     const hasRevision = Number.isInteger(atRevision) && atRevision >= 0;
@@ -3840,19 +4990,23 @@ export function createApp(dependencies: Dependencies): Hono {
       const item = withLastMention(row);
       const relation = parseSocialRelation(row.social_relation_json);
       return { ...item, stateKind: row.state_kind,
-        ...(["goal", "secret"].includes(String(row.state_kind)) ? publicKnowledgeScope(resolveAssertionHolders(db, chatId, row) ?? []) : {}),
-        ...(relation ? { socialRelation: { ...relation, ...publicKnowledgeScope(socialRelationKnowledge(db, chatId, relation) ?? []) } } : {}) };
+        ...(home !== "summary" && ["goal", "secret"].includes(String(row.state_kind)) ? publicKnowledgeScope(resolveAssertionHolders(db, chatId, row) ?? []) : {}),
+        ...(relation ? { socialRelation: { ...relation, ...(home !== "summary" ? publicKnowledgeScope(socialRelationKnowledge(db, chatId, relation) ?? []) : {}) } } : {}) };
     };
-    const assertionSelect = `SELECT assertions.*,
-      (SELECT MAX(msg.ordinal) FROM json_each(assertions.evidence_json) ev CROSS JOIN messages msg
-        ON msg.chat_id=assertions.chat_id AND msg.message_id=json_extract(ev.value,'$.messageId')) AS last_mention_ordinal,
+    const summary = home === "summary";
+    const ids = Array.isArray(home) ? home : undefined;
+    const restrict = (kind: string) => ids ? " AND id IN (SELECT value FROM json_each(?))" : "";
+    const scoped = (kind: string) => ids ? [JSON.stringify(ids.filter(id => id.startsWith(kind+':')).map(id => id.slice(kind.length+1)))] : [];
+    const assertionSelect = `SELECT ${summary ? "id,subject,predicate,value,state_kind,social_relation_json,valid_to_revision,source_memory_id,always_inject" : "assertions.*"},
+      ${summary ? "NULL" : `(SELECT MAX(msg.ordinal) FROM json_each(assertions.evidence_json) ev CROSS JOIN messages msg
+        ON msg.chat_id=assertions.chat_id AND msg.message_id=json_extract(ev.value,'$.messageId'))`} AS last_mention_ordinal,
       (SELECT story_time_normalized FROM memories WHERE id=assertions.source_memory_id AND chat_id=assertions.chat_id) AS last_mention_story_time
       FROM assertions`;
     const beliefSelect = `SELECT beliefs.*,
       (SELECT MAX(msg.ordinal) FROM json_each(beliefs.evidence_json) ev CROSS JOIN messages msg
         ON msg.chat_id=beliefs.chat_id AND msg.message_id=json_extract(ev.value,'$.messageId')) AS last_mention_ordinal,
       NULL AS last_mention_story_time FROM beliefs`;
-    const promiseOrigins=promiseFirstMade(db,chatId);
+    const promiseOrigins=home === undefined ? promiseFirstMade(db,chatId) : new Map();
     const promiseSelect = `SELECT promises.*,
       NULLIF(MAX(
         COALESCE((SELECT MAX(msg.ordinal) FROM memories source JOIN json_each(source.evidence_json) ev CROSS JOIN messages msg
@@ -3863,26 +5017,35 @@ export function createApp(dependencies: Dependencies): Hono {
       (SELECT story_time_normalized FROM memories WHERE id=promises.source_memory_id AND chat_id=promises.chat_id) AS last_mention_story_time
       FROM promises`;
     return {
-      alwaysInjectCount: nowAlwaysInjectCount(db,chatId),
-      seeds: dashboardStorySeeds(db,chatId),
+      alwaysInjectCount: home ? 0 : nowAlwaysInjectCount(db,chatId),
+      seeds: includeSeeds ? dashboardStorySeeds(db,chatId) : [],
       at: { revision: hasRevision ? atRevision : null, ordinal: hasOrdinal ? atOrdinal : null },
-      assertions: (db.prepare(`${assertionSelect} WHERE ${clauses.join(" AND ")}`).all(...values) as LastMentionRow[]).map(assertionItem),
-      beliefs: (db.prepare(`${beliefSelect} WHERE chat_id=? AND active=1`).all(chatId) as LastMentionRow[]).map(withLastMention),
-      promises: (db.prepare(`${promiseSelect} WHERE chat_id=?`).all(chatId) as LastMentionRow[]).map(stored=>{
-        const row=projectPromiseRow(db,chatId,stored);
-        return {...withLastMention(row),firstMade:promiseOrigins.get(String(row.id)),access:memoryDetailAccess(db,chatId,String(row.id),"promise")};
+      assertions: (db.prepare(`${assertionSelect} WHERE ${clauses.join(" AND ")}${restrict("assertion")}`).all(...values,...scoped("assertion")) as LastMentionRow[]).map(assertionItem),
+      beliefs: (summary ? [] : db.prepare(`${beliefSelect} WHERE chat_id=? AND active=1${restrict("belief")}`).all(chatId,...scoped("belief")) as LastMentionRow[]).map(withLastMention),
+      promises: (db.prepare(`${promiseSelect} WHERE chat_id=?${summary ? " AND status='open'" : restrict("promise")}`).all(chatId,...scoped("promise")) as LastMentionRow[]).map(stored=>{
+        const row=projectPromiseRow(db,chatId,stored,undefined,reads);
+        return {...withLastMention(row),firstMade:promiseOrigins.get(String(row.id)),access:summary ? undefined : memoryDetailAccess(db,chatId,String(row.id),"promise",reads)};
       }),
       ...(includeHistory ? {
         endedAssertions: (db.prepare(`${assertionSelect} WHERE chat_id=? AND valid_to_revision IS NOT NULL ORDER BY COALESCE(valid_to_ordinal,2147483647) DESC,created_at DESC`).all(chatId) as LastMentionRow[]).map(assertionItem),
         endedBeliefs: (db.prepare(`${beliefSelect} WHERE chat_id=? AND active=0 AND (source IS NULL OR source NOT LIKE 'user_deleted:%') ORDER BY COALESCE(valid_to_ordinal,2147483647) DESC,created_at DESC`).all(chatId) as LastMentionRow[]).map(withLastMention),
         userDeletedBeliefs: (db.prepare(`${beliefSelect} WHERE chat_id=? AND active=0 AND source LIKE 'user_deleted:%' ORDER BY created_at DESC`).all(chatId) as LastMentionRow[]).map(withLastMention),
         promiseHistory: (db.prepare("SELECT * FROM promise_events WHERE chat_id=? ORDER BY COALESCE(source_ordinal,2147483647),created_at").all(chatId) as Record<string,any>[])
-          .filter(row=>!promiseContributionState(db,chatId,row.promise_id).rebuilt || row.active===1 && row.status!=='invalidated')
-          .map(row=>projectPromiseRow(db,chatId,row,row.id)),
+          .filter(row=>!promiseContributionState(db,chatId,row.promise_id,undefined,reads).rebuilt || row.active===1 && row.status!=='invalidated')
+          .map(row=>projectPromiseRow(db,chatId,row,row.id,reads)),
       } : {}),
     };
   }
-  app.get("/v1/chats/:id/world-state", (context) => context.json(readDashboardWorld(context.req.param("id"), context.req.query())));
+  app.get("/v1/chats/:id/world-state", (context) => {
+    const value=readDashboardWorld(context.req.param('id'),context.req.query(),!['person','calendar'].includes(context.req.query('view') ?? ''));
+    if(context.req.query('view')!=='person')return context.json(value);
+    const names=dashboardPersonScope(context.req.param('id'),context.req.query('selectedPerson'),context.req.query('persona'));
+    const matches=(value:unknown)=>names.has(String(value ?? '').normalize('NFKC').trim().toLocaleLowerCase());
+    return context.json({...value,assertions:value.assertions.filter((item:any)=>item.socialRelation?.kind==='affiliation' || matches(item.subject)),
+      beliefs:value.beliefs.filter((item:any)=>matches(item.holder)||matches(item.subject)),promises:value.promises.filter((item:any)=>matches(item.promisor)||matches(item.promisee)),
+      endedAssertions:(value.endedAssertions ?? []).filter((item:any)=>matches(item.subject)),endedBeliefs:(value.endedBeliefs ?? []).filter((item:any)=>matches(item.holder)||matches(item.subject)),
+      promiseHistory:(value.promiseHistory ?? []).filter((item:any)=>matches(item.promisor)||matches(item.promisee)),seeds:[]});
+  });
   app.patch("/v1/chats/:id/world-state/always-inject", async context => {
     const body = await context.req.json() as {kind?: string; id?: string; alwaysInject?: boolean};
     const chatId = context.req.param('id');
@@ -4209,20 +5372,20 @@ export function createApp(dependencies: Dependencies): Hono {
     return { items: listDashboardConflicts(db,chatId) };
   }
   app.get("/v1/chats/:id/conflicts", (context) => context.json(readDashboardConflicts(context.req.param("id"))));
-  function readDashboardJobs(chatId: string, ingestion = ingestionSummary(db, chatId)) {
+  function readDashboardJobs(chatId: string, ingestion = ingestionSummary(db, chatId), home = false, compact = false, cancelledCount?: number) {
     return {
       items: db.prepare(`
-        SELECT id,type,status,attempts,leased_until,last_error,payload_json,created_at,updated_at FROM jobs
-        WHERE chat_id=? AND status<>'archived' ORDER BY created_at DESC,rowid DESC LIMIT 200
-      `).all(chatId).map((job: any) => ({ ...job, payload_json: JSON.stringify({ ...projectJobListPayload(JSON.parse(job.payload_json),job.type), ...jobListMetadata(db,chatId,job) }) })),
-      completedProcessingJobs: Number((db.prepare(`SELECT COUNT(*) n FROM (
+        SELECT id,type,status,attempts,leased_until,last_error,${compact ? "json_object('inheritedReview',payload_json -> '$.inheritedReview','pipelineManualRetry',payload_json -> '$.pipelineManualRetry')" : home ? "json_object('pipelineManualRetry',payload_json -> '$.pipelineManualRetry')" : jobListPayloadSql} AS payload_json,created_at,updated_at FROM jobs
+        WHERE chat_id=? AND ${home ? "status IN ('queued','leased','failed')" : "status<>'archived'"} ORDER BY created_at DESC,rowid DESC LIMIT 200
+      `).all(chatId).map((job: any) => home || compact ? job : ({ ...job, payload_json: JSON.stringify({ ...projectJobListPayload(JSON.parse(job.payload_json),job.type), ...jobListMetadata(db,chatId,job) }) })),
+      completedProcessingJobs: home ? undefined : Number((db.prepare(`SELECT COUNT(*) n FROM (
         SELECT id FROM jobs WHERE chat_id=? AND status IN ('done','completed','cancelled','superseded')
         UNION SELECT id FROM processing_jobs WHERE chat_id=? AND status IN ('done','completed','cancelled','superseded'))`).get(chatId,chatId) as {n:number}).n),
-      cancelledMessages: (db.prepare("SELECT count(*) AS count FROM messages WHERE chat_id=? AND memory_excluded=0 AND extraction_state='cancelled'").get(chatId) as { count: number }).count,
+      cancelledMessages: cancelledCount ?? (db.prepare("SELECT count(*) AS count FROM messages WHERE chat_id=? AND memory_excluded=0 AND extraction_state='cancelled'").get(chatId) as { count: number }).count,
       ...ingestion,
     };
   }
-  app.get("/v1/chats/:id/jobs", (context) => context.json(readDashboardJobs(context.req.param("id"))));
+  app.get("/v1/chats/:id/jobs", (context) => context.json(readDashboardJobs(context.req.param("id"),undefined,false,context.req.query("view")==="screen")));
   // Snapshot IDs for the confirmation; never include work queued after the user saw it.
   const queuedReviewJobs = () => db.prepare(`SELECT id FROM jobs WHERE status='queued' AND type IN ('extract','episode','social_backfill','memory_group')
     AND json_extract(payload_json,'$.upgradeRunId') IS NULL AND NOT ${upgradeLockSql('jobs.chat_id')}`).all() as Array<{ id: string }>;

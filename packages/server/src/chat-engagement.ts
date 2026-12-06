@@ -39,6 +39,7 @@ export function deleteUnengagedChats(db: RcmDatabase, embeddings: EmbeddingServi
       AND NOT EXISTS(SELECT 1 FROM jobs WHERE chat_id=c.id)
       AND NOT EXISTS(SELECT 1 FROM messages WHERE chat_id=c.id AND source_kind='archive')
       AND NOT EXISTS(SELECT 1 FROM server_meta WHERE key GLOB 'chat_open:*' AND value=c.id)
+      AND NOT EXISTS(SELECT 1 FROM server_meta WHERE key = 'calendar_events:' || c.id)
       AND NOT EXISTS(SELECT 1 FROM chat_lineage WHERE child_chat_id=c.id OR parent_chat_id=c.id)`);
     let count = 0;
     for (const id of new Set(candidates)) {

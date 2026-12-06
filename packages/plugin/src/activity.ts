@@ -149,6 +149,8 @@ export function installActivityCoordinator(state: RuntimeState, client: ServerCl
       if (!unloaded && !state.unloaded) state.serverHeartbeatTimer = window.setTimeout(() => void heartbeat(), controller.signal.aborted && interval > 15_000 ? 0 : 15_000);
     }
   };
+  const readPresence = () => state.dashboardOpen && state.current ? Promise.resolve({chatId:state.current.chatId,chatTitle:state.current.chatTitle,
+    inventory:{characterId:state.current.characterId,chatIds:Object.keys(state.current.chatTitles ?? {})}}) : readCurrentChatPresence();
   const poll = async (): Promise<number> => {
     // The active injection owns the host snapshots until its closing check.
     if (state.mainRequest?.preparing) return 1_000;
@@ -160,7 +162,7 @@ export function installActivityCoordinator(state: RuntimeState, client: ServerCl
     try {
       if (state.mainGeneration) await observeCurrentHostGeneration(state);
       // Chat switches need to update visibility even without a new RP request.
-      const selection = await (async () => {
+      const selection = state.dashboardOpen && state.hostChatIdentity ? `${state.hostChatIdentity.characterIndex}:${state.hostChatIdentity.chatIndex}` : await (async () => {
         const character = await risuai.getCurrentCharacterIndex();
         if (!Number.isInteger(character) || character < 0) return "none";
         const chat = await risuai.getCurrentChatIndex();
@@ -168,7 +170,7 @@ export function installActivityCoordinator(state: RuntimeState, client: ServerCl
       })();
       // Branching/copying can replace the chat at the same host indices.
       if (!requestCurrent()) return 1_000;
-      const presence = selection === "none" ? undefined : await readCurrentChatPresence();
+      const presence = selection === "none" ? undefined : await readPresence();
       if (!requestCurrent()) {
         return 1_000;
       }
@@ -185,7 +187,7 @@ export function installActivityCoordinator(state: RuntimeState, client: ServerCl
           if (!requestCurrent()) {
             return 1_000;
           }
-          const latest = await readCurrentChatPresence();
+          const latest = await readPresence();
           if (!requestCurrent() || latest.chatId !== presence.chatId || latest.chatTitle !== presence.chatTitle) {
             return 1_000;
           }
@@ -200,12 +202,12 @@ export function installActivityCoordinator(state: RuntimeState, client: ServerCl
           // Only disappearance from two complete inventories is authoritative.
           // Keep the archive; stop work and revoke leases before removing jobs.
           for (const id of removed) {
-            const latest = await readCurrentChatPresence();
+            const latest = await readPresence();
             if (!requestCurrent() || latest.inventory?.characterId !== characterId || latest.inventory.chatIds.includes(id)) {
               return 1_000;
             }
             await runBackgroundChatWrite(state, id, "deleted-host-chat", async () => {
-              const current = await readCurrentChatPresence();
+              const current = await readPresence();
               if (current.inventory?.characterId !== characterId || current.inventory.chatIds.includes(id)) return;
               await stopDeletedHostChatWork(state, client, id);
             });
@@ -274,7 +276,7 @@ export function installActivityCoordinator(state: RuntimeState, client: ServerCl
             requestCurrent = () => sameConnection() && state.current?.chatId === chatId && (state.statusSummaryRevision ?? 0) === startedRevision;
             const result = combined ?? await client.request<StatusResponse>(`/v1/chats/${encodeURIComponent(chatId)}/status`, {}, SERVER_STATUS_TIMEOUT_MS);
             combined = undefined;
-            if (requestCurrent() && (await readCurrentChatPresence()).chatId !== chatId) {
+            if (requestCurrent() && (await readPresence()).chatId !== chatId) {
               state.statusStale = true;
               return 1_000;
             }
@@ -363,7 +365,7 @@ export function installActivityCoordinator(state: RuntimeState, client: ServerCl
         } else {
           idleStatus = undefined;
           refreshRequested = false;
-          const health = await client.request<{ apiRevision?: number; version?: string; ok?: boolean }>("/v1/health", {}, SERVER_STATUS_TIMEOUT_MS);
+          const health = await (client.readDashboardHealth?.() ?? client.request<{ apiRevision?: number; version?: string; ok?: boolean }>("/v1/health", {}, SERVER_STATUS_TIMEOUT_MS));
           if (health.ok) observeServerUpdateVersion(state, health.version);
           if (health.apiRevision !== undefined) {
             const mismatch = new ServerCompatibilityError(health.apiRevision);

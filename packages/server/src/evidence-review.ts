@@ -31,7 +31,7 @@ export function evidenceReviewIsBlocking(jobStatus: string | undefined, payload:
 }
 
 export function countBlockingExtractionAudits(db: RcmDatabase, chatId: string): number {
-  const rows = db.prepare(`SELECT a.status,j.status AS job_status,j.payload_json
+  const rows = db.prepare(`SELECT a.status,j.status AS job_status,json_object('sourceRecovery',j.payload_json -> '$.sourceRecovery') AS payload_json
     FROM extraction_audits a LEFT JOIN jobs j ON j.id=a.job_id AND j.chat_id=a.chat_id
     WHERE a.chat_id=? AND a.status IN ('pending_review','failed')`).all(chatId) as Array<{ status: string; job_status?: string; payload_json?: string }>;
   return rows.filter((row) => {
@@ -82,7 +82,7 @@ export function inspectDraftEvidence(db: RcmDatabase, chatId: string, sourceIds:
 }
 
 export function describeEvidenceReview(db: RcmDatabase, chatId: string, jobId: string, draft: ExtractionDraftResult, sourceIds: string[]) {
-  const job = db.prepare("SELECT status,payload_json FROM jobs WHERE id=? AND chat_id=?").get(jobId, chatId) as { status: string; payload_json: string } | undefined;
+  const job = db.prepare("SELECT status,json_object('sourceRecovery',payload_json -> '$.sourceRecovery','batchId',json_extract(payload_json,'$.batchId')) AS payload_json FROM jobs WHERE id=? AND chat_id=?").get(jobId, chatId) as { status: string; payload_json: string } | undefined;
   const payload = JSON.parse(job?.payload_json ?? "{}");
   const issues = inspectDraftEvidence(db, chatId, sourceIds, draft);
   const sourceMessages = db.prepare(`SELECT message_id AS id,role,ordinal,canonical_content AS content FROM messages WHERE chat_id=?

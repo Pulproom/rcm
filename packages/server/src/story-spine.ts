@@ -1,3 +1,4 @@
+import { storyGroups } from "@rcm/shared";
 import { automaticPacketBudget } from "./packet-budget.js";
 import { assertUpgradeJobWritable, chatUpgradeLock } from './upgrade-lock.js';
 import { modelEntityContext } from './entities.js';
@@ -149,7 +150,7 @@ function storySupportIsLive(db: RcmDatabase, chatId: string, itemId: string, all
   if (kind === 'memory') return !!db.prepare("SELECT 1 FROM memories WHERE chat_id=? AND id=? AND active=1").get(chatId,id);
   if (kind === 'detail' || kind === 'dialogue') return !!db.prepare(`SELECT 1 FROM ${kind==='detail'?'visible_memory_details':'memory_dialogues'} atom
     JOIN memories memory ON memory.id=atom.memory_id AND memory.active=1
-    WHERE atom.chat_id=? AND atom.id=? ${kind==='detail'?'AND atom.active=1':''}`).get(chatId,id);
+    WHERE atom.chat_id=? AND atom.id=? ${kind==='detail'?'AND atom.active=1':'AND atom.user_hidden=0'}`).get(chatId,id);
   if (!ledgerTables.includes(kind as StoryLedgerTable)) return false;
   const row=db.prepare(`SELECT * FROM ${storyLedgerSource(kind as StoryLedgerTable)} WHERE chat_id=? AND id=?`).get(chatId,id) as Record<string,any>|undefined;
   // Deleting a duplicate retry preserves its derived state; validate that state's
@@ -181,56 +182,97 @@ export function storySupportScopes(db: RcmDatabase, chatId: string, atoms: Array
   return new Map(atoms.map(atom=>[`${atom.kind}:${atom.id}`,scopeFor(itemAccessKnowledge(resolveItemAccess(access,atom.kind,atom.id,parseArray(atom.known_by_json))),primary)]));
 }
 
-function atomsForRange(db: RcmDatabase, chatId: string, startOrdinal: number, endOrdinal: number): StoryAtom[] {
+function evidenceOrdinalSpan(rawJson: string | null | undefined, msgOrd: ReadonlyMap<string, number>): { lo: number | null; hi: number | null } {
+  if (!rawJson || rawJson === "[]") return { lo: null, hi: null };
+  let lo: number | null = null;
+  let hi: number | null = null;
+  try {
+    const parsed = JSON.parse(rawJson);
+    if (!Array.isArray(parsed)) return { lo: null, hi: null };
+    for (const item of parsed) {
+      const id = item && typeof item === "object" ? (item as { messageId?: unknown }).messageId : undefined;
+      if (typeof id !== "string") continue;
+      const ord = msgOrd.get(id);
+      if (ord === undefined) continue;
+      if (lo === null || ord < lo) lo = ord;
+      if (hi === null || ord > hi) hi = ord;
+    }
+  } catch {
+    return { lo: null, hi: null };
+  }
+  return { lo, hi };
+}
+
+function atomsForRange(db: RcmDatabase, chatId: string, startOrdinal: number, endOrdinal: number, rangeCache?: Map<string, StoryAtom[]>): StoryAtom[] {
+  const cacheKey = `${startOrdinal}:${endOrdinal}`;
+  const cached = rangeCache?.get(cacheKey);
+  if (cached) return cached;
   const primary = primaryCharacters(db, chatId);
   const preservedParents = preservedLegacyParentIds(db,chatId);
-  const memories = db.prepare(`
-    SELECT * FROM (SELECT m.id,m.title,m.content,m.known_by_json,m.perspective,m.created_revision,m.created_at,
-      MIN(d.source_start_ordinal) detail_start_ordinal,MAX(d.source_end_ordinal) detail_end_ordinal,
-      (SELECT MIN(msg.ordinal) FROM memory_dialogues dialogue,json_each(dialogue.evidence_json) evidence
-        JOIN messages msg ON msg.chat_id=dialogue.chat_id AND msg.message_id=json_extract(evidence.value,'$.messageId')
-        WHERE dialogue.memory_id=m.id) dialogue_start_ordinal,
-      (SELECT MAX(msg.ordinal) FROM memory_dialogues dialogue,json_each(dialogue.evidence_json) evidence
-        JOIN messages msg ON msg.chat_id=dialogue.chat_id AND msg.message_id=json_extract(evidence.value,'$.messageId')
-        WHERE dialogue.memory_id=m.id) dialogue_end_ordinal,
-      COALESCE(
-        (SELECT MIN(msg.ordinal) FROM evidence_spans evidence
-          JOIN messages msg ON msg.chat_id=evidence.chat_id AND msg.message_id=evidence.message_id
-          WHERE evidence.memory_id=m.id),
-        (SELECT MIN(msg.ordinal) FROM json_each(m.evidence_json) evidence_json
-          JOIN messages msg ON msg.chat_id=m.chat_id AND msg.message_id=json_extract(evidence_json.value,'$.messageId')),
-        MIN(d.source_start_ordinal),b.start_ordinal,m.created_revision
-      ) source_ordinal,
-      COALESCE(
-        (SELECT MAX(msg.ordinal) FROM evidence_spans evidence
-          JOIN messages msg ON msg.chat_id=evidence.chat_id AND msg.message_id=evidence.message_id WHERE evidence.memory_id=m.id),
-        (SELECT MAX(msg.ordinal) FROM json_each(m.evidence_json) evidence_json
-          JOIN messages msg ON msg.chat_id=m.chat_id AND msg.message_id=json_extract(evidence_json.value,'$.messageId')),
-        MAX(d.source_end_ordinal),b.end_ordinal,m.created_revision
-      ) source_end_ordinal
+  const msgOrd = new Map<string, number>(
+    (db.prepare("SELECT message_id, ordinal FROM messages WHERE chat_id=?").all(chatId) as Array<{ message_id: string; ordinal: number }>)
+      .map((row) => [row.message_id, Number(row.ordinal)]),
+  );
+  const detRangeByMemory = new Map<string, { lo: number | null; hi: number | null }>(
+    (db.prepare("SELECT memory_id, MIN(source_start_ordinal) lo, MAX(source_end_ordinal) hi FROM visible_memory_details WHERE chat_id=? AND active=1 GROUP BY memory_id").all(chatId) as Array<{ memory_id: string; lo: number | null; hi: number | null }>)
+      .map((row) => [row.memory_id, { lo: row.lo == null ? null : Number(row.lo), hi: row.hi == null ? null : Number(row.hi) }]),
+  );
+  const spanRangeByMemory = new Map<string, { lo: number | null; hi: number | null }>(
+    (db.prepare("SELECT e.memory_id, MIN(msg.ordinal) lo, MAX(msg.ordinal) hi FROM evidence_spans e JOIN messages msg ON msg.chat_id=e.chat_id AND msg.message_id=e.message_id WHERE e.chat_id=? AND e.memory_id IS NOT NULL GROUP BY e.memory_id").all(chatId) as Array<{ memory_id: string; lo: number | null; hi: number | null }>)
+      .map((row) => [row.memory_id, { lo: row.lo == null ? null : Number(row.lo), hi: row.hi == null ? null : Number(row.hi) }]),
+  );
+  const dlgRangeByMemory = new Map<string, { lo: number | null; hi: number | null }>();
+  for (const dlg of db.prepare("SELECT memory_id, evidence_json FROM memory_dialogues WHERE chat_id=? AND user_hidden=0").all(chatId) as Array<{ memory_id: string; evidence_json: string }>) {
+    const span = evidenceOrdinalSpan(dlg.evidence_json, msgOrd);
+    if (span.lo === null || span.hi === null) continue;
+    const prev = dlgRangeByMemory.get(dlg.memory_id);
+    if (!prev) dlgRangeByMemory.set(dlg.memory_id, span);
+    else {
+      if (span.lo < prev.lo!) prev.lo = span.lo;
+      if (span.hi > prev.hi!) prev.hi = span.hi;
+    }
+  }
+  const rawMemories = db.prepare(`
+    SELECT m.id,m.title,m.content,m.known_by_json,m.perspective,m.created_revision,m.created_at,m.evidence_json,
+      b.start_ordinal AS batch_start,b.end_ordinal AS batch_end
     FROM memories m
     JOIN extraction_batches b ON b.id=m.source_batch_id AND b.status='applied'
-    LEFT JOIN visible_memory_details d ON d.memory_id=m.id AND d.active=1
     WHERE m.chat_id=? AND m.active=1
-    GROUP BY m.id)
-    WHERE MAX(source_end_ordinal,COALESCE(detail_end_ordinal,source_end_ordinal),COALESCE(dialogue_end_ordinal,source_end_ordinal))>=?
-      AND MIN(source_ordinal,COALESCE(detail_start_ordinal,source_ordinal),COALESCE(dialogue_start_ordinal,source_ordinal))<=?
-    ORDER BY source_ordinal,created_at
-  `).all(chatId, startOrdinal, endOrdinal) as Array<Record<string, any>>;
+  `).all(chatId) as Array<Record<string, any>>;
+  const memories: Array<Record<string, any>> = [];
+  for (const row of rawMemories) {
+    const id = String(row.id);
+    const det = detRangeByMemory.get(id);
+    const sp = spanRangeByMemory.get(id);
+    const dlg = dlgRangeByMemory.get(id);
+    const ev = sp?.lo != null && sp?.hi != null ? null : evidenceOrdinalSpan(row.evidence_json, msgOrd);
+    const sourceOrdinal = sp?.lo ?? ev?.lo ?? det?.lo ?? (row.batch_start == null ? null : Number(row.batch_start)) ?? Number(row.created_revision);
+    const sourceEndOrdinal = sp?.hi ?? ev?.hi ?? det?.hi ?? (row.batch_end == null ? null : Number(row.batch_end)) ?? Number(row.created_revision);
+    const maxEnd = Math.max(sourceEndOrdinal, det?.hi ?? sourceEndOrdinal, dlg?.hi ?? sourceEndOrdinal);
+    const minStart = Math.min(sourceOrdinal, det?.lo ?? sourceOrdinal, dlg?.lo ?? sourceOrdinal);
+    if (maxEnd >= startOrdinal && minStart <= endOrdinal) {
+      memories.push({ ...row, source_ordinal: sourceOrdinal, source_end_ordinal: sourceEndOrdinal });
+    }
+  }
+  memories.sort((a, b) => Number(a.source_ordinal) - Number(b.source_ordinal) || Number(a.created_at) - Number(b.created_at));
   const memoryIds = memories.map((row) => String(row.id));
   const placeholders = memoryIds.length ? memoryIds.map(() => "?").join(",") : "NULL";
   const details = db.prepare(`SELECT id,memory_id,kind,role,text,known_by_json,source_start_ordinal,source_end_ordinal,user_edited,original_text FROM visible_memory_details WHERE active=1 AND memory_id IN (${placeholders}) ORDER BY source_start_ordinal,created_at`)
     .all(...memoryIds) as Array<Record<string, any>>;
-  const dialogues = db.prepare(`SELECT dialogue.id,dialogue.memory_id,dialogue.speaker,dialogue.text,dialogue.message_id,dialogue.ordinal,dialogue.user_edited,dialogue.user_hidden,
-      COALESCE((SELECT MIN(msg.ordinal) FROM json_each(dialogue.evidence_json) evidence
-        JOIN messages msg ON msg.chat_id=dialogue.chat_id AND msg.message_id=json_extract(evidence.value,'$.messageId')),message.ordinal) source_ordinal,
-      COALESCE((SELECT MAX(msg.ordinal) FROM json_each(dialogue.evidence_json) evidence
-        JOIN messages msg ON msg.chat_id=dialogue.chat_id AND msg.message_id=json_extract(evidence.value,'$.messageId')),message.ordinal) source_end_ordinal
+  const dialogues = (db.prepare(`SELECT dialogue.id,dialogue.memory_id,dialogue.speaker,dialogue.text,dialogue.message_id,dialogue.ordinal,dialogue.user_edited,dialogue.user_hidden,dialogue.evidence_json,
+      message.ordinal AS message_ordinal
     FROM memory_dialogues dialogue
     LEFT JOIN messages message ON message.chat_id=dialogue.chat_id AND message.message_id=dialogue.message_id
-    WHERE dialogue.memory_id IN (${placeholders})
+    WHERE dialogue.memory_id IN (${placeholders}) AND dialogue.user_hidden=0
     ORDER BY COALESCE(message.ordinal,2147483647),dialogue.memory_id,dialogue.ordinal`)
-    .all(...memoryIds) as Array<Record<string, any>>;
+    .all(...memoryIds) as Array<Record<string, any>>).map((row): Record<string, any> => {
+      const span = evidenceOrdinalSpan(row.evidence_json, msgOrd);
+      return {
+        ...row,
+        source_ordinal: span.lo ?? (row.message_ordinal == null ? null : Number(row.message_ordinal)),
+        source_end_ordinal: span.hi ?? (row.message_ordinal == null ? null : Number(row.message_ordinal)),
+      };
+    });
   const access = loadItemAccess(db, chatId, [
     ...details.map((row) => ({ kind: "detail" as const, id: String(row.id) })),
     ...dialogues.map((row) => ({ kind: "dialogue" as const, id: String(row.id) })),
@@ -283,31 +325,36 @@ function atomsForRange(db: RcmDatabase, chatId: string, startOrdinal: number, en
     { table: "relationship_events", id: "id", text: "from_entity || ' -> ' || to_entity || ': ' || reason" },
   ];
   for (const spec of ledgerSpecs) {
-    const correctionOrdinal=spec.table==='relationship_events'?'NULL':'ledger.user_edit_ordinal';
-    const rows = db.prepare(`SELECT ledger.*,ledger.${spec.id} id,${spec.text} text${spec.holder ? `,ledger.${spec.holder} holder` : ""},
-        ledger.source_batch_id,
-        COALESCE((SELECT MIN(msg.ordinal) FROM json_each(ledger.evidence_json) evidence
-          JOIN messages msg ON msg.chat_id=ledger.chat_id AND msg.message_id=json_extract(evidence.value,'$.messageId')),${correctionOrdinal},batch.start_ordinal) source_ordinal,
-        COALESCE((SELECT MAX(msg.ordinal) FROM json_each(ledger.evidence_json) evidence
-          JOIN messages msg ON msg.chat_id=ledger.chat_id AND msg.message_id=json_extract(evidence.value,'$.messageId')),${correctionOrdinal},batch.end_ordinal) source_end_ordinal
+    const rawRows = db.prepare(`SELECT ledger.*,ledger.${spec.id} id,${spec.text} text${spec.holder ? `,ledger.${spec.holder} holder` : ""},
+        ledger.source_batch_id,batch.start_ordinal AS batch_start,batch.end_ordinal AS batch_end
       FROM ${storyLedgerSource(spec.table as StoryLedgerTable)} ledger
       LEFT JOIN extraction_batches batch ON batch.id=ledger.source_batch_id AND batch.chat_id=ledger.chat_id AND batch.status='applied'
-      WHERE ledger.chat_id=? AND ((source_end_ordinal>=? AND source_ordinal<=?)
-        ${spec.table==='relationship_events'?'': 'OR ledger.user_edit_ordinal BETWEEN ? AND ?'})`)
-      .all(chatId, startOrdinal, endOrdinal,...(spec.table==='relationship_events'?[]:[startOrdinal,endOrdinal])) as Array<Record<string, any>>;
-    for (const row of rows) {
+      WHERE ledger.chat_id=?`)
+      .all(chatId) as Array<Record<string, any>>;
+    for (const row of rawRows) {
+      const ev = evidenceOrdinalSpan(row.evidence_json, msgOrd);
+      const correctionOrdinal = spec.table === 'relationship_events' ? null : (row.user_edit_ordinal == null ? null : Number(row.user_edit_ordinal));
+      const storedStart = spec.table === 'relationship_events' && row.source_start_ordinal != null ? Number(row.source_start_ordinal) : null;
+      const storedEnd = spec.table === 'relationship_events' && row.source_end_ordinal != null ? Number(row.source_end_ordinal) : null;
+      const sourceOrdinal = ev.lo ?? storedStart ?? correctionOrdinal ?? (row.batch_start == null ? null : Number(row.batch_start));
+      const sourceEndOrdinal = ev.hi ?? storedEnd ?? correctionOrdinal ?? (row.batch_end == null ? null : Number(row.batch_end));
+      const inWindow = (sourceOrdinal != null && sourceEndOrdinal != null && sourceEndOrdinal >= startOrdinal && sourceOrdinal <= endOrdinal)
+        || (correctionOrdinal != null && correctionOrdinal >= startOrdinal && correctionOrdinal <= endOrdinal);
+      if (!inWindow) continue;
       if (!ledgerSupportIsLive(db,chatId,spec.table as StoryLedgerTable,row)) continue;
       const holder = row.holder ? [String(row.holder)] : [];
-      atoms.push({ id: `${spec.table}:${row.id}`, kind: spec.table, text: String(row.text), sourceOrdinal: Number(row.source_ordinal), sourceEndOrdinal:Number(row.source_end_ordinal), ...scopeFor(holder, primary) });
+      atoms.push({ id: `${spec.table}:${row.id}`, kind: spec.table, text: String(row.text), sourceOrdinal: Number(sourceOrdinal), sourceEndOrdinal: Number(sourceEndOrdinal), ...scopeFor(holder, primary) });
     }
   }
   // A replacement extraction batch can cross an existing segment boundary.
   // Its wholly contained atoms are eligible; a cross-boundary parent summary
   // cannot stand in for the source-backed detail/dialogue inside this range.
-  return atoms.filter(atom => atom.sourceOrdinal != null && atom.sourceOrdinal>=startOrdinal
+  const result = atoms.filter(atom => atom.sourceOrdinal != null && atom.sourceOrdinal>=startOrdinal
     && (atom.sourceEndOrdinal ?? atom.sourceOrdinal)<=endOrdinal).map((atom, index) => ({ atom, index }))
     .sort((left, right) => (left.atom.sourceOrdinal ?? Number.MAX_SAFE_INTEGER) - (right.atom.sourceOrdinal ?? Number.MAX_SAFE_INTEGER) || left.index - right.index)
     .map(({ atom }) => atom);
+  rangeCache?.set(cacheKey, result);
+  return result;
 }
 
 function sourceNodes(db: RcmDatabase, chatId: string, ids: string[]): StoryAtom[] {
@@ -496,8 +543,8 @@ function atomSupportsScope(atom: StoryAtom, scope: {scope:string;holder:string|n
   return scope.scope==='shared' ? atom.scopeHint==='shared' : atom.accessibleTo.includes(scope.holder ?? 'narrator');
 }
 
-function storyInputAtoms(db: RcmDatabase, chatId: string, payload: SpinePayload): StoryAtom[] {
-  const atoms=payload.level==='segment' ? atomsForRange(db,chatId,payload.startOrdinal,payload.endOrdinal)
+function storyInputAtoms(db: RcmDatabase, chatId: string, payload: SpinePayload, rangeCache?: Map<string, StoryAtom[]>): StoryAtom[] {
+  const atoms=payload.level==='segment' ? atomsForRange(db,chatId,payload.startOrdinal,payload.endOrdinal,rangeCache)
     : sourceNodes(db,chatId,payload.sourceNodeIds ?? []);
   const scopes=payload.outputScopes;
   return scopes && payload.level!=='overview' ? atoms.filter(atom=>scopes.some(scope=>atomSupportsScope(atom,scope))) : atoms;
@@ -697,7 +744,7 @@ function maybeEnqueueOverview(db: RcmDatabase, chatId: string, backfillRunId?: s
   });
 }
 
-export function maybeEnqueueStorySpine(db: RcmDatabase, chatId: string, backfillRunId?: string, trigger?: JobTrigger): number {
+export function maybeEnqueueStorySpine(db: RcmDatabase, chatId: string, backfillRunId?: string, trigger?: JobTrigger, rangeCache?: Map<string, StoryAtom[]>): number {
   const lock = chatUpgradeLock(db,chatId);
   if (lock && (lock.phase !== 2 || backfillRunId !== lock.runId)) return 0;
   // A regeneration shadow is a candidate, not the active hierarchy. Build its
@@ -719,7 +766,7 @@ export function maybeEnqueueStorySpine(db: RcmDatabase, chatId: string, backfill
     if (payload.level==='segment') payload.sourceBatchIds=sources.map(row=>row.id);
     else payload.sourceNodeIds=sources.map(row=>row.id);
     payload.sourceFingerprint=fingerprint(sources);
-    if (!storyInputAtoms(db,chatId,payload).length) {
+    if (!storyInputAtoms(db,chatId,payload,rangeCache).length) {
       db.prepare("UPDATE story_spine_nodes SET status='stale',updated_at=? WHERE id IN (SELECT value FROM json_each(?)) AND status='pending'")
         .run(now(),JSON.stringify(payload.replaceNodeIds));
       continue;
@@ -841,7 +888,7 @@ export function markStoryRangesInvalid(db: RcmDatabase, chatId: string, messageI
 
 /** Every mutation supplies only the typed atoms it actually revoked. Ancestor
  * traversal includes retired cumulative overviews to reach their active heirs. */
-export function markStorySupportsInvalid(db: RcmDatabase, chatId: string, invalidated: ReadonlySet<string>, accessChanges: ReadonlyMap<string, {holders:readonly string[];shared:boolean}> = new Map()): void {
+export function markStorySupportsInvalid(db: RcmDatabase, chatId: string, invalidated: ReadonlySet<string>, accessChanges: ReadonlyMap<string, {holders:readonly string[];shared:boolean}> = new Map(), rangeCache: Map<string, StoryAtom[]> = new Map()): void {
   if (!invalidated.size && !accessChanges.size) return;
   const seeds=db.prepare(`SELECT DISTINCT n.id FROM story_spine_nodes n JOIN story_spine_support s ON s.node_id=n.id
     WHERE n.chat_id=? AND n.generation_id='active' AND n.status IN ('active','pending')
@@ -870,18 +917,21 @@ export function markStorySupportsInvalid(db: RcmDatabase, chatId: string, invali
     const leaves=recursiveLeafSupports(db,[id]);
     // A restored correction can still use the same typed ID with new content.
     const live=leaves.some(leaf=>storySupportIsLive(db,chatId,leaf));
-    const descendants=db.prepare(`WITH RECURSIVE descendants(id) AS (
-      SELECT source_node_id FROM story_spine_sources WHERE node_id=?
-      UNION SELECT s.source_node_id FROM story_spine_sources s JOIN descendants d ON s.node_id=d.id
-    ) SELECT n.id FROM descendants d JOIN story_spine_nodes n ON n.id=d.id WHERE n.chat_id=? AND n.level='segment'`)
-      .all(id,chatId) as Array<{id:string}>;
-    const lowerLives=descendants.some(row=>{
-      const lower=db.prepare('SELECT * FROM story_spine_nodes WHERE id=?').get(row.id) as Record<string,any> & {scope:string;holder:string|null};
-      return recursiveLeafSupports(db,[row.id]).some(leaf=>storySupportIsLive(db,chatId,leaf))
-        && atomsForRange(db,chatId,lower.start_ordinal,lower.end_ordinal).some(atom=>atomSupportsScope(atom,lower));
-    });
-    const inRange=node.level!=='segment' || atomsForRange(db,chatId,node.start_ordinal,node.end_ordinal).some(atom=>atomSupportsScope(atom,node));
-    update.run((live && inRange) || lowerLives ? 'pending' : 'stale',now(),id);
+    const inRange=node.level!=='segment' || atomsForRange(db,chatId,node.start_ordinal,node.end_ordinal,rangeCache).some(atom=>atomSupportsScope(atom,node));
+    let keepPending = live && inRange;
+    if (!keepPending) {
+      const descendants=db.prepare(`WITH RECURSIVE descendants(id) AS (
+        SELECT source_node_id FROM story_spine_sources WHERE node_id=?
+        UNION SELECT s.source_node_id FROM story_spine_sources s JOIN descendants d ON s.node_id=d.id
+      ) SELECT n.id FROM descendants d JOIN story_spine_nodes n ON n.id=d.id WHERE n.chat_id=? AND n.level='segment'`)
+        .all(id,chatId) as Array<{id:string}>;
+      keepPending=descendants.some(row=>{
+        const lower=db.prepare('SELECT * FROM story_spine_nodes WHERE id=?').get(row.id) as Record<string,any> & {scope:string;holder:string|null};
+        return recursiveLeafSupports(db,[row.id]).some(leaf=>storySupportIsLive(db,chatId,leaf))
+          && atomsForRange(db,chatId,lower.start_ordinal,lower.end_ordinal,rangeCache).some(atom=>atomSupportsScope(atom,lower));
+      });
+    }
+    update.run(keepPending ? 'pending' : 'stale',now(),id);
   }
 }
 
@@ -910,12 +960,48 @@ export function detachRetryStorySupports(db: RcmDatabase, chatId: string, remove
   for (const node of nodes) detach.run(node.id,ids);
 }
 
+/** Scene merge preserves all underlying facts, details, and dialogues; re-point
+ * absorbed memory supports to the surviving scene without enqueueing LLM rewrites. */
+export function repointMergedStorySupports(db: RcmDatabase, chatId: string, targetMemoryId: string, absorbedMemoryIds: readonly string[]): void {
+  if (!absorbedMemoryIds.length) return;
+  const absorbedItems = absorbedMemoryIds.map((id) => `memory:${id}`);
+  const absorbedSet = new Set(absorbedItems);
+  const targetItem = `memory:${targetMemoryId}`;
+  const idsJson = JSON.stringify(absorbedItems);
+  const nodes = db.prepare(`SELECT DISTINCT n.id,n.beats_json FROM story_spine_nodes n
+    JOIN story_spine_support s ON s.node_id=n.id WHERE n.chat_id=?
+    AND s.item_id IN (SELECT value FROM json_each(?))`).all(chatId, idsJson) as Array<{ id: string; beats_json: string }>;
+  const insertTarget = db.prepare(`INSERT OR IGNORE INTO story_spine_support(node_id,item_id,ordinal)
+    SELECT node_id,?,MIN(ordinal) FROM story_spine_support WHERE node_id=? AND item_id IN (SELECT value FROM json_each(?)) GROUP BY node_id`);
+  const deleteAbsorbed = db.prepare(`DELETE FROM story_spine_support WHERE node_id=? AND item_id IN (SELECT value FROM json_each(?))`);
+  const updateBeats = db.prepare("UPDATE story_spine_nodes SET beats_json=? WHERE id=?");
+  for (const node of nodes) {
+    insertTarget.run(targetItem, node.id, idsJson);
+    deleteAbsorbed.run(node.id, idsJson);
+    try {
+      const beats = JSON.parse(node.beats_json) as Array<{ supportItemIds?: string[] }>;
+      if (Array.isArray(beats)) {
+        const nextBeats = beats.map((beat) => ({
+          ...beat,
+          ...(Array.isArray(beat.supportItemIds)
+            ? { supportItemIds: [...new Set(beat.supportItemIds.map((id) => (absorbedSet.has(id) ? targetItem : id)))] }
+            : {}),
+        }));
+        updateBeats.run(JSON.stringify(nextBeats), node.id);
+      }
+    } catch {
+      // Preserve malformed legacy JSON untouched.
+    }
+  }
+}
+
 export function invalidateStorySupports(db: RcmDatabase, chatId: string, invalidated: ReadonlySet<string>, accessChanges: ReadonlyMap<string, {holders:readonly string[];shared:boolean}> = new Map()): void {
   if (!invalidated.size && !accessChanges.size) return;
-  markStorySupportsInvalid(db,chatId,invalidated,accessChanges);
+  const rangeCache = new Map<string, StoryAtom[]>();
+  markStorySupportsInvalid(db,chatId,invalidated,accessChanges,rangeCache);
   // Source-only sync uses the marking step alone. Ordinary mutations also
   // schedule repairs, guarded again after any replacement extraction.
-  maybeEnqueueStorySpine(db,chatId,undefined,'support_change');
+  maybeEnqueueStorySpine(db,chatId,undefined,'support_change',rangeCache);
 }
 
 export function completeStoryConsolidationJob(
@@ -1069,8 +1155,8 @@ interface StoryRow extends Record<string, any> {
 const storyGroupKey = (row: Record<string, any>): string => `${row.level}:${row.start_ordinal}:${row.end_ordinal}:${row.source_fingerprint}`;
 const storyGroupId = (key: string): string => `sg_${createHash("sha256").update(key).digest("hex").slice(0, 20)}`;
 
-function storyRows(db: RcmDatabase, chatId: string): StoryRow[] {
-  return db.prepare(`SELECT id,level,scope,holder,title,summary,beats_json,active_transitions_json,start_ordinal,end_ordinal,
+function storyRows(db: RcmDatabase, chatId: string, metadataOnly = false): StoryRow[] {
+  return db.prepare(`SELECT id,level,scope,holder,title,${metadataOnly ? "NULL AS summary,'[]' AS beats_json,'[]' AS active_transitions_json" : "summary,beats_json,active_transitions_json"},start_ordinal,end_ordinal,
     source_token_count,source_fingerprint,status,pinned,hidden,updated_at FROM story_spine_nodes
     WHERE chat_id=? AND generation_id='active' AND status='active'
     ORDER BY start_ordinal,end_ordinal,scope,holder`).all(chatId) as StoryRow[];
@@ -1193,8 +1279,14 @@ function publicStoryGroupWithLinks(db: RcmDatabase, chatId: string, rows: StoryR
   return publicStoryGroup(rows, timelineMemoryIdsForLeaves(db, chatId, leaves));
 }
 
-export function listStorySpine(db: RcmDatabase, chatId: string): Record<string, unknown> {
-  const rows = storyRows(db, chatId);
+export function listStorySpine(db: RcmDatabase, chatId: string, home: boolean | "chapter" = false): Record<string, unknown> {
+  const project = (rows: StoryRow[]) => {
+    const group = home === "chapter" ? publicStoryGroup(rows, []) : publicStoryGroupWithLinks(db, chatId, rows);
+    if (!home) return group;
+    const { groupId, level, title, startOrdinal, endOrdinal, linkedMemoryIds } = group;
+    return { groupId, level, title, startOrdinal, endOrdinal, linkedMemoryIds };
+  };
+  const rows = storyRows(db, chatId, home === "chapter");
   const groups = new Map<string, StoryRow[]>();
   for (const row of rows) groups.set(storyGroupKey(row), [...(groups.get(storyGroupKey(row)) ?? []), row]);
   const grouped = [...groups.values()];
@@ -1217,16 +1309,22 @@ export function listStorySpine(db: RcmDatabase, chatId: string): Record<string, 
       const segmentIds = new Set(group.flatMap((row) => [...(sourceByArc.get(row.id) ?? [])]));
       const nested = segmentGroups.filter((segment) => segment.some((row) => segmentIds.has(row.id)))
         .sort((left, right) => Number(left[0]?.start_ordinal) - Number(right[0]?.start_ordinal));
-      return { ...publicStoryGroupWithLinks(db, chatId, group), segments: nested.map((segment) => publicStoryGroupWithLinks(db, chatId, segment)) };
+      return { ...project(group), segments: nested.map((segment) => project(segment)) };
     });
-  return {
+  const result = {
     storyLimitTokens: recordedStoryLimit(db, chatId),
-    overview: overviewRows ? publicStoryGroupWithLinks(db, chatId, overviewRows) : null,
-    currentProgress: currentSegments.map((group) => publicStoryGroupWithLinks(db, chatId, group)),
-    pendingSourceRange: db.prepare(`SELECT MIN(start_ordinal) startOrdinal, MAX(end_ordinal) endOrdinal, COUNT(*) batchCount FROM (${appliedSourceBoundsSql})
+    overview: !home && overviewRows ? publicStoryGroupWithLinks(db, chatId, overviewRows) : null,
+    currentProgress: currentSegments.map(project),
+    pendingSourceRange: home === "chapter" ? null : db.prepare(`SELECT MIN(start_ordinal) startOrdinal, MAX(end_ordinal) endOrdinal, COUNT(*) batchCount FROM (${appliedSourceBoundsSql})
       WHERE end_ordinal>COALESCE((SELECT MAX(end_ordinal) FROM story_spine_nodes WHERE chat_id=? AND level='segment' AND status='active'),-1)`).get(chatId, chatId),
     arcs,
   };
+  if (home === "chapter") {
+    const running = storyGroups(result).at(-1);
+    const source = running && grouped.find(group => storyGroupId(storyGroupKey(group[0]!)) === running.key);
+    if (running && source) Object.assign(running.group, { linkedMemoryIds: timelineMemoryIdsForLeaves(db, chatId, recursiveLeafSupports(db, source.map(row => row.id))) });
+  }
+  return result;
 }
 
 export function updateStorySpineGroup(db: RcmDatabase, chatId: string, groupId: string, patch: { pinned?: boolean; hidden?: boolean; summary?: string }): boolean {

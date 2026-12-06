@@ -21,9 +21,16 @@ export function loadPlotKnowers(db: RcmDatabase, chatId: string, memories: reado
 }[]): Map<string, string[]> {
   const authors = memories.filter(memory => memory.card_shape === 1);
   if (!authors.length) return new Map();
-  const details = db.prepare(`SELECT id,memory_id,hidden_from_json FROM memory_details
-    WHERE chat_id=? AND active=1 AND memory_id IN (SELECT value FROM json_each(?))`)
-    .all(chatId, JSON.stringify(authors.map(memory => memory.id))) as Array<{id:string;memory_id:string;hidden_from_json:string}>;
+  const details = db.prepare(`WITH selected(id) AS (SELECT value FROM json_each(?)),
+    sources(owner,id) AS (
+      SELECT id,id FROM selected UNION ALL
+      SELECT ep.memory_id,leaf.id FROM selected JOIN episodes ep ON ep.memory_id=selected.id
+      JOIN memories leaf ON leaf.capsule_parent_id=ep.memory_id AND leaf.chat_id=ep.chat_id AND leaf.active=1
+      WHERE ep.chat_id=? AND ep.resolution='compression' AND ep.status='capsuled'
+    )
+    SELECT d.id,s.owner memory_id,d.hidden_from_json FROM sources s
+    JOIN memory_details d ON d.memory_id=s.id WHERE d.chat_id=? AND d.active=1`)
+    .all(JSON.stringify(authors.map(memory => memory.id)),chatId,chatId) as Array<{id:string;memory_id:string;hidden_from_json:string}>;
   const access = loadItemAccessScopes(db, chatId, details.map(detail => ({kind:"detail",id:detail.id})));
   const byMemory = new Map<string, Array<{knownBy:string[];knownByEveryone:boolean;hiddenFrom:string[]}>>();
   for (const detail of details) {
@@ -108,9 +115,27 @@ export function memoryDetailAccess(db: RcmDatabase, chatId: string, id: string, 
   const rows = db.prepare("SELECT holder,basis FROM item_access WHERE chat_id=? AND item_kind=? AND item_id=? AND active=1")
     .all(chatId, kind, id) as Array<{ holder: string; basis: ItemAccessBasis }>;
   const memory = kind === "memory" ? db.prepare("SELECT known_by_json FROM memories WHERE chat_id=? AND id=?").get(chatId,id) as {known_by_json:string}|undefined : undefined;
-  const fallback: string[] = memory ? JSON.parse(memory.known_by_json) : [];
+  return detailAccessFromRows(kind, id, rows, memory && JSON.parse(memory.known_by_json));
+}
+
+type AccessGrant = Pick<ItemAccessRow, "holder" | "basis">;
+
+export function loadDashboardItemAccess(db: RcmDatabase, chatId: string) {
+  const rows = db.prepare(`SELECT item_kind,item_id,holder,basis FROM item_access
+    WHERE chat_id=? AND item_kind IN ('memory','detail','dialogue','physical_milestone') AND active=1 ORDER BY item_kind,item_id,holder`).all(chatId) as Array<AccessGrant & Pick<ItemAccessRow, "item_kind" | "item_id">>;
+  const grants = new Map<string, AccessGrant[]>();
+  for (const row of rows) {
+    const id = key(row.item_kind, row.item_id);
+    const group = grants.get(id);
+    if (group) group.push(row); else grants.set(id, [row]);
+  }
+  return (kind: "memory" | "detail" | "dialogue" | "physical_milestone", id: string, knownBy?: string[]) =>
+    detailAccessFromRows(kind, id, grants.get(key(kind, id)) ?? [], knownBy);
+}
+
+function detailAccessFromRows(kind: ItemAccessKind, id: string, rows: AccessGrant[], knownBy?: string[]): MemoryDetailAccess {
   // Memory headers already own a valid stored scope, including explicit narrator-only [].
-  const scope = resolveItemAccess(new Map(rows.length ? [[key(kind, id), rows.map(row => row.holder)]] : []), kind, id, memory && !fallback.length ? [NARRATOR_ARCHIVE_HOLDER] : fallback);
+  const scope = resolveItemAccess(new Map(rows.length ? [[key(kind, id), rows.map(row => row.holder)]] : []), kind, id, knownBy?.length === 0 ? [NARRATOR_ARCHIVE_HOLDER] : knownBy ?? []);
   return { holders: scope.holders.map(name => ({ name, basis: rows.find(row => row.holder === name)?.basis ?? "witnessed" })), narratorOnly: scope.narratorOnly && !scope.pending, everyone: scope.everyone === true };
 }
 

@@ -1,3 +1,4 @@
+import { StoryNowSchema } from "./calendar.js";
 import { personIdentity } from "./entity-person-fields.js";
 import { estimateTokens } from "./token-estimate.js";
 export { estimateTokenUnits, estimateTokensFromUnits, estimateTokens } from "./token-estimate.js";
@@ -31,7 +32,7 @@ import { buildAuxiliaryRepairMessages, type AuxiliaryRepairMessage } from "./str
 import { ModelContentValidationError } from "./structured-repair.js";
 export { ModelContentValidationError, isModelContentRejection } from "./structured-repair.js";
 export { composeQuerySignals, RISU_CONTINUATION_MARKER } from "./query-signals.js";
-export { modelImageRanges } from "./model-text.js";
+export { cleanModelSourceText, modelImageRanges, stripThoughtBlocksText, THOUGHT_BLOCK_PATTERN, thoughtBlockRanges } from "./model-text.js";
 export { contiguousSourceRangeSelection } from "./source-range-selection.js";
 import {
   INITIAL_AFFECTION_LEVELS,
@@ -75,7 +76,7 @@ export {
   type ReleaseChannel,
   type ReleaseManifest,
 } from "./release.js";
-export { ChatBackupSettingsSchema, type ChatBackupSettings } from "./backup-settings.js";
+export { ChatBackupSettingsSchema, StatusClockSettingSchema, normalizeStatusClocks, type StatusClockSource, type StatusClockSetting, type ChatBackupSettings } from "./backup-settings.js";
 import { ATOM_RELATION_GUIDANCE } from "./atom-relation-guidance.js";
 export { ATOM_RELATION_GUIDANCE } from "./atom-relation-guidance.js";
 import { DIALOGUE_SOURCE_FORM_GUIDANCE, KEY_DIALOGUE_SELECTION_GUIDANCE } from "./dialogue-source-guidance.js";
@@ -492,6 +493,7 @@ export const TurnPrepareRequestSchema = z.object({
   snapshotScope: z.enum(["full", "tail"]).optional(),
   includeUserMessages: z.boolean().optional(),
   memoryOnlyInjection: z.boolean().optional(),
+  storyNow: StoryNowSchema.optional().catch(undefined),
   upcomingOccasions: z.boolean().optional(),
   pairProgress: z.boolean().optional(),
   extractionGroupTurns: z.number().int().min(1).max(50).optional(),
@@ -646,6 +648,7 @@ export const MemoryToolOpportunitySchema = z.object({
 export type MemoryToolOpportunity = z.infer<typeof MemoryToolOpportunitySchema>;
 
 export const TurnPrepareResponseSchema = z.object({
+  memoryClock: z.string().nullable().optional(),
   mcpRequestTimeoutMs:z.number().int().positive().optional(),
   apiRevision: z.number().int().positive(),
   serverInstanceId: z.string(),
@@ -2419,29 +2422,60 @@ export const normalizeSearchTokens = (text: string, language?: MemoryLanguage, l
     if (tokens.length >= limit) return tokens;
   }
 
-  if (selectedLanguage === "ko") {
+  const appendKorean = (): void => {
+    if (!/[가-힣]/u.test(normalized)) return;
     for (const token of raw) {
       if (!/[가-힣]/u.test(token)) continue;
       const stem = token.replace(/(?:에게서|한테서|으로부터|이라고|라고|에서는|에서|으로|에게|한테|까지|부터|처럼|보다|이나|나|와|과|은|는|이|가|을|를|에|의|도|만)$/u, "")
         .replace(/(?:했습니다|하였다|했다|했던|하는|하고|하며|였다|였던|이다|된다|되었다|있는|있던)$/u, "");
       add(stem);
       if ([...stem].length >= 3) cjkNgrams(stem, [2, 3]).forEach(add);
-      if (tokens.length >= limit) return tokens;
+      if (tokens.length >= limit) return;
     }
-  } else if (selectedLanguage === "ja" || selectedLanguage === "zh") {
+  };
+
+  const appendCjk = (): void => {
+    const hasCjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(normalized);
+    if (!hasCjk && selectedLanguage !== "ja" && selectedLanguage !== "zh") return;
     const chunks = normalized.match(/[\p{Script=Han}々〆ヵヶ]+|[\p{Script=Hiragana}ー]+|[\p{Script=Katakana}ー]+|[\p{Script=Latin}\p{N}]{2,}/gu) ?? [];
     for (const chunk of chunks) {
       add(chunk);
       if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(chunk)) cjkNgrams(chunk, [2, 3]).forEach(add);
-      if (tokens.length >= limit) return tokens;
+      if (tokens.length >= limit) return;
     }
+  };
+
+  if (selectedLanguage === "ko") {
+    appendKorean();
+    if (tokens.length < limit) appendCjk();
+  } else {
+    appendCjk();
+    if (tokens.length < limit) appendKorean();
   }
   return tokens;
 };
 
 export const augmentSearchText = (text: string, language?: MemoryLanguage): string => {
-  const normalized = normalizeSearchTokens(text, language).join(" ");
-  return normalized ? `${text} ${normalized}` : text;
+  const words = text.match(/\S+/gu) ?? [];
+  if (words.length <= 32) {
+    const normalized = normalizeSearchTokens(text, language).join(" ");
+    return normalized ? `${text} ${normalized}` : text;
+  }
+  // FTS5 unicode61 already indexes plain standalone ASCII words directly from `text`.
+  // Skip those in long-document augmentation so they do not exhaust the token cap before
+  // trailing CJK/Korean segments are decomposed.
+  const rawAscii = new Set((text.toLocaleLowerCase().match(/\b[a-z0-9]{2,}\b/gu) ?? []));
+  const seen = new Set<string>();
+  const augmented: string[] = [];
+  for (let offset = 0; offset < words.length && augmented.length < 512; offset += 32) {
+    for (const token of normalizeSearchTokens(words.slice(offset, offset + 32).join(" "), language)) {
+      if (seen.has(token) || (/^[a-z0-9]{2,}$/.test(token) && rawAscii.has(token))) continue;
+      seen.add(token);
+      augmented.push(token);
+      if (augmented.length >= 512) break;
+    }
+  }
+  return augmented.length ? `${text} ${augmented.join(" ")}` : text;
 };
 
 export { renderMcpAnswer, unrepeatedMcpEvidence, mcpSourcePresentation, type McpEvidence, type McpQuestionAnswer, type McpSourceMetadata, type McpSourceRange } from "./mcp-answer.js";
@@ -2478,6 +2512,39 @@ export { escapeMemoryText, escapeMemoryAttribute } from "./memory-escaping.js";
 export { normalizeAuxiliaryShape, AuxiliaryShapeDiagnosticSchema, type AuxiliaryShapeDiagnostic, type AuxiliaryShapeContext } from "./auxiliary-shape.js";
 export { normalizeAuxiliaryResponse } from "./auxiliary-response-shape.js";
 export { estimateBackfillCalls } from './backfill-estimate.js';
+export {
+  MAX_MERGEABLE_SCENES,
+  SceneMergeRequestSchema,
+  SceneMergeSynthesisSchema,
+  isMergeableScene,
+  validateContiguousSceneMerge,
+  sceneMergeSystemPrompt,
+  type SceneMergeSynthesis,
+  type MergeableSceneCandidate,
+  type ContiguousSceneMergeValidation,
+} from "./scene-merge.js";
 export * from './canonical-prose.js';
+export * from './calendar.js';
+export { dashboardHomeMemory } from './dashboard-home.js';
 export type { ProcessingModel, ProcessingTotals, ProcessingCall, ProcessingStage, ProcessingJob, ProcessingUnit, ProcessingTranslationDay, ProcessingHistory } from './processing-history.js';
 export { processingRunId, PROCESSING_BATCH_TYPES, processingStageOrder, sumProcessingTotals } from './processing-history.js';
+
+export * from './dashboard-model.js';
+export * from './dashboard-pairs.js';
+export * from './dashboard-holidays.js';
+export * from './daily-memory.js';
+export * from './dashboard-calendar.js';
+export * from './dashboard-timeline.js';
+export * from './dashboard-records.js';
+export * from './dashboard-now.js';
+export * from './dashboard-home-pairs.js';
+export * from './dashboard-story.js';
+export * from './dashboard-view.js';
+export {buildSceneLog,storyWeekday,type SceneChip,type SceneCard,type SceneDay} from './dashboard-scene-log.js';
+export {dashboardPeople,dashboardPersonNames} from './dashboard-people.js';
+export {buildCast,type CastMember} from './dashboard-cast.js';
+
+export * from './translation-cache.js';
+export * from './dashboard-translations.js';
+
+export * from "./memory-compression.js";

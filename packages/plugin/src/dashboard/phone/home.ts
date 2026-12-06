@@ -3,18 +3,28 @@ import { avatar, btn, escapeHtml, icon } from "../film/ui.js";
 
 type NotificationAction = { label: string; kind: "primary" | "quiet"; action: string; data?: Record<string, string> };
 
+export type HomeWidgetKey = "calendar" | "chapter" | "pairs" | "recent" | "sent" | "processing";
+
+export const HOME_WIDGET_DEFS: ReadonlyArray<{ key: HomeWidgetKey; label: string; hint: string }> = [
+  { key: "calendar", label: "달력 · 다가오는 일정", hint: "미니 달력과 다가오는 일정·기념일" },
+  { key: "chapter", label: "지금 진행 중", hint: "현재 진행 중인 이야기 구간" },
+  { key: "pairs", label: "함께하는 사이", hint: "주요 인물과의 관계·함께한 날" },
+  { key: "recent", label: "최근 장면", hint: "방금 정리된 최근 타임라인 장면" },
+  { key: "sent", label: "이번 턴에 전달한 기억", hint: "메인 모델에 들어간 기억 요약" },
+  { key: "processing", label: "처리 상태", hint: "기억 정리 진행률과 대기 작업" },
+];
+
 /** Everything the lock-screen home shows. Fields named `…Html` are already escaped or translated markup. */
 export type LockHomeInput = {
   title: string;
-  place: string | null;
-  placeHtml?: string;
   date: string | null;
-  dayLine: string;
   overdue: number;
   daysTogether: number | null;
   scenes: number;
   latest: { memoryId: string; speaker: string; lineHtml: string | null; titleHtml: string; sceneNo: number } | null;
   dailyMemoryHtml?: string;
+  calendarHtml?: string;
+  visibleWidgets?: Partial<Record<HomeWidgetKey, boolean>>;
   overduePromise: { textHtml: string; who: string; when: string; more: number } | null;
   chapter: { label: string; titleHtml: string; scenes: number } | null;
   pairs: Array<{ key: string; a: string; b: string; labelHtml: string; days: number | null }>;
@@ -77,19 +87,24 @@ export function renderLockHome(input: LockHomeInput): string {
   ].filter(Boolean).join("");
 
   // Below the lock screen, the widget page: everything the Film home shows, one card per subject.
-  const chapter = input.chapter
+  const show = (key: HomeWidgetKey): boolean => input.visibleWidgets?.[key] !== false;
+  const calendar = show("calendar") && input.calendarHtml ? input.calendarHtml : "";
+  const chapter = show("chapter") && input.chapter
     ? `<section class="wg"><h2 class="wg__h">${icon("film")}지금 진행 중</h2><button type="button" class="wg__row" data-action="tab" data-tab="story"><span class="wg__no">${escapeHtml(input.chapter.label)}</span><span class="wg__main">${input.chapter.titleHtml}</span><span class="wg__end">${input.chapter.scenes}장면${icon("chevron")}</span></button></section>`
     : "";
-  const pairs = input.pairs.length
+  const pairs = show("pairs") && input.pairs.length
     ? `<section class="wg"><h2 class="wg__h">${icon("people")}함께하는 사이</h2><div class="wg__list">${input.pairs.map((pair) => `<button type="button" class="wg__row" data-action="open-relationship" data-key="${escapeHtml(pair.key)}"><span class="wg__avs">${avatar(pair.a, "sm")}${avatar(pair.b, "sm")}</span><span class="wg__main">${nameHtml(pair.a)} &amp; ${nameHtml(pair.b)}${pair.labelHtml ? `<small> · ${pair.labelHtml}</small>` : ""}</span><span class="wg__end">${pair.days === null ? "" : `D+${pair.days}`}${icon("chevron")}</span></button>`).join("")}</div></section>`
     : "";
-  const recent = input.recent.length
+  const recent = show("recent") && input.recent.length
     ? `<section class="wg"><h2 class="wg__h">${icon("film")}최근 장면</h2><div class="wg__list">${input.recent.map((scene) => `<button type="button" class="wg__row" data-action="open-timeline-memory" data-memory-id="${escapeHtml(scene.memoryId)}"><span class="wg__no">${scene.sceneNo > 0 ? `S#${scene.sceneNo}` : ""}</span><span class="wg__main">${scene.titleHtml}</span>${scene.when ? `<span class="wg__end">${escapeHtml(scene.when)}</span>` : ""}</button>`).join("")}</div></section>`
     : "";
-  const widgetPage = `${chapter}${pairs}${recent}${input.injectionHtml ? `<section class="wg wg--sent">${input.injectionHtml}</section>` : ""}${input.processingHtml ? `<section class="wg wg--film">${input.processingHtml}</section>` : ""}`;
+  const sent = show("sent") && input.injectionHtml ? `<section class="wg wg--sent">${input.injectionHtml}</section>` : "";
+  const processing = show("processing") && input.processingHtml ? `<section class="wg wg--film">${input.processingHtml}</section>` : "";
+  const widgetPickerBtn = `<div class="wg-manage"><button type="button" class="btn btn--quiet wg-manage__btn" data-action="open-home-widgets">${icon("sliders")}위젯 설정</button></div>`;
+  const widgetPage = `${calendar}${chapter}${pairs}${recent}${sent}${processing}${widgetPickerBtn}`;
 
   return `<div class="lock"><h1 class="sr-only">홈</h1><div class="lock__wall" aria-hidden="true"></div>
-    <section class="lock__time">${input.place ? `<p class="lock__place">${input.placeHtml ?? escapeHtml(input.place)}</p>` : ""}<p class="lock__date${/^\d{1,2}\.\d{1,2}$/.test(input.date ?? "") ? "" : " lock__date--free"}">${escapeHtml(input.latest ? input.date ?? "—" : input.title)}</p><p class="lock__day">${escapeHtml(input.latest ? input.dayLine : "첫 장면을 기다리고 있어요")}</p><div class="lock__widgets">${widgets}</div></section>
+    <section class="lock__time"><p class="lock__date${/^\d{1,2}\.\d{1,2}$/.test(input.date ?? "") ? "" : " lock__date--free"}">${escapeHtml(input.latest ? input.date ?? "—" : input.title)}</p>${input.latest ? "" : `<p class="lock__day">첫 장면을 기다리고 있어요</p>`}<div class="lock__widgets">${widgets}</div></section>
     <div class="lock__side"><section class="lock__notes" aria-label="알림">${input.noticesHtml}${notes}</section>
     ${widgetPage ? `<section class="lock__more" aria-label="위젯">${widgetPage}</section>` : ""}</div>
   </div>`;

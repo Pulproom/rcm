@@ -40,11 +40,8 @@ export function remapReaderTranslationId(kind: string, itemId: string, ids: Map<
   return undefined;
 }
 
-export function translationCacheKey(record: Pick<TranslationCacheRecord,
-  "serverInstanceId" | "chatId" | "kind" | "itemId" | "sourceHash" | "provider" | "sourceLanguage" | "targetLanguage">): string {
-  return [record.serverInstanceId, record.chatId, record.kind, record.itemId, record.sourceHash,
-    record.sourceLanguage, record.targetLanguage].join("\u001f");
-}
+export { translationCacheKey } from "@rcm/shared";
+import { translationCacheKey } from "@rcm/shared";
 
 export function translationCacheStats(db: RcmDatabase): { items: number; bytes: number; maxItems: number; maxBytes: number } {
   const row = db.prepare("SELECT COUNT(*) AS items,COALESCE(SUM(length(CAST(translated AS BLOB))),0) AS bytes FROM translation_cache").get() as { items: number; bytes: number };
@@ -75,14 +72,25 @@ export function migrateTranslationKeys(db: RcmDatabase): void {
   } })();
 }
 
-export function lookupTranslations(db: RcmDatabase, keys: string[]): Array<{ key: string; translated: string; provider: string; model: string }> {
-  const unique = [...new Set(keys)].slice(0, 500);
-  if (!unique.length) return [];
-  const placeholders = unique.map(() => "?").join(",");
-  const rows = db.prepare(`SELECT cache_key AS key,translated,provider,model FROM translation_cache WHERE cache_key IN (${placeholders})`).all(...unique) as Array<{ key: string; translated: string; provider: string; model: string }>;
-  const touch = db.prepare("UPDATE translation_cache SET used_at=? WHERE cache_key=?");
+export function lookupTranslations(db: RcmDatabase, keys: string[], touch = true): Array<{ key: string; translated: string; provider: string; model: string }> {
+  const unique = [...new Set(keys)];
+  const rows: Array<{ key: string; translated: string; provider: string; model: string }> = [];
   const at = Date.now();
-  db.transaction(() => { for (const row of rows) touch.run(at, row.key); })();
+  for (let offset = 0; offset < unique.length; offset += 500) {
+    const batch = unique.slice(offset, offset + 500);
+    const placeholders = batch.map(() => "?").join(",");
+    const found = db.prepare(`SELECT cache_key AS key,translated,provider,model,
+      server_instance_id AS serverInstanceId,chat_id AS chatId,item_kind AS kind,item_id AS itemId,
+      source_hash AS sourceHash,source_language AS sourceLanguage,target_language AS targetLanguage
+      FROM translation_cache WHERE cache_key IN (${placeholders})`).all(...batch) as Array<TranslationCacheRecord & {model:string}>;
+    const hits = found.filter(row => touch || translationCacheKey(row) === row.key)
+      .map(({key, translated, provider, model}) => ({key, translated, provider, model}));
+    if (touch && hits.length) {
+      const hitKeys = hits.map((row) => row.key);
+      db.prepare(`UPDATE translation_cache SET used_at=? WHERE cache_key IN (${hitKeys.map(() => "?").join(",")})`).run(at, ...hitKeys);
+    }
+    rows.push(...hits);
+  }
   return rows;
 }
 

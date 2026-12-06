@@ -1,3 +1,4 @@
+import { recordDashboardRequest } from "./dashboard/load-timing.js";
 import type { IncidentFeed } from './toasts.js';
 import type { QuizAnswerRequest, SourceReferenceIssue } from "@rcm/shared";
 import { PickerSetupProjectionSchema, RCM_API_REVISION, RCM_PLUGIN_VERSION, TurnPrepareResponseSchema, structuredValidationDiagnostic, type ExtractionAuditSubmission, type LeasedJob, type OperationLlmCallStats, type QuizAnswerResponse, type QuizNextResponse, type QuizStats, type QuizStatus, type QuizRegenerateResponse, type ReconciliationSubmission, type ServerWorkerStatus, type TurnPrepareRequest, type TurnPrepareResponse } from "@rcm/shared";
@@ -127,13 +128,30 @@ function requestContext(settings: PluginSettings, path: string, init: RequestIni
     server, timeoutMs, elapsedMs: 0, pluginVersion: RCM_PLUGIN_VERSION, apiRevision: RCM_API_REVISION, ...summary };
 }
 
-type SourceReceipt = { sourceRevision: number; sourceInventory?: string; sourceChangeHeld?: string; sourceNotice?: string; serverInstanceId?: string };
+type SourceReceipt = { memoryClock?: string | null; sourceRevision: number; sourceInventory?: string; sourceChangeHeld?: string; sourceNotice?: string; serverInstanceId?: string };
 const sourceReceipts = new WeakMap<PluginSettings, Map<string, SourceReceipt>>();
 export function cachedSourceReceipt(settings: PluginSettings, chatId: string): SourceReceipt | undefined {
   return sourceReceipts.get(settings)?.get(`${settings.serverUrl.replace(/\/$/, '')}\0${chatId}`);
 }
 
 export class ServerClient {
+  private dashboardHealthSnapshot?: {url:string;token:string;at:number;value:any};
+  private dashboardHealthPending?: {scope:string;promise:Promise<any>};
+  onDashboardHealthChanged?: () => void;
+  readDashboardHealth(): Promise<any> {
+    const settings=this.settings(), url=settings.serverUrl.replace(/\/$/,''), cached=this.dashboardHealthSnapshot;
+    const scope=JSON.stringify([url,settings.serverToken]);
+    const refresh=()=> {
+      if(this.dashboardHealthPending?.scope===scope)return this.dashboardHealthPending.promise;
+      const pending={scope,promise:undefined! as Promise<any>};
+      pending.promise=this.request<any>('/v1/health').finally(()=>{if(this.dashboardHealthPending===pending)this.dashboardHealthPending=undefined;});
+      this.dashboardHealthPending=pending;return pending.promise;
+    };
+    if (!cached || cached.url !== url || cached.token !== settings.serverToken) return refresh();
+    if (Date.now()-cached.at>30_000) void refresh().catch(()=>undefined);
+    return Promise.resolve(cached.value);
+  }
+
   hasCompatibleDashboardApi(): boolean {
     return serverSummaries.get(this.settings().serverUrl.replace(/\/$/, ""))?.serverApiRevision === RCM_API_REVISION;
   }
@@ -204,11 +222,15 @@ export class ServerClient {
       }
       if (!active || controller.signal.aborted) throw new Error("Request already ended");
       if (timings) timings.bodyStage = "read";
+      if (typeof __RCM_DISTRIBUTION__ === "undefined" || !__RCM_DISTRIBUTION__) recordDashboardRequest(this, path, startedAt, body, response.headers.get("Server-Timing"));
       finishPhase(); phase = "parseMs"; phaseStartedAt = performance.now();
       if (!body) return undefined as T;
       try {
         const parsed = JSON.parse(body);
         if ((init.method ?? "GET").toUpperCase() === "GET" && path.split("?")[0] === "/v1/health") {
+          const old=this.dashboardHealthSnapshot;
+          this.dashboardHealthSnapshot={url:serverUrl,token:requestSettings.serverToken,at:Date.now(),value:parsed};
+          if (old && old.url === serverUrl && (old.value.instanceId !== parsed.instanceId || old.value.apiRevision !== parsed.apiRevision)) queueMicrotask(()=>this.onDashboardHealthChanged?.());
           serverSummaries.set(serverUrl, {
             serverVersion: typeof parsed.version === "string" && /^\d+\.\d+\.\d+$/.test(parsed.version) ? parsed.version : undefined,
             serverApiRevision: Number.isSafeInteger(parsed.apiRevision) ? parsed.apiRevision : undefined,
@@ -226,7 +248,7 @@ export class ServerClient {
           const key = `${serverUrl}\0${sourceChatId}`, previous = receipts.get(key);
           if (!previous || source.sourceRevision >= previous.sourceRevision || source.serverInstanceId && source.serverInstanceId !== previous.serverInstanceId) {
             const keepPending = !!heartbeatChatId || path.endsWith('/status') || path.endsWith('/open') && source.lineage?.status === 'none';
-            receipts.set(key, { sourceRevision: source.sourceRevision, sourceInventory: source.sourceInventory,
+            receipts.set(key, { memoryClock: Object.hasOwn(source, "memoryClock") ? source.memoryClock : source.serverInstanceId && source.serverInstanceId !== previous?.serverInstanceId ? undefined : previous?.memoryClock, sourceRevision: source.sourceRevision, sourceInventory: source.sourceInventory,
               sourceChangeHeld: source.sourceChangeHeld ?? (keepPending ? previous?.sourceChangeHeld : undefined), sourceNotice: source.sourceNotice ?? (keepPending ? previous?.sourceNotice : undefined), serverInstanceId: source.serverInstanceId ?? previous?.serverInstanceId });
           }
         }

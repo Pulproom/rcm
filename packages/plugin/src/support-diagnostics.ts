@@ -146,10 +146,25 @@ const supportEventLabels = {
   "QUIZ_JOB_DEFERRED": "퀴즈 작업 보류",
   "CHAT_WORK_DEFERRED": "해당 채팅 후속 기억 처리 보류",
   "PROVIDER_MANAGER_IPC_MISSING": "Provider Manager 연결용 통신 API 없음",
-  "PROVIDER_MANAGER_RECOVERED": "Provider Manager 기억 도구 등록 복구"
+  "PROVIDER_MANAGER_RECOVERED": "Provider Manager 기억 도구 등록 복구",
+  "DASHBOARD_TIMING": "대시보드 구간별 시간"
 } as const;
 export type SupportEvent = keyof typeof supportEventLabels;
-export function shareLog(log: { at?: unknown; level?: unknown; event?: unknown; diagnostic?: unknown }) {
+export interface DashboardTimingLog { screen: string; hostMs: number; serverMs: number; waitMs: number; bytes: number; renderMs: number; translateMs: number; translationLookupRequests: number; translationLookupMs: number; translationNewItems: number; translationNewMs: number; totalMs: number; cache: "hit" | "miss" | "revalidated"; }
+// Numbers and product-owned identifiers only, so the copied report keeps the timing without any log prose.
+function shareTiming(value: unknown): string | undefined {
+  const t = value as Partial<DashboardTimingLog> | null;
+  const ms = (key: keyof DashboardTimingLog) => integer(Math.round(Number(t?.[key])), 0, 86_400_000);
+  const screen = typeof t?.screen === "string" && /^[a-z][a-z-]{0,23}$/.test(t.screen) ? t.screen : undefined;
+  const cache = pick(t?.cache, ["hit", "miss", "revalidated"]);
+  const [host, server, wait, bytes, render, translate, total] = (["hostMs", "serverMs", "waitMs", "bytes", "renderMs", "translateMs", "totalMs"] as const).map(ms);
+  if (!screen || !cache || [host, server, wait, bytes, render, translate, total].some(value => value === undefined)) return undefined;
+  const extra = (["translationLookupRequests", "translationLookupMs", "translationNewItems", "translationNewMs"] as const)
+    .map(key => t?.[key] === undefined ? 0 : ms(key));
+  if (extra.some(value => value === undefined)) return undefined;
+  return `${screen}: host ${host}ms, server ${server}ms (wait ${wait}ms, ${(bytes! / 1000).toFixed(1)}KB), render ${render}ms, translate ${translate}ms (lookup ${extra[0]} req/${extra[1]}ms, new ${extra[2]} items/${extra[3]}ms), total ${total}ms, cache=${cache}`;
+}
+export function shareLog(log: { at?: unknown; level?: unknown; event?: unknown; diagnostic?: unknown; timing?: unknown }) {
   const event = typeof log.event === "string" && Object.hasOwn(supportEventLabels, log.event)
     ? log.event as SupportEvent : "UNCLASSIFIED_LOG";
   const diagnostic = shareDiagnostic(log.diagnostic);
@@ -158,7 +173,8 @@ export function shareLog(log: { at?: unknown; level?: unknown; event?: unknown; 
     level: pick(log.level, ["info", "warn", "error"]) ?? "unknown",
     event: diagnostic && event === "UNCLASSIFIED_LOG" ? undefined : event,
     diagnostic,
-    reason: diagnostic ? diagnosticReason(diagnostic) : supportEventLabels[event],
+    reason: diagnostic ? diagnosticReason(diagnostic) : event === "DASHBOARD_TIMING" && shareTiming(log.timing)
+      ? `${supportEventLabels[event]} · ${shareTiming(log.timing)}` : supportEventLabels[event],
   };
 }
 export function supportJobs(jobs: any[] = []) {

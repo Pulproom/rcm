@@ -13,7 +13,7 @@ import { recordReconciliationReview } from "./reconciliation.js";
 import { storeSourcePassages } from "./source-evidence.js";
 import { randomUUID } from "node:crypto";
 import { invalidateStorySupports, markStorySupportsInvalid } from "./story-spine.js";
-import { augmentSearchText, rescueDialogueEvidence, modelImageRanges, normalizeStoryTime, ExtractionResultSchema, type ExtractionResult } from "@rcm/shared";
+import { augmentSearchText, rescueDialogueEvidence, modelImageRanges, thoughtBlockRanges, normalizeStoryTime, ExtractionResultSchema, type ExtractionResult } from "@rcm/shared";
 import { buildEntityIdentityResolver, canonicalizeExtraction, normalizeEntityName, listEntities } from "./entities.js";
 import type { RcmDatabase } from "./db.js";
 import { now } from "./db.js";
@@ -249,7 +249,7 @@ export function validateDialogueEvidence(
     for (const dialogue of memory.keyDialogues ?? []) {
       const message = messages.get(dialogue.messageId);
       const excluded = message ? [
-        ...[...(message.canonical_content ?? "").matchAll(/<thoughts\b[^>]*>[\s\S]*?<\/thoughts\s*>/gi)].map(match => ({start:match.index!,end:match.index!+match[0].length})),
+        ...thoughtBlockRanges(message.canonical_content ?? ""),
         ...modelImageRanges(message.canonical_content ?? ""),
       ] : [];
       if (!message || !dialogue.evidence.length || dialogue.evidence.some((evidence) => evidence.messageId !== dialogue.messageId

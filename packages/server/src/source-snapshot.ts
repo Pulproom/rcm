@@ -15,10 +15,13 @@ function sourceRows(db: RcmDatabase, chatId: string) {
   return db.prepare('SELECT message_id,ordinal,role,content_hash,lifecycle,source_kind,host_visibility FROM messages WHERE chat_id=? ORDER BY ordinal,message_id').all(chatId) as Array<{ message_id: string; ordinal: number; role: string; content_hash: string; lifecycle: string; source_kind: string; host_visibility: string }>;
 }
 export function sourceInventory(db: RcmDatabase, chatId: string): string { return sha256(JSON.stringify(sourceRows(db, chatId))); }
-export function sourceSnapshotStatus(db: RcmDatabase, chatId: string) {
+/** Read-only screens show a held-source notice, without hashing the transcript for a write barrier. */
+export function sourceSnapshotSummary(db: RcmDatabase, chatId: string) {
   const held = db.prepare('SELECT value FROM server_meta WHERE key=?').get(`source_snapshot_held:${chatId}`) as { value: string } | undefined;
-  return { sourceRevision: sourceSnapshotRevision(db, chatId), sourceInventory: sourceInventory(db, chatId),
-    ...(held ? JSON.parse(held.value) : {}) };
+  return { sourceRevision: sourceSnapshotRevision(db, chatId), ...(held ? JSON.parse(held.value) : {}) };
+}
+export function sourceSnapshotStatus(db: RcmDatabase, chatId: string) {
+  return { sourceInventory: sourceInventory(db, chatId), ...sourceSnapshotSummary(db, chatId) };
 }
 
 /** A shadow consumes its live chat's sources, so it shares that freshness barrier. */

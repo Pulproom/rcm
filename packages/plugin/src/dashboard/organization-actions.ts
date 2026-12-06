@@ -1,3 +1,5 @@
+import type { MemoryCompressionPreview, CompressedMemoryItem } from "@rcm/shared";
+import { cutoffControls, manualSelectionIssue } from "./compression-view.js";
 import { formatServerError } from "../server-errors.js";
 import { compareStoryTimes, orderStoryMemories, isScene, isRecognitionMemory } from "@rcm/shared";
 import { isMissingServerRoute, ServerRequestError, type ServerClient } from "../api-client.js";
@@ -61,6 +63,7 @@ export interface OrganizationActionHost {
   renderSourceNavigationCompletion(): void;
   isDashboardOpen(): boolean;
   regenerationFailed(error: unknown): void;
+  confirmUnpack?: () => Promise<boolean>;
 }
 
 export interface OrganizationController {
@@ -139,6 +142,40 @@ export function createOrganizationController(organizationView: OrganizationView,
       render();
     })]);
   };
+  let compressionEpoch = 0;
+  let sliderTimer: ReturnType<typeof setTimeout>|undefined;
+  async function loadCompression(chat:string) {
+    const epoch = ++compressionEpoch, c = organizationView.compression;
+    c.loading = true;
+    const current = () => epoch === compressionEpoch && organizationView.compression === c && encodeURIComponent(state.current?.chatId ?? "") === chat;
+    render();
+    try {
+      const path = `/v1/chats/${chat}/memory-compression`;
+      if (organizationView.compressSubTab === "list") {
+        const result = await client.request<{items:CompressedMemoryItem[]}>(path+"/list");
+        if (current()) c.compressedItems = result.items;
+      } else {
+        const result = await client.request<MemoryCompressionPreview>(path+"/preview",{method:"POST",body:JSON.stringify(organizationView.compressSubTab==="manual" ? {...c.settings,includeAlreadyCompressed:true} : c.settings)});
+        if (current()) {
+          c.preview = result;
+          c.manualSelectedIds = c.manualSelectedIds.filter(id => result.items.some(m => m.id===id));
+        }
+      }
+    } catch (error) {
+      if (current()) {
+        c.preview = undefined;
+        organizationView.error = isMissingServerRoute(error) ? "기억 압축을 사용하려면 RCM 서버를 업데이트해 주세요."
+          : error instanceof Error ? error.message : String(error);
+      }
+    } finally { if (current()) { c.loading = false; render(); } }
+  }
+  async function loadRange(chat:string,id:string) {
+    const detail = await client.request<NonNullable<OrganizationView["detail"]>>(`/v1/chats/${chat}/source-ranges/${encodeURIComponent(id)}`);
+    const translated = await readHostSourceTranslations(decodeURIComponent(chat), detail.messages,state.settings.canonicalizationPolicy);
+    if (encodeURIComponent(state.current?.chatId ?? "")!==chat || organizationView.focusedId!==id) return;
+    for (const m of detail.messages) m.translatedContent = translated.get(m.id);
+    organizationView.detail = detail;
+  }
   const scrollOrganizationRange = (id: string) => {
     const target = Array.from(root.querySelectorAll<HTMLElement>('[data-range-id]')).find(element => element.dataset.rangeId === id);
     target?.scrollIntoView({ block: 'center' });
@@ -161,6 +198,86 @@ export function createOrganizationController(organizationView: OrganizationView,
         const id = target.dataset.id ?? '';
         const leavesCandidate = ['organization-close', 'organization-list', 'organization-back-detail', 'organization-detail', 'organization-select', 'organization-candidate', 'organization-add-memory'].includes(action ?? '');
         if (leavesCandidate && !await host.discardReadyOrganizationCandidate()) return;
+        if (action === "organization-tab" || action?.startsWith("organization-compress-")) {
+          const c = organizationView.compression, settings = c.settings;
+          if (action === "organization-compress-cancel") {
+            if (c.executing) { c.cancelRequested = true; render(); }
+            return;
+          }
+          if (c.executing) return;
+          const toggle = (ids:string[],key:string) => ids.includes(key) ? ids.filter(v=>v!==key) : [...ids,key];
+          if (action === "organization-tab") {
+            organizationView.tab = id==="compress" ? "compress" : "organize";
+            if (organizationView.tab==="organize") { render(); return; }
+          } else if (action==="organization-compress-tab") organizationView.compressSubTab = id==="manual"||id==="list" ? id : "auto";
+          else if (action==="organization-compress-cutoff" && (id==="recent_count"||id==="story_days"||id==="turns")) settings.cutoffMode=id;
+          else if (action==="organization-compress-unit" && (id==="scene"||id==="week"||id==="month")) settings.unit=id;
+          else if (action==="organization-compress-recompress") settings.includeAlreadyCompressed=!settings.includeAlreadyCompressed;
+          else if (action==="organization-compress-mixed") settings.allowMixedAccess=!settings.allowMixedAccess;
+          else if (action==="organization-compress-keep" || action==="organization-compress-include") {
+            settings.forceKeepIds=settings.forceKeepIds.filter(v=>v!==id);
+            settings.forceCompressIds=settings.forceCompressIds.filter(v=>v!==id);
+            (action==="organization-compress-keep"?settings.forceKeepIds:settings.forceCompressIds).push(id);
+          } else if (action==="organization-compress-group") { c.excludedGroupIds=toggle(c.excludedGroupIds,id); render(); return; }
+          else if (action==="organization-compress-pick") { c.manualSelectedIds=toggle(c.manualSelectedIds,id); render(); return; }
+          else if (["organization-compress-unpack","organization-compress-manual","organization-compress-execute"].includes(action!)) {
+            const manual = action==="organization-compress-manual", unpack=action==="organization-compress-unpack";
+            const groups = c.preview?.groups.filter(g=>!c.excludedGroupIds.includes(g.id)).map(g=>({memoryIds:g.memoryIds})) ?? [];
+            if (!unpack && (c.loading || (manual ? manualSelectionIssue(c.preview?.items ?? [],c.manualSelectedIds,settings.allowMixedAccess) : !groups.length))) return;
+            requireChatMemoryEnabled(state,decodeURIComponent(chat));
+            if (unpack && host.confirmUnpack && !await host.confirmUnpack()) return;
+            c.executing=true; c.cancelRequested=false; c.notice=""; c.progress=undefined; render();
+            try {
+              const path=`/v1/chats/${chat}/memory-compression`;
+              if (unpack) {
+                await client.request(path+"/"+encodeURIComponent(id)+"/unpack",{method:"POST"});
+                if (organizationView.compression!==c || encodeURIComponent(state.current?.chatId ?? "")!==chat) return;
+                c.manualSelectedIds=[]; c.excludedGroupIds=[]; c.preview=undefined;
+                c.notice="원본 기억을 복원했어요.";
+                organizationView.compressSubTab="list";
+                await host.refresh();
+              } else if (manual) {
+                c.progress={done:0,total:1,failed:0}; render();
+                await client.request(path+"/execute",{method:"POST",body:JSON.stringify({mode:"manual",memoryIds:c.manualSelectedIds,allowMixedAccess:settings.allowMixedAccess})},null);
+                if (organizationView.compression!==c || encodeURIComponent(state.current?.chatId ?? "")!==chat) return;
+                c.manualSelectedIds=[]; c.excludedGroupIds=[]; c.preview=undefined;
+                c.notice="선택한 기억을 1장으로 압축했어요.";
+                organizationView.compressSubTab="list";
+                await host.refresh();
+              } else {
+                let done=0, failed=0, lastError="";
+                for (let i=0; i<groups.length; i++) {
+                  if (c.cancelRequested || organizationView.compression!==c || encodeURIComponent(state.current?.chatId ?? "")!==chat) break;
+                  c.progress={done,total:groups.length,failed}; render();
+                  try {
+                    await client.request(path+"/execute",{method:"POST",body:JSON.stringify({mode:"auto",groups:[groups[i]!],allowMixedAccess:settings.allowMixedAccess})},null);
+                    done++;
+                  } catch (err) {
+                    failed++;
+                    lastError = err instanceof Error ? err.message : String(err);
+                  }
+                  c.progress={done,total:groups.length,failed}; render();
+                }
+                if (organizationView.compression!==c || encodeURIComponent(state.current?.chatId ?? "")!==chat) return;
+                c.manualSelectedIds=[]; c.excludedGroupIds=[]; c.preview=undefined;
+                if (c.cancelRequested) {
+                  c.notice = done ? `${done}/${groups.length}개 묶음까지 압축하고 중단했어요. 완료된 카드는 저장돼 있어요.` : "압축을 중단했어요.";
+                } else if (failed && !done) {
+                  throw new Error(lastError || "압축을 실행하지 못했어요.");
+                } else if (failed) {
+                  c.notice = `${done}개 묶음을 압축했어요 (${failed}개 실패: ${lastError}).`;
+                  organizationView.compressSubTab="list";
+                } else {
+                  c.notice = `${done}개 묶음을 압축했어요.`;
+                  organizationView.compressSubTab="list";
+                }
+                await host.refresh();
+              }
+            } finally { c.executing=false; c.progress=undefined; c.cancelRequested=false; render(); }
+            if (!organizationView.open) return;
+          }
+          await loadCompression(chat); return;
+        }
         if (action === 'organization-toggle-sources') {
           const items = [...root.querySelectorAll<HTMLDetailsElement>('.org-sources > details')];
           if (!items.length) return;
@@ -174,6 +291,7 @@ export function createOrganizationController(organizationView: OrganizationView,
         else if (action === 'organization-back-detail') { organizationView.candidateId = ''; organizationView.addition = undefined; organizationView.mobileDetail = Boolean(organizationView.focusedId); }
         else if (action === 'organization-add-memory') {
           if (!organizationView.open) {
+            organizationView.tab = 'organize';
             organizationView.open = true;
             host.openTimeline();
             organizationView.data = await client.request<OrganizationData>(`/v1/chats/${chat}/memory-organization`);
@@ -206,22 +324,23 @@ export function createOrganizationController(organizationView: OrganizationView,
           return;
         }
         else if (action === 'organization-open' || action === 'related-source') {
-          organizationView.open = true; host.openTimeline();
+          organizationView.tab = 'organize'; organizationView.open = true; host.openTimeline();
           organizationView.data = await client.request<OrganizationData>(`/v1/chats/${chat}/memory-organization`);
           if (action === 'related-source') {
+            organizationView.addition = undefined;
             organizationView.highlightedIds = organizationView.data.ranges.filter((row) => row.memoryIds.includes(id)).map((row) => row.id);
             organizationView.focusedId = organizationView.highlightedIds[0] ?? '';
             organizationView.candidateId = '';
             if (organizationView.focusedId) {
-              organizationView.detail = await client.request(`/v1/chats/${chat}/source-ranges/${encodeURIComponent(organizationView.focusedId)}`);
+              await loadRange(chat,organizationView.focusedId);
               organizationView.mobileDetail = true;
-            } else organizationView.error = '이 기억에 연결된 처리 원문 묶음이 없어.';
+            } else organizationView.error = '이 기억에 연결된 처리 원문 묶음이 없어요.';
           }
         } else if (action === 'organization-select') {
           organizationView.selection = toggleOrganizationRange(organizationView.data.ranges, organizationView.selection, id);
         } else if (action === 'organization-detail') {
           organizationView.focusedId = id; organizationView.candidateId = ''; organizationView.addition = undefined; organizationView.mobileDetail = true;
-          organizationView.detail = await client.request(`/v1/chats/${chat}/source-ranges/${encodeURIComponent(id)}`);
+          await loadRange(chat,id);
         } else if (action === 'organization-candidate') { organizationView.candidateId = id; organizationView.mobileDetail = true; }
         else if (action === 'organization-memory-exclusion') {
           const range = organizationView.data.ranges.find(row => row.id === id);
@@ -278,6 +397,7 @@ export function createOrganizationController(organizationView: OrganizationView,
           await host.refresh(); return;
         }
       } catch (error) {
+        if (!organizationView.open && action === 'organization-compress-unpack') throw error;
         organizationView.errorReport = formatServerError(error);
         const message = error instanceof Error ? error.message : String(error);
         if (error instanceof ServerRequestError && error.code === 'KEEP_ITEMS_REJECTED') {
@@ -310,7 +430,7 @@ export function createOrganizationController(organizationView: OrganizationView,
         const estimate = await client.request<RegenerationEstimate>(`/v1/chats/${chat}/extraction-batches/${encodeURIComponent(batchId)}/preview-regeneration`, { method: 'POST', body: JSON.stringify({ canonical }) });
         // A read may finish after the user has left this chat or screen.
         if (!organizationView.open || encodeURIComponent(state.current?.chatId ?? '') !== chat
-          || organizationView.selection.length !== 1 || organizationView.selection[0] !== batchId) return;
+          || organizationView.focusedId !== batchId || organizationView.tab !== 'organize') return;
         organizationView.busy = false;
         render();
         const widened = canonical && estimate.startOrdinal < range.startOrdinal
@@ -339,6 +459,7 @@ export function createOrganizationController(organizationView: OrganizationView,
       }
     },
     async openAdditionFromMemory(getSelection) {
+      organizationView.tab = 'organize';
       organizationView.open = true;
       host.openTimeline();
       const chat = encodeURIComponent(state.current!.chatId);
@@ -399,6 +520,16 @@ export function createOrganizationController(organizationView: OrganizationView,
       }
     },
     handleInput(input) {
+      if (input.name === "compression-cutoff" && state.current) {
+        const c = organizationView.compression, ctl = cutoffControls[c.settings.cutoffMode], chat = encodeURIComponent(state.current.chatId);
+        c.settings[ctl.key] = Number(input.value);
+        const badge = input.closest(".org-slider-box")?.querySelector<HTMLElement>("[data-cutoff-badge]");
+        if (badge) badge.textContent = ctl.label.replace("N", input.value);
+        c.loading=true; compressionEpoch++;
+        if (sliderTimer) clearTimeout(sliderTimer);
+        sliderTimer=setTimeout(()=>{ if (organizationView.compression===c && organizationView.tab==="compress" && organizationView.open) void loadCompression(chat); },200);
+        return true;
+      }
       if (input.name === 'keep-lost') {
         const selected = new Set(organizationView.keepLostItemIds[organizationView.candidateId]);
         if (input.checked) selected.add(input.value); else selected.delete(input.value);
@@ -425,6 +556,7 @@ export function createOrganizationController(organizationView: OrganizationView,
 // Timeline selection and display state; the dashboard retains dirty-editor/navigation gates.
 export interface TimelineViewState {
   canonicalSelection?: Set<string>;
+  mergingScenes?: boolean;
   retryDeletion?: { day:string; ids:string[]; selected:Set<string>; busy:boolean; failures:Array<{id:string;title:string;error:string}> };
   query: string;
   landmarkOnly: boolean;
@@ -492,32 +624,8 @@ export async function deleteRetryMemorySelection(view:TimelineViewState,memories
   } finally { selection.busy=false; }
 }
 
-export function filterTimelineMemories<T extends TimelineMemory>(memories: T[], view: Pick<TimelineViewState, "landmarkOnly" | "bookmarkedOnly" | "pinnedOnly" | "alwaysInjectOnly" | "includeInactive">): T[] {
-  const filtered = memories.filter((memory) => !isRecognitionMemory(memory)
-    && (view.includeInactive || memory.active !== false)
-    && (!view.landmarkOnly || Boolean(memory.landmark))
-    && (!view.bookmarkedOnly || Boolean(memory.bookmarked))
-    && (!view.pinnedOnly || Boolean(memory.pinned))
-    && (!view.alwaysInjectOnly || Boolean(memory.alwaysInject)));
-  return orderStoryMemories(filtered, memories.filter(isScene));
-}
-
-export function timelineMemoryView<T extends TimelineMemory>(memories: T[], view: TimelineViewState): { matching: T[]; topLevel: T[] } {
-  const sort = view.sortOrder === "ascending" ? 1 : -1;
-  const undated = (memory: T): number => Number(!String(memory?.story_time ?? memory?.storyTime ?? "").trim());
-  const ordered = (items: T[]) => {
-    const sorted = orderStoryMemories(items, memories.filter(isScene));
-    return (sort < 0 ? sorted.reverse() : sorted).sort((left, right) => undated(left) - undated(right));
-  };
-  const matching = ordered(filterTimelineMemories(memories, view));
-  const matchingIds = new Set(matching.map((memory) => memory.id));
-  const matchingParents = new Set(matching.map((memory) => memory.capsule_parent_id).filter(Boolean));
-  const topLevel = ordered(filterTimelineMemories(
-    memories.filter((memory) => !memory.capsule_parent_id && (matchingIds.has(memory.id) || matchingParents.has(memory.id))),
-    { ...view, landmarkOnly: false, bookmarkedOnly: false, pinnedOnly: false, alwaysInjectOnly: false },
-  ));
-  return { matching, topLevel };
-}
+export { filterTimelineMemories, timelineMemoryView } from "@rcm/shared";
+import { filterTimelineMemories, timelineMemoryView } from "@rcm/shared";
 
 export function timelineDefaultMemoryId(memories: TimelineMemory[], view: TimelineViewState): string {
   return String(timelineMemoryView(memories, view).topLevel[0]?.id ?? "");

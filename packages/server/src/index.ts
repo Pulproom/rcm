@@ -4,6 +4,7 @@ import { serve } from "@hono/node-server";
 import { createApp } from "./api.js";
 import { loadConfig } from "./config.js";
 import { openDatabase } from "./db.js";
+import { rebuildMixedScriptFtsIfNeeded } from "./memory-search-document.js";
 import { reconcileUnrelatedProtectedReviews } from "./reconciliation.js";
 import { EmbeddingService } from "./embedding.js";
 import { ServerLlmStore } from "./server-llm.js";
@@ -16,6 +17,7 @@ const config = loadConfig();
 if (process.env.RCM_TASK_BUDGET_PATH) globalThis.fetch = new ProviderBudget(process.env.RCM_TASK_BUDGET_PATH).wrap(globalThis.fetch);
 const handle = openDatabase(config.dbPath);
 reconcileUnrelatedProtectedReviews(handle.db);
+rebuildMixedScriptFtsIfNeeded(handle.db);
 createAlbumPhotoStore(join(dirname(config.dbPath), "albums")).sweepOrphans(handle.db);
 const embeddings = new EmbeddingService(handle.db, {
   enabled: config.embeddings === "voyage",

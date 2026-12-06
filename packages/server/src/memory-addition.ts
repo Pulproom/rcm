@@ -464,18 +464,25 @@ export function startGapRecovery(db: RcmDatabase, chatId: string) {
   })();
 }
 
-export function listGapRecovery(db:RcmDatabase,chatId:string) {
-  const turnRange = (ids: string[]) => {
-    const rows = ids.length ? db.prepare(`SELECT DISTINCT completed_turn_seq seq FROM messages WHERE chat_id=? AND message_id IN (SELECT value FROM json_each(?)) AND completed_turn_seq IS NOT NULL ORDER BY seq`).all(chatId, JSON.stringify(ids)) as Array<{seq:number}> : [];
-    return {turnCount:rows.length,startTurn:rows[0]?.seq,endTurn:rows.at(-1)?.seq};
+export function listGapRecovery(db:RcmDatabase,chatId:string,home=false) {
+  const holes=gapRecoveryHoles(db,chatId);
+  const projection=home ? "json_object('sourceMessageIds',payload_json -> '$.sourceMessageIds','sourceFingerprint',json_array(json_extract(payload_json,'$.sourceFingerprint[0]'),json_extract(payload_json,'$.sourceFingerprint[#-1]')),'result',payload_json -> '$.result')" : "payload_json";
+  const jobs=(db.prepare(`SELECT id,status,last_error,${projection} AS payload_json FROM jobs WHERE chat_id=? AND type='memory_addition'
+    AND json_extract(payload_json,'$.mode')='gap_recovery' ${home ? "AND status IN ('queued','leased','done','failed')" : ""} ORDER BY created_at,rowid`).all(chatId) as Array<{id:string;status:string;last_error:string|null;payload_json:string}>)
+    .map(row=>({...row,payload:JSON.parse(row.payload_json)}));
+  const ids=[...new Set([...holes.flatMap(hole=>hole.sourceMessageIds),...jobs.flatMap(row=>row.payload.sourceMessageIds)])];
+  const clocks=new Map((ids.length ? db.prepare('SELECT message_id,completed_turn_seq seq FROM messages WHERE chat_id=? AND message_id IN (SELECT value FROM json_each(?)) AND completed_turn_seq IS NOT NULL').all(chatId,JSON.stringify(ids)) as Array<{message_id:string;seq:number}> : []).map(row=>[row.message_id,row.seq]));
+  const turnRange = (ids:string[]) => {
+    const rows=[...new Set(ids.flatMap(id=>clocks.has(id) ? [clocks.get(id)!] : []))].sort((a,b)=>a-b);
+    return {turnCount:rows.length,startTurn:rows[0],endTurn:rows.at(-1)};
   };
-  const holes=gapRecoveryHoles(db,chatId).map(hole => ({...hole,...turnRange(hole.sourceMessageIds)}));
-  const results=(db.prepare("SELECT id,status,last_error,payload_json FROM jobs WHERE chat_id=? AND type='memory_addition' AND json_extract(payload_json,'$.mode')='gap_recovery' ORDER BY created_at,rowid").all(chatId) as Array<{id:string;status:string;last_error:string|null;payload_json:string}>).map(row=>{
-    const payload=JSON.parse(row.payload_json);
+  const results=jobs.map(row=>{
+    const payload=row.payload;
     return {...turnRange(payload.sourceMessageIds),jobId:row.id,status:row.status,error:row.last_error,sourceMessageIds:payload.sourceMessageIds,startOrdinal:payload.sourceFingerprint[0]?.ordinal,endOrdinal:payload.sourceFingerprint.at(-1)?.ordinal,
       canRetry:row.status==='failed',result:payload.result ?? null};
   });
-  return {holeCount:holes.length,messageCount:holes.reduce((n,hole)=>n+hole.sourceMessageIds.length,0),holes,results};
+  const ranges=holes.map(hole=>({...hole,...turnRange(hole.sourceMessageIds)}));
+  return {holeCount:ranges.length,messageCount:ranges.reduce((n,hole)=>n+hole.sourceMessageIds.length,0),holes:ranges,results};
 }
 
 export function discardMemoryAddition(db: RcmDatabase, chatId: string, id: string) {

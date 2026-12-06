@@ -10,8 +10,9 @@ interface SourceRow { message_id: string; ordinal: number; role: string; lifecyc
  * lineage source must never trigger a second historical detection. */
 export function gapRecoveryCandidates(db: RcmDatabase, chatId: string): Array<{ messageId: string; ordinal: number }> {
   if (db.prepare("SELECT 1 FROM schema_migrations WHERE version>=59").get()) {
-    return db.prepare(`SELECT g.message_id AS messageId,m.ordinal FROM gap_recovery_messages g
-      JOIN messages m ON m.chat_id=g.chat_id AND m.message_id=g.message_id WHERE g.chat_id=? ORDER BY m.ordinal,m.message_id`).all(chatId) as Array<{messageId:string;ordinal:number}>;
+    return db.prepare(`WITH gaps AS MATERIALIZED (SELECT chat_id,message_id FROM gap_recovery_messages WHERE chat_id=?)
+      SELECT g.message_id AS messageId,m.ordinal FROM gaps g
+      JOIN messages m ON m.chat_id=g.chat_id AND m.message_id=g.message_id ORDER BY m.ordinal,m.message_id`).all(chatId) as Array<{messageId:string;ordinal:number}>;
   }
   return detectLegacyMemoryGaps(db,chatId);
 }

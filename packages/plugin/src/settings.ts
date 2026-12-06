@@ -1,4 +1,4 @@
-import { MemoryLanguageSchema, MemoryBudgetPresetSchema, TurnPrepareRequestSchema, defaultCanonicalizationPolicy, sanitizeDiagnosticText } from "@rcm/shared";
+import { normalizeStatusClocks, MemoryLanguageSchema, MemoryBudgetPresetSchema, TurnPrepareRequestSchema, defaultCanonicalizationPolicy, sanitizeDiagnosticText } from "@rcm/shared";
 import type { PluginSettings, RuntimeLog } from "./types.js";
 
 export const SETTINGS_KEY = "rcm.settings.v1";
@@ -10,7 +10,7 @@ export function rememberDiagnosticSecrets(values: readonly string[]): void {
 }
 
 export const defaults: PluginSettings = {
-  settingsRevision: 22,
+  settingsRevision: 23,
   serverUrl: "http://127.0.0.1:7331",
   serverToken: "",
   defaultChatEnabled: true,
@@ -30,6 +30,7 @@ export const defaults: PluginSettings = {
   defaultUpcomingOccasions: true,
   defaultProfile: "companion",
   profiles: {},
+  statusClock: {},
   narrationViewpoint: {},
   perspectives: {},
   detectedPerspectives: {},
@@ -62,6 +63,7 @@ export const defaults: PluginSettings = {
   dashboardTheme: "light",
   dashboardSkin: "phone",
   homeWallpaper: "bloom",
+  homeWidgets: {},
   christmasSnow: true,
   defaultMemoryBudget: 8_000,
   memoryBudgets: {},
@@ -78,7 +80,7 @@ function parseStored<T>(value: unknown): T | undefined {
 
 /** Revisions 20/21 keep their existing additive defaults; narration is additive to revision 22. */
 export function supportedSettingsRevision(revision: unknown): boolean {
-  return revision === defaults.settingsRevision || revision === 21 || revision === 20;
+  return revision === defaults.settingsRevision || revision === 22 || revision === 21 || revision === 20;
 }
 
 /** Retired perspective maps are never converted into narration viewpoints. */
@@ -176,6 +178,7 @@ export async function loadSettings(): Promise<PluginSettings> {
     incidentServerUrl: stored?.incidentServerUrl,
     quizEnabled: stored?.quizEnabled ?? defaults.quizEnabled,
     profiles: stored?.profiles ?? {},
+    statusClock: normalizeStatusClocks(stored?.statusClock),
     narrationViewpoint: readNarrationViewpoints(stored),
     perspectives: stored?.perspectives ?? {},
     detectedPerspectives: stored?.detectedPerspectives ?? {},
@@ -210,6 +213,7 @@ export async function loadSettings(): Promise<PluginSettings> {
     dashboardTheme: stored?.dashboardTheme ?? defaults.dashboardTheme,
     dashboardSkin: stored?.dashboardSkin ?? defaults.dashboardSkin,
     homeWallpaper: stored?.homeWallpaper ?? defaults.homeWallpaper,
+    homeWidgets: stored?.homeWidgets && typeof stored.homeWidgets === "object" ? { ...stored.homeWidgets } : {},
     christmasSnow: stored?.christmasSnow !== false,
     defaultMemoryBudget: stored?.defaultMemoryBudget ?? defaults.defaultMemoryBudget,
     mcpCap: stored?.mcpCap ?? defaults.mcpCap,
@@ -266,6 +270,7 @@ function sameSettings(left: PluginSettings | undefined, right: PluginSettings): 
     && left.dashboardTheme === right.dashboardTheme
     && left.dashboardSkin === right.dashboardSkin
     && (left.homeWallpaper ?? "bloom") === (right.homeWallpaper ?? "bloom")
+    && JSON.stringify(left.homeWidgets ?? {}) === JSON.stringify(right.homeWidgets ?? {})
     && left.christmasSnow === right.christmasSnow
     && left.defaultMemoryBudget === right.defaultMemoryBudget
     && JSON.stringify(left.memoryBudgets) === JSON.stringify(right.memoryBudgets)
@@ -273,6 +278,7 @@ function sameSettings(left: PluginSettings | undefined, right: PluginSettings): 
     && left.memoryToolsEnabled === right.memoryToolsEnabled
     && JSON.stringify(left.storyOverviewBackups) === JSON.stringify(right.storyOverviewBackups)
     && JSON.stringify(left.profiles) === JSON.stringify(right.profiles)
+    && JSON.stringify(left.statusClock) === JSON.stringify(right.statusClock)
     && JSON.stringify(left.narrationViewpoint) === JSON.stringify(right.narrationViewpoint)
     && JSON.stringify(left.perspectives) === JSON.stringify(right.perspectives)
     && JSON.stringify(left.detectedPerspectives) === JSON.stringify(right.detectedPerspectives)

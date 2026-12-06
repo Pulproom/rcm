@@ -82,6 +82,7 @@ export const ICONS: Record<string, string> = {
   pencil: '<path d="m4.5 19.5 4-1 11-11-3-3-11 11z"/><path d="m14.5 5.5 3 3"/>',
   alert: '<path d="M12 4.2 2.8 20.2h18.4L12 4.2Z"/><path d="M12 10.2v4m0 3h.01"/>',
   eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/>',
+  layers: '<path d="m12 3.5 9 4.5-9 4.5-9-4.5 9-4.5Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/>',
 };
 
 export const icon = (name: string): string =>
@@ -278,12 +279,15 @@ export function accessLine(labelHtml: string, action = "", heading = "아는 인
   return `<div class="detail-know"><span class="detail-know__k" role="img" aria-label="${heading}">${icon("eye")}</span><span class="detail-know__v notranslate" translate="no">${labelHtml}</span>${action}</div>`;
 }
 
-export function detailAccessLine(memoryId: string, detail: any, editing: boolean, kind: AccessEditorKind = "detail", participants: string[] = []): string {
+export function detailAccessLine(memoryId: string, detail: any, editing: boolean, kind: AccessEditorKind = "detail", participants: string[] = [], canHideDialogue = false): string {
   const holders: Array<{ name: string; basis?: string }> = Array.isArray(detail?.access?.holders) ? detail.access.holders : [];
   if (editing) {
     const speakers = [...new Set([...participants, String(detail.speaker ?? "")].map(name => name.trim()).filter(Boolean))];
     const speaker = kind === "dialogue" ? field({ id: "dialogue-speaker", label: "말한 사람", control: `<select id="dialogue-speaker" class="select notranslate" translate="no" name="speaker" required>${speakers.map(name => `<option value="${escapeHtml(name)}"${name === String(detail.speaker ?? "").trim() ? " selected" : ""}>${escapeHtml(name)}</option>`).join("")}</select>` }) : "";
-    return `<form id="detail-access-form" class="form detail-know-form" data-memory-id="${escapeHtml(memoryId)}" data-detail-id="${escapeHtml(String(detail.id))}" data-item-kind="${kind}">${speaker}<div class="access-holder-list">${holders.map((item, index) => accessHolderRow(item.name, item.basis, index)).join("")}</div>${btn("인물 추가", { kind: "quiet", action: "add-access-holder", icon: "plus" })}<p class="sub">인물이 없으면 작가만 아는 기록이에요. 직접 들은 대사는 ‘직접 목격·청취’, 대사로 전달받은 별개의 사건은 ‘직접 전달받음’을 골라 주세요.</p>${everyoneCheck("detailAccessEveryone", detail?.access?.everyone === true, "모두 아는 기억")}<div class="form__bar">${btn("취소", { kind: "quiet", action: "cancel-detail-access" })}${btn("저장", { kind: "primary", action: "submit-form", data: { formId: "detail-access-form" } })}</div></form>`;
+    const hideDialogueBtn = kind === "dialogue" && canHideDialogue
+      ? btn("대사 빼기", { kind: "danger", action: "hide-dialogue", data: { memoryId, dialogueId: String(detail.id) } })
+      : "";
+    return `<form id="detail-access-form" class="form detail-know-form" data-memory-id="${escapeHtml(memoryId)}" data-detail-id="${escapeHtml(String(detail.id))}" data-item-kind="${kind}">${speaker}<div class="access-holder-list">${holders.map((item, index) => accessHolderRow(item.name, item.basis, index)).join("")}</div>${btn("인물 추가", { kind: "quiet", action: "add-access-holder", icon: "plus" })}<p class="sub">인물이 없으면 작가만 아는 기록이에요. 직접 들은 대사는 ‘직접 목격·청취’, 대사로 전달받은 별개의 사건은 ‘직접 전달받음’을 골라 주세요.</p>${everyoneCheck("detailAccessEveryone", detail?.access?.everyone === true, "모두 아는 기억")}<div class="form__bar">${hideDialogueBtn}${btn("취소", { kind: "quiet", action: "cancel-detail-access" })}${btn("저장", { kind: "primary", action: "submit-form", data: { formId: "detail-access-form" } })}</div></form>`;
   }
   const names = holders.map((item) => `${escapeHtml(item.name)}${ACCESS_BASIS_LABELS[item.basis ?? ""] ? `<span class="detail-know__how">(${ACCESS_BASIS_LABELS[item.basis ?? ""]})</span>` : ""}`).join(" · ");
   const label = detail?.access?.everyone === true ? "모두" : names || (detail?.access?.narratorOnly ? "작가만" : "확인 필요");

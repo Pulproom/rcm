@@ -31,8 +31,8 @@ function recognitionCandidate(value: string) {
 }
 
 /** Hide obsolete no-op proposals without mutating stored conflicts; counts share this reader. */
-export function listDashboardConflicts(db: RcmDatabase, chatId: string) {
-  const rows = db.prepare("SELECT * FROM conflicts WHERE chat_id=? AND kind<>'static_projection_changed' ORDER BY created_at DESC")
+export function listDashboardConflicts(db: RcmDatabase, chatId: string, pendingOnly = false) {
+  const rows = db.prepare(`SELECT * FROM conflicts WHERE chat_id=? AND kind<>'static_projection_changed' ${pendingOnly ? "AND status='pending'" : ""} ORDER BY created_at DESC`)
     .all(chatId) as ConflictRow[];
   let ledger: ReturnType<typeof listRecordedSocialKnowledge> | undefined;
   return rows.flatMap(row => {

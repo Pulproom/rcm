@@ -81,11 +81,22 @@ function cognitionReferences(row: Pick<EventRow,'cognition_detail_ids_json'|'man
   return ids.length || row.manual ? ids : previous;
 }
 
-function socialKnowledgeView(db: RcmDatabase, chatId: string, pair?: readonly [string, string]): Array<SocialKnowledgeItem & { detailIds: string[] }> {
+function socialKnowledgeView(db: RcmDatabase, chatId: string, pair?: readonly [string, string], refs?: readonly string[]): Array<SocialKnowledgeItem & { detailIds: string[] }> {
   const current = new Map<string, Omit<SocialKnowledgeItem,'knownAs'|'addressTerms'|'evidence'> & {
     detailIds: string[]; knownAs: Set<string>; addressTerms: Set<string>; evidence: Map<string,SocialEvidence>;
   }>();
-  const rows=db.prepare(`SELECT * ${currentEventsSql}`).all(chatId) as EventRow[];
+  let selectedIds: string[] | undefined;
+  if (refs) {
+    if (!refs.length) return [];
+    const wanted = new Set(refs.map(normalizeEntityName));
+    const names = db.prepare('SELECT id,holder,subject FROM social_knowledge_events WHERE chat_id=? AND active=1').all(chatId) as Array<{id:string;holder:string;subject:string}>;
+    selectedIds = names.filter(row => wanted.has(normalizeEntityName(`recognition:${row.holder}:${row.subject}`))
+      || wanted.has(normalizeEntityName(`recognition:${row.subject}:${row.holder}`))).map(row => row.id);
+    if (!selectedIds.length) return [];
+  }
+  const rows = selectedIds
+    ? db.prepare(`SELECT * FROM (SELECT * ${currentEventsSql}) WHERE id IN (SELECT value FROM json_each(?))`).all(chatId, JSON.stringify(selectedIds)) as EventRow[]
+    : db.prepare(`SELECT * ${currentEventsSql}`).all(chatId) as EventRow[];
   for (const row of rows) {
     // A scoped reader must filter exact stored names before the general view merges aliases.
     if (pair && !(row.holder === pair[0] && row.subject === pair[1] || row.holder === pair[1] && row.subject === pair[0])) continue;
@@ -153,8 +164,8 @@ export function addressTermAliasGuard(db: RcmDatabase, chatId: string, incoming:
   };
 }
 
-export function listRecordedSocialKnowledge(db: RcmDatabase, chatId: string, pair?: readonly [string, string]): SocialKnowledgeItem[] {
-  return socialKnowledgeView(db, chatId, pair).map(({detailIds,...item}) => ({...item, cognition: detailIds.flatMap(id => {
+export function listRecordedSocialKnowledge(db: RcmDatabase, chatId: string, pair?: readonly [string, string], refs?: readonly string[]): SocialKnowledgeItem[] {
+  return socialKnowledgeView(db, chatId, pair, refs).map(({detailIds,...item}) => ({...item, cognition: detailIds.flatMap(id => {
     const detail = db.prepare(`SELECT d.id,d.text,d.user_edited FROM visible_memory_details d JOIN memories m ON m.id=d.memory_id
       WHERE d.id=? AND d.chat_id=? AND d.active=1 AND m.active=1 AND EXISTS
       (SELECT 1 FROM item_access a WHERE a.chat_id=d.chat_id AND a.item_kind='detail'
@@ -166,8 +177,8 @@ export function listRecordedSocialKnowledge(db: RcmDatabase, chatId: string, pai
 
 /** Direct interaction is mutual; names, cognition and edit protection remain directional.
  * Derive only from recorded items so a reverse view can never sustain its source. */
-export function listSocialKnowledge(db: RcmDatabase, chatId: string): SocialKnowledgeItem[] {
-  const recorded = listRecordedSocialKnowledge(db, chatId);
+export function listSocialKnowledge(db: RcmDatabase, chatId: string, refs?: readonly string[]): SocialKnowledgeItem[] {
+  const recorded = listRecordedSocialKnowledge(db, chatId, undefined, refs);
   const key = (holder: string, subject: string) => JSON.stringify([normalizeEntityName(holder), normalizeEntityName(subject)]);
   const effective = new Map(recorded.map(item => [key(item.holder, item.subject), item]));
   for (const source of recorded) {
@@ -184,7 +195,7 @@ export function listSocialKnowledge(db: RcmDatabase, chatId: string): SocialKnow
       level: "interacted", derived: "mutual_interaction", derivedFrom: source.id,
     });
   }
-  return [...effective.values()];
+  return [...effective.values()].filter(item => !refs || refs.includes(`recognition:${item.holder}:${item.subject}`));
 }
 
 /** User-owned recognition atoms are deliverable only while the current pair

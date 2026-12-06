@@ -13,7 +13,7 @@ import { syncManualCognition } from "./social-knowledge.js";
 import { memoryReferenceHighWater } from "./memory-references.js";
 import { DATABASE_SCHEMA_VERSION, type RcmDatabase } from "./db.js";
 import { migrateMemoryGaps } from './gap-recovery.js';
-import { readSourceTransport, AlbumDocumentSchema, ChatBackupSettingsSchema, type ChatBackupSettings } from "@rcm/shared";
+import { augmentSearchText, readSourceTransport, AlbumDocumentSchema, ChatBackupSettingsSchema, type ChatBackupSettings } from "@rcm/shared";
 import { ALBUM_IMAGE_EXTENSIONS, assertAlbumStorageId, createAlbumPhotoStore, validateAlbumPhoto, validateAlbumThumbnail, type AlbumPhoto, type AlbumPhotoRestoreEntry, type AlbumPhotoStore } from "./album-photos.js";
 import { bindInheritedMemoryGroups, invalidateChangedMemoryGroups } from './memory-grouping.js';
 import { sourceFingerprint } from './source-fingerprint.js';
@@ -138,11 +138,11 @@ function chatTableWhere(db: RcmDatabase, table: string): string {
   if (owner) return `${owner[0]} IN (SELECT id FROM ${owner[1]} WHERE chat_id=?)`;
   // Chat-owned keys, including access edits and pending dialogue identities. Keep restore
   // validation aligned; admin deletion retains reference counters and tombstones.
-  if (table === "server_meta") return "key IN ('retrieval_trace_chat:' || ?, 'memory_bookmarks:' || ?, 'memory_preferences:' || ?, 'view_preferences:' || ?, 'user_deletions:' || ?, 'persona_hint:' || ?, 'ledger_edit_origins:' || ?, 'removed_aliases:' || ?, 'detail_access_edits:' || ?, 'dialogue_access_identity:' || ?, 'quiz_history_boundary:' || ?, 'memory_ref_sequence:' || ?, 'source_coverage_retry:' || ?, 'lineage_revision_clock:' || ?, 'source_coverage_family:' || ?, 'source_coverage_folded:' || ?, 'memory_epoch:' || ?)";
+  if (table === "server_meta") return "key IN ('retrieval_trace_chat:' || ?, 'memory_bookmarks:' || ?, 'memory_preferences:' || ?, 'view_preferences:' || ?, 'calendar_events:' || ?, 'user_deletions:' || ?, 'persona_hint:' || ?, 'ledger_edit_origins:' || ?, 'removed_aliases:' || ?, 'detail_access_edits:' || ?, 'dialogue_access_identity:' || ?, 'quiz_history_boundary:' || ?, 'memory_ref_sequence:' || ?, 'source_coverage_retry:' || ?, 'lineage_revision_clock:' || ?, 'source_coverage_family:' || ?, 'source_coverage_folded:' || ?, 'memory_epoch:' || ?)";
   throw new Error(`Chat backup ownership is not defined: ${table}`);
 }
 
-const chatTableBindings = (table: string, chatId: string): string[] => table === "server_meta" ? Array(17).fill(chatId) : [chatId];
+const chatTableBindings = (table: string, chatId: string): string[] => table === "server_meta" ? Array(18).fill(chatId) : [chatId];
 
 const backupTablePath = (table: string): string => ["albums", "album_photos"].includes(table) ? `${table}.json` : `tables/${table}.jsonl`;
 const albumTables = new Set(["albums", "album_photos", "album_versions"]);
@@ -429,10 +429,19 @@ function rebuildSearch(db: RcmDatabase): void {
   for (const chat of db.prepare("SELECT id FROM chats").all() as Array<{id:string}>) syncManualCognition(db,chat.id);
   db.prepare("DELETE FROM memory_fts").run();
   db.prepare("DELETE FROM memory_detail_fts").run();
-  for (const row of db.prepare("SELECT id FROM memories WHERE active=1").all() as Array<{ id: string }>) refreshMemoryFts(db, row.id);
+  for (const row of db.prepare("SELECT id FROM memories WHERE active=1").all() as Array<{ id: string }>) refreshMemoryFts(db, row.id, { skipDelete: true });
   const insert = db.prepare("INSERT INTO memory_detail_fts(detail_id,chat_id,memory_id,text,participants,locations) VALUES(?,?,?,?,?,?)");
-  for (const row of db.prepare("SELECT id,chat_id,memory_id,text,participants_json,locations_json FROM visible_memory_details WHERE active=1").all() as Array<Record<string, any>>) {
-    insert.run(row.id, row.chat_id, row.memory_id, row.text, JSON.parse(row.participants_json ?? "[]").join(" "), JSON.parse(row.locations_json ?? "[]").join(" "));
+  for (const row of db.prepare(`SELECT d.id,d.chat_id,d.memory_id,d.text,d.participants_json,d.locations_json,c.memory_language
+    FROM visible_memory_details d LEFT JOIN chats c ON c.id=d.chat_id WHERE d.active=1`).all() as Array<Record<string, any>>) {
+    const language = row.memory_language ?? undefined;
+    insert.run(
+      row.id,
+      row.chat_id,
+      row.memory_id,
+      augmentSearchText(row.text, language),
+      augmentSearchText((JSON.parse(row.participants_json ?? "[]") as string[]).join(" "), language),
+      augmentSearchText((JSON.parse(row.locations_json ?? "[]") as string[]).join(" "), language),
+    );
   }
 }
 
@@ -558,7 +567,7 @@ export function restoreChatArchive(db: RcmDatabase, archive: Uint8Array, photoSt
   for (const [table,rows] of Object.entries(tables)) for (const row of rows) {
     const valid=table==="chats" ? row.id===chatId : table==="albums" ? row.source_chat_id===chatId
       : ["album_photos", "album_versions"].includes(table) ? ownedIds("albums", "id").has(row.album_id) : table==="server_meta" ? [
-      `retrieval_trace_chat:${chatId}`, `memory_bookmarks:${chatId}`, `memory_preferences:${chatId}`, `view_preferences:${chatId}`, `user_deletions:${chatId}`, `persona_hint:${chatId}`, ledgerEditOriginsKey(chatId), removedAliasesKey(chatId), detailAccessEditsKey(chatId), dialogueAccessIdentityKey(chatId), `quiz_history_boundary:${chatId}`, `memory_ref_sequence:${chatId}`, `source_coverage_retry:${chatId}`, `source_coverage_family:${chatId}`, `source_coverage_folded:${chatId}`, lineageRevisionKey(chatId), `memory_epoch:${chatId}`,
+      `retrieval_trace_chat:${chatId}`, `memory_bookmarks:${chatId}`, `memory_preferences:${chatId}`, `view_preferences:${chatId}`, `calendar_events:${chatId}`, `user_deletions:${chatId}`, `persona_hint:${chatId}`, ledgerEditOriginsKey(chatId), removedAliasesKey(chatId), detailAccessEditsKey(chatId), dialogueAccessIdentityKey(chatId), `quiz_history_boundary:${chatId}`, `memory_ref_sequence:${chatId}`, `source_coverage_retry:${chatId}`, `source_coverage_family:${chatId}`, `source_coverage_folded:${chatId}`, lineageRevisionKey(chatId), `memory_epoch:${chatId}`,
     ].includes(String(row.key))
       : Object.hasOwn(row,"chat_id") ? row.chat_id===chatId : Object.hasOwn(row,"child_chat_id") ? row.child_chat_id===chatId
       : owners[table]?.[1].has(row[owners[table]![0]]);

@@ -8,6 +8,7 @@ export function exportChatSettings(settings:PluginSettings,id:string,characterId
     characterEnabled:settings.characterEnabled[characterId]??true,
     enabled:settings.chatEnabled[id],catchUpPending:settings.chatCatchUpPending[id],
     profile:settings.profiles[id],
+    statusClock:settings.statusClock[id],
     narrationViewpoint:settings.narrationViewpoint[id],
     lineageSettingsFrom:settings.lineageSettingsFrom[id],
     includeUserMessages:settings.includeUserMessages[id],extractionGroupTurns:settings.extractionGroupTurns[id],
@@ -27,6 +28,7 @@ export function restoreChatSettings(settings:PluginSettings,id:string,input:unkn
   settings.characterEnabled[characterId]=value.characterEnabled??true;
   put(settings.chatEnabled,value.enabled);put(settings.chatCatchUpPending,value.catchUpPending);
   put(settings.profiles,value.profile);
+  put(settings.statusClock,value.statusClock);
   put(settings.narrationViewpoint,value.narrationViewpoint);
   put(settings.lineageSettingsFrom,value.lineageSettingsFrom);
   const scope=serverScopeKey(settings,id);

@@ -1,5 +1,5 @@
 import { ROLEPLAY_ARCHIVE_FRAMING } from "./social-memory-guidance.js";
-import { modelImageRanges } from "./model-text.js";
+import { modelImageRanges, thoughtBlockRanges } from "./model-text.js";
 import { DIALOGUE_SOURCE_FORM_GUIDANCE } from "./dialogue-source-guidance.js";
 import { segmentSentences } from "./sentence-segmentation.js";
 
@@ -168,8 +168,7 @@ function displaySpanInLine(line: string): { start: number; end: number } | undef
 }
 
 export function findAtomicDisplaySpans(content: string): Array<{ start: number; end: number; text: string }> {
-  const hidden = [...content.matchAll(/<thoughts\b[^>]*>[\s\S]*?<\/thoughts\s*>/gi)]
-    .map(match => ({ start: match.index!, end: match.index! + match[0].length }));
+  const hidden = thoughtBlockRanges(content);
   hidden.push(...modelImageRanges(content));
   const spans: Array<{ start: number; end: number; text: string }> = [];
   for (const line of content.matchAll(/[^\r\n]*(?:\r\n|\r|\n|$)/gu)) {
@@ -200,7 +199,7 @@ export function buildSourceUnits(messages: Array<{ id: string; content: string; 
   };
   for (const message of messages) {
     // These are protocol blocks, not a classifier for private narrative thoughts.
-    const hidden = [...message.content.matchAll(/<thoughts\b[^>]*>[\s\S]*?<\/thoughts\s*>/gi)].map(match => ({ start: match.index!, end: match.index! + match[0].length }));
+    const hidden = thoughtBlockRanges(message.content);
     hidden.push(...modelImageRanges(message.content));
     hidden.sort((a, b) => a.start - b.start);
     let cursor = 0;
@@ -288,8 +287,7 @@ export function sourceRangeIsVisible(content: string, start: number, end: number
 }
 
 function sourceExcludedRanges(content: string) {
-  return [...modelImageRanges(content), ...[...content.matchAll(/<thoughts\b[^>]*>[\s\S]*?<\/thoughts\s*>/gi)]
-    .map(match => ({ start: match.index!, end: match.index! + match[0].length }))].sort((a, b) => a.start - b.start);
+  return [...modelImageRanges(content), ...thoughtBlockRanges(content)].sort((a, b) => a.start - b.start);
 }
 
 /** Exact excerpt joins only. Punctuation locates possible joins, never speakers or meaning. */
@@ -688,8 +686,7 @@ export function inspectSourceReferences(draft: unknown, messages: Array<{ id: st
           && typeof evidence.quote === "string" && (evidence.startOffset as number) >= 0
           && (evidence.endOffset as number) > (evidence.startOffset as number)
           && (evidence.endOffset as number) <= source.length
-          && ![...modelImageRanges(source), ...[...source.matchAll(/<thoughts\b[^>]*>[\s\S]*?<\/thoughts\s*>/gi)]
-            .map(match => ({start:match.index!,end:match.index!+match[0].length}))]
+          && ![...modelImageRanges(source), ...thoughtBlockRanges(source)]
             .some(range => range.start < (evidence.endOffset as number) && range.end > (evidence.startOffset as number))
           && source.slice(evidence.startOffset as number, evidence.endOffset as number) === evidence.quote;
         if (!valid) issues.push({ path: `${path}.evidence[${index}]`, blocking, messageId: String(evidence.messageId ?? dialogueMessageId),

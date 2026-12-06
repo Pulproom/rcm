@@ -1,10 +1,56 @@
 import { estimateTokens } from "@rcm/shared";
 import Database from "better-sqlite3";
+import { statSync } from "node:fs";
 import type { RcmDatabase } from "./db.js";
 import { collectStateEvidence, stateEvidenceFingerprintMigration, type StateEvidence } from "./state-evidence.js";
 import { snapshotBeforeMigration } from "./db-snapshot.js";
 import type { StateOutcomeCapture } from "./state-outcomes.js";
 import { stateCorpusVersionQuery } from "./state-corpus-revision.js";
+
+const MAX_CACHED_CHATS = 16;
+const MAX_CACHED_BYTES = 32 * 1024 * 1024;
+const STATE_SEARCH_SCHEMA_VERSION = 2;
+
+interface CachedStateVector {
+  id: string;
+  fingerprint: string;
+  vector: Float32Array;
+  norm: number;
+}
+
+function vectorNorm(vector: Float32Array | readonly number[]): number {
+  let sum = 0;
+  for (let i = 0; i < vector.length; i++) sum += vector[i]! * vector[i]!;
+  return Math.sqrt(sum);
+}
+
+function encodeStateVector(vector: readonly number[]): Buffer {
+  const f32 = Float32Array.from(vector);
+  return Buffer.from(f32.buffer, f32.byteOffset, f32.byteLength);
+}
+
+function decodeStateVector(raw: unknown): Float32Array {
+  if (raw instanceof Uint8Array) {
+    if (raw.byteLength === 0 || raw.byteLength % 4 !== 0) throw new Error("Invalid binary state vector length");
+    const copy = new Uint8Array(raw.byteLength);
+    copy.set(raw);
+    const f32 = new Float32Array(copy.buffer);
+    for (let i = 0; i < f32.length; i++) if (!Number.isFinite(f32[i]!)) throw new Error("Invalid binary state vector value");
+    return f32;
+  }
+  if (typeof raw === "string") {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed) || parsed.length === 0) throw new Error("Invalid JSON state vector");
+    const f32 = new Float32Array(parsed.length);
+    for (let i = 0; i < parsed.length; i++) {
+      const value = Number(parsed[i]);
+      if (!Number.isFinite(value)) throw new Error("Invalid JSON state vector value");
+      f32[i] = value;
+    }
+    return f32;
+  }
+  throw new Error("Unsupported state vector encoding");
+}
 
 /** Request-local collection. Re-read after intervening writes, including writes
  * from another connection; collection itself may backfill legacy access rows.
@@ -33,18 +79,61 @@ export function stateEvidenceReader(db: RcmDatabase, chatId: string, trace?: Sta
 /** Disposable sidecar: it never changes the canonical DB's schema or facts. */
 export class StateSearchIndex {
   private path: string;
+  private cache = new Map<string, { stamp: string; bytes: number; rows: CachedStateVector[] }>();
+  private cachedBytes = 0;
   readonly status = { chatId: "", available: true, canonical: 0, indexed: 0, oversized: 0, lastError: "" };
   constructor(private canonical: RcmDatabase, private model: string) {
     this.path = canonical.name && canonical.name !== ":memory:" ? `${canonical.name}.state-search.db` : ":memory:";
+  }
+  private sidecarStamp(): string | null {
+    if (this.path === ":memory:") return null;
+    const fileToken = (filePath: string, required: boolean): string | null => {
+      try {
+        const st = statSync(filePath);
+        return `${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.ino}`;
+      } catch (error) {
+        if (!required && (error as NodeJS.ErrnoException)?.code === "ENOENT") return "absent";
+        return null;
+      }
+    };
+    const main = fileToken(this.path, true);
+    if (!main) return null;
+    const wal = fileToken(`${this.path}-wal`, false);
+    const shm = fileToken(`${this.path}-shm`, false);
+    if (!wal || !shm) return null;
+    return `${main}|${wal}|${shm}`;
+  }
+  private deleteCachedChat(chatId: string): void {
+    const prior = this.cache.get(chatId);
+    if (!prior) return;
+    this.cachedBytes = Math.max(0, this.cachedBytes - prior.bytes);
+    this.cache.delete(chatId);
+  }
+  private setCachedRows(chatId: string, stamp: string | null, rows: CachedStateVector[]): void {
+    this.deleteCachedChat(chatId);
+    if (!stamp) return;
+    const bytes = rows.reduce((sum, row) => sum + row.vector.byteLength, 0);
+    if (bytes > MAX_CACHED_BYTES) return;
+    this.cache.set(chatId, { stamp, bytes, rows });
+    this.cachedBytes += bytes;
+    while (this.cache.size > MAX_CACHED_CHATS || this.cachedBytes > MAX_CACHED_BYTES) {
+      const oldest = this.cache.keys().next().value;
+      if (oldest === undefined) break;
+      this.deleteCachedChat(oldest);
+    }
   }
   private use<T>(run: (cache: Database.Database) => T): T {
     const cache = new Database(this.path);
     try {
       cache.pragma("journal_mode = WAL");
-      const version = cache.pragma("user_version", { simple: true });
-      if (version !== 1) {
-        if (cache.prepare("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").get()) snapshotBeforeMigration(cache, 1);
-        cache.exec("DROP TABLE IF EXISTS state_vectors; PRAGMA user_version=1");
+      const version = Number(cache.pragma("user_version", { simple: true }));
+      if (version === 1) {
+        // In-place upgrade from v1 JSON text rows to v2 mixed JSON/Float32 BLOB rows.
+        // Older servers check `user_version !== 1` and safely rebuild if rolled back.
+        cache.pragma(`user_version = ${STATE_SEARCH_SCHEMA_VERSION}`);
+      } else if (version !== STATE_SEARCH_SCHEMA_VERSION) {
+        if (cache.prepare("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").get()) snapshotBeforeMigration(cache, STATE_SEARCH_SCHEMA_VERSION);
+        cache.exec(`DROP TABLE IF EXISTS state_vectors; PRAGMA user_version=${STATE_SEARCH_SCHEMA_VERSION}`);
       }
       cache.exec("CREATE TABLE IF NOT EXISTS state_vectors(chat_id TEXT NOT NULL,id TEXT NOT NULL,fingerprint TEXT NOT NULL,model TEXT NOT NULL,vector TEXT NOT NULL,PRIMARY KEY(chat_id,id))");
       cache.exec("CREATE TABLE IF NOT EXISTS state_fingerprint_versions(chat_id TEXT PRIMARY KEY,version INTEGER NOT NULL)");
@@ -53,8 +142,8 @@ export class StateSearchIndex {
   }
   /** Preserve valid vectors across the fingerprint formula change. Failure is
    * disposable-cache work only: unmatched rows follow ordinary reindexing. */
-  private migrateFingerprints(cache: Database.Database, chatId: string): void {
-    if (cache.prepare("SELECT 1 FROM state_fingerprint_versions WHERE chat_id=? AND version=2").get(chatId)) return;
+  private migrateFingerprints(cache: Database.Database, chatId: string): boolean {
+    if (cache.prepare("SELECT 1 FROM state_fingerprint_versions WHERE chat_id=? AND version=2").get(chatId)) return false;
     const mark = () => cache.prepare("INSERT OR REPLACE INTO state_fingerprint_versions VALUES(?,2)").run(chatId);
     try {
       cache.transaction(() => {
@@ -65,15 +154,17 @@ export class StateSearchIndex {
         }
         mark();
       })();
+      return true;
     } catch {
       // Do not retry the expensive legacy scan on every request after failure.
       // If the sidecar itself cannot be written, its existing error path applies.
-      try { mark(); } catch { /* Normal cache reads/reindexing remain available. */ }
+      try { mark(); return true; } catch { /* Normal cache reads/reindexing remain available. */ return false; }
     }
   }
   /** Synchronous cache cleanup after a user deletion; never calls a provider. */
   prune(chatId: string): void {
     if (this.path === ":memory:") return;
+    this.deleteCachedChat(chatId);
     try {
       const valid = new Map(collectStateEvidence(this.canonical, chatId).map(item => [item.id, item.fingerprint]));
       this.use(cache => {
@@ -96,10 +187,22 @@ export class StateSearchIndex {
     const pending = this.use(cache => {
       this.migrateFingerprints(cache, chatId);
       const chats = new Set((this.canonical.prepare("SELECT id FROM chats").all() as {id:string}[]).map(row => row.id));
-      for (const row of cache.prepare("SELECT DISTINCT chat_id FROM state_vectors").all() as {chat_id:string}[]) if (!chats.has(row.chat_id)) cache.prepare("DELETE FROM state_vectors WHERE chat_id=?").run(row.chat_id);
+      for (const row of cache.prepare("SELECT DISTINCT chat_id FROM state_vectors").all() as {chat_id:string}[]) {
+        if (!chats.has(row.chat_id)) {
+          cache.prepare("DELETE FROM state_vectors WHERE chat_id=?").run(row.chat_id);
+          this.deleteCachedChat(row.chat_id);
+        }
+      }
       const stored = new Map((cache.prepare("SELECT id,fingerprint,model FROM state_vectors WHERE chat_id=?").all(chatId) as { id: string; fingerprint: string; model: string }[]).map(row => [row.id, row]));
       const valid = new Set(documents.map(item => item.id));
-      for (const id of stored.keys()) if (!valid.has(id)) cache.prepare("DELETE FROM state_vectors WHERE chat_id=? AND id=?").run(chatId, id);
+      let pruned = false;
+      for (const id of stored.keys()) {
+        if (!valid.has(id)) {
+          cache.prepare("DELETE FROM state_vectors WHERE chat_id=? AND id=?").run(chatId, id);
+          pruned = true;
+        }
+      }
+      if (pruned) this.deleteCachedChat(chatId);
       this.status.canonical = documents.length;
       this.status.indexed = documents.filter(item => stored.get(item.id)?.fingerprint === item.fingerprint && stored.get(item.id)?.model === this.model).length;
       this.status.oversized = documents.filter(item => estimateTokens(item.text) > 4096).length;
@@ -116,10 +219,11 @@ export class StateSearchIndex {
           const vector = vectors[index];
           if (current.get(item.id) !== item.fingerprint || !vector?.length || vector.some(value => !Number.isFinite(value))) return;
           cache.prepare("INSERT INTO state_vectors VALUES(?,?,?,?,?) ON CONFLICT(chat_id,id) DO UPDATE SET fingerprint=excluded.fingerprint,model=excluded.model,vector=excluded.vector")
-            .run(chatId, item.id, item.fingerprint, this.model, JSON.stringify(vector));
+            .run(chatId, item.id, item.fingerprint, this.model, encodeStateVector(vector));
           indexed++;
         });
       })());
+      this.deleteCachedChat(chatId);
     }
     this.status.indexed += indexed;
     return indexed;
@@ -147,32 +251,68 @@ export class StateSearchIndex {
     if (this.path === ":memory:" || queries.length === 0) return scores;
     this.status.chatId = chatId;
     let documents: Map<string, string> | undefined;
-    const stored: Array<{ id: string; vector: number[] }> = [];
+    const stored: CachedStateVector[] = [];
     try {
       const corpus = typeof evidence === "function" ? evidence() : evidence ?? collectStateEvidence(this.canonical, chatId);
       documents = new Map(corpus.map(item => [item.id, item.fingerprint]));
       const fingerprints = documents;
-      this.use(cache => {
-        this.migrateFingerprints(cache, chatId);
-        for (const row of cache.prepare("SELECT id,fingerprint,vector FROM state_vectors WHERE chat_id=? AND model=?").iterate(chatId, this.model) as Iterable<{id:string;fingerprint:string;vector:string}>) {
-          if (fingerprints.get(row.id) !== row.fingerprint) continue;
-          stored.push({ id: row.id, vector: JSON.parse(row.vector) as number[] });
+      const beforeStamp = this.sidecarStamp();
+      const cached = beforeStamp ? this.cache.get(chatId) : undefined;
+      let rows: CachedStateVector[];
+      if (cached && cached.stamp === beforeStamp) {
+        // Refresh LRU position on hit.
+        this.cache.delete(chatId);
+        this.cache.set(chatId, cached);
+        rows = cached.rows;
+      } else {
+        rows = [];
+        let malformedError: unknown;
+        let wroteDuringLoad = false;
+        this.use(cache => {
+          wroteDuringLoad = this.migrateFingerprints(cache, chatId);
+          for (const row of cache.prepare("SELECT id,fingerprint,vector FROM state_vectors WHERE chat_id=? AND model=?").iterate(chatId, this.model) as Iterable<{ id: string; fingerprint: string; vector: unknown }>) {
+            let vector: Float32Array;
+            try { vector = decodeStateVector(row.vector); }
+            catch (error) {
+              if (fingerprints.get(row.id) === row.fingerprint) { malformedError = error; break; }
+              continue;
+            }
+            rows.push({ id: row.id, fingerprint: row.fingerprint, vector, norm: vectorNorm(vector) });
+          }
+        });
+        if (malformedError) {
+          this.deleteCachedChat(chatId);
+          for (const row of rows) if (fingerprints.get(row.id) === row.fingerprint) stored.push(row);
+          throw malformedError;
         }
-      });
+        const afterStamp = this.sidecarStamp();
+        // Only cache when the sidecar did not change under an unrelated concurrent writer during load.
+        if (afterStamp && (beforeStamp === afterStamp || beforeStamp === null || wroteDuringLoad)) {
+          this.setCachedRows(chatId, afterStamp, rows);
+        } else {
+          this.deleteCachedChat(chatId);
+        }
+      }
+      for (const row of rows) {
+        if (fingerprints.get(row.id) === row.fingerprint) stored.push(row);
+      }
       this.status.available = true; this.status.lastError = "";
     } catch (error) {
       // State collection/cache failures leave primary vector retrieval usable.
       // Keep the valid prefix on a corrupt disposable cache, as single search did.
+      this.deleteCachedChat(chatId);
       this.status.available = false;
       this.status.lastError = error instanceof Error ? error.message : String(error);
     }
     queries.forEach((query, index) => {
       try {
-        for (const { id, vector } of stored) {
-          if (vector.length !== query.length) continue;
-          let dot = 0, a = 0, b = 0;
-          for (let i = 0; i < vector.length; i++) { dot += vector[i]! * query[i]!; a += vector[i]! ** 2; b += query[i]! ** 2; }
-          if (a && b) scores[index]!.set(id, dot / Math.sqrt(a * b));
+        const queryNorm = vectorNorm(query);
+        if (!queryNorm) return;
+        for (const { id, vector, norm } of stored) {
+          if (vector.length !== query.length || !norm) continue;
+          let dot = 0;
+          for (let i = 0; i < vector.length; i++) dot += vector[i]! * query[i]!;
+          scores[index]!.set(id, dot / (norm * queryNorm));
         }
       } catch (error) {
         this.status.available = false;

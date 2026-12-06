@@ -30,7 +30,7 @@ export function recognitionOnlyMemorySql(alias = 'm'): string {
 
 /** Cognition belongs to the state ledger, not recalled scenes.
  * Grouping is presentation-only; its original memories remain candidates. */
-export function searchableMemoryParentSql(alias: 'memories' | 'm' | 'memory' = 'memories'): string {
+export function searchableMemoryParentSql(alias: 'memories' | 'm' | 'memory' | 'detail_parent' = 'memories'): string {
   return `(NOT ${recognitionOnlyMemorySql(alias)} AND (${alias}.capsule_parent_id IS NULL OR ${alias}.capsule_parent_id IN
     (SELECT memory_id FROM episodes WHERE resolution='group' AND status='capsuled')))`;
 }

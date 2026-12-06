@@ -1,14 +1,8 @@
 import type { ServerClient } from "../api-client.js";
 import type { DashboardData } from "../dashboard.js";
 
-export function reconciliationTarget(
-  review: { candidates: Array<{ id: string; value?: Record<string, unknown> }>; decision?: { targetIds?: unknown; targetId?: unknown } },
-) {
-  const decision = review.decision;
-  const ids = decision?.targetIds ?? (typeof decision?.targetId === "string" ? [decision.targetId] : []);
-  if (!Array.isArray(ids) || ids.length !== 1 || typeof ids[0] !== "string") return undefined;
-  return review.candidates.find(candidate => candidate.id === ids[0]);
-}
+import { reconciliationTarget } from "@rcm/shared";
+export { reconciliationTarget } from "@rcm/shared";
 
 export type AttentionFilter = "all" | "duplicate" | "conflict" | "audit" | "small";
 export type AttentionViewState = { selectedId: string; query: string; filter: AttentionFilter; mobileDetail: boolean };

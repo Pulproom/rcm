@@ -84,7 +84,7 @@ export function collectAlbumMaterials(db: RcmDatabase, chatId: string, options: 
     }
     type Dialogue = { id: string; memory_id: string; message_id: string; speaker: string; text: string; created_at: number };
     const dialogues = new Map<string, Dialogue[]>();
-    for (const row of db.prepare("SELECT id,memory_id,message_id,speaker,text,created_at FROM memory_dialogues WHERE chat_id=? ORDER BY memory_id,ordinal,id").all(chatId) as Dialogue[]) {
+    for (const row of db.prepare("SELECT id,memory_id,message_id,speaker,text,created_at FROM memory_dialogues WHERE chat_id=? AND user_hidden=0 ORDER BY memory_id,ordinal,id").all(chatId) as Dialogue[]) {
       const rows = dialogues.get(row.memory_id) ?? []; rows.push(row); dialogues.set(row.memory_id, rows);
     }
     const wanted = new Set<string>();
@@ -235,18 +235,21 @@ export function collectAlbumMaterials(db: RcmDatabase, chatId: string, options: 
     }
     // Source ordinals locate scenes; no prose classification.
     const orderedScenes = [...rows].sort((x, y) => (x.source_ordinal ?? 0) - (y.source_ordinal ?? 0));
-    const eventRows = db.prepare(`SELECT e.*,m.title AS source_title,COALESCE(m.story_time_normalized,m.story_time,'') AS source_date FROM relationship_events e LEFT JOIN memories m ON m.id=e.source_memory_id AND m.chat_id=e.chat_id
+    const eventRows = db.prepare(`SELECT e.*,m.capsule_parent_id,
+      (SELECT MIN(msg.ordinal) FROM evidence_spans s JOIN messages msg USING(chat_id,message_id) WHERE s.memory_id=m.id AND m.capsule_parent_id IS NOT NULL) leaf_ordinal,
+      m.title AS source_title,COALESCE(m.story_time_normalized,m.story_time,'') AS source_date FROM relationship_events e LEFT JOIN memories m ON m.id=e.source_memory_id AND m.chat_id=e.chat_id
       WHERE e.chat_id=? AND ${pairSql} AND e.active=1 AND e.user_hidden=0 AND (e.source_memory_id IS NULL OR m.active=1)
-      ORDER BY e.source_start_ordinal,e.id`).all(...pairArgs) as Array<{ id: string; from_entity: string; to_entity: string; changes_json: string; reason: string; source_memory_id: string | null; source_start_ordinal: number | null; source_title: string | null; source_date: string; created_at: number }>;
+      ORDER BY e.source_start_ordinal,e.id`).all(...pairArgs) as Array<{ id: string; from_entity: string; to_entity: string; changes_json: string; reason: string; source_memory_id: string | null; source_start_ordinal: number | null; capsule_parent_id: string|null; leaf_ordinal:number|null; source_title: string | null; source_date: string; created_at: number }>;
     const bondEvents = eventRows.flatMap(row => {
-      const source = memories.find(m => m.id === row.source_memory_id);
-      const ordinal = row.source_start_ordinal ?? source?.source_ordinal ?? 0;
-      const scene = orderedScenes.find(m => m.id === row.source_memory_id) ?? [...orderedScenes].reverse().find(m => (m.source_ordinal ?? 0) <= ordinal);
+      const anchor = row.capsule_parent_id ?? row.source_memory_id;
+      const source = memories.find(m => m.id === anchor);
+      const ordinal = row.source_start_ordinal ?? row.leaf_ordinal ?? source?.source_ordinal ?? 0;
+      const scene = orderedScenes.find(m => m.id === anchor) ?? [...orderedScenes].reverse().find(m => (m.source_ordinal ?? 0) <= ordinal);
       const entry = item("bond", "relationship-event", row.id, { title: row.source_title ?? "", summary: row.reason, date: row.source_date || scene?.story_time_normalized || scene?.story_time || "" });
       translatedField(entry, "summary", "relationship-event", `relationship-event:${row.id}:reason`);
       if (row.source_memory_id) translatedField(entry, "title", "memory-title", `${row.source_memory_id}:title`);
       const parsed = AlbumBondEventSchema.safeParse({ id: row.id, from: row.from_entity, to: row.to_entity, reason: row.reason,
-        sourceMemoryId: row.source_memory_id ?? undefined, sourceOrdinal: ordinal, scene: Math.max(1, orderedScenes.findIndex(m => m.id === scene?.id) + 1), changes: JSON.parse(row.changes_json) });
+        sourceMemoryId: anchor ?? undefined, sourceOrdinal: ordinal, scene: Math.max(1, orderedScenes.findIndex(m => m.id === scene?.id) + 1), changes: JSON.parse(row.changes_json) });
       return parsed.success ? [{ event: parsed.data, entry, originalTitle: row.source_title }] : [];
     });
     const projections = db.prepare(`SELECT from_entity,to_entity,axes_json,active_tensions_json FROM relationship_projections WHERE chat_id=? AND ${pairSql}`).all(...pairArgs) as Array<{ from_entity: string; to_entity: string; axes_json: string; active_tensions_json: string }>;
