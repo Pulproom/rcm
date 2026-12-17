@@ -15,7 +15,8 @@ import { materializeInitialRelationshipProjections } from "./initial-calibration
 import { calendarEventsKey } from "./calendar-events.js";
 import { memoryBookmarksKey, memoryPreferencesKey } from "./memory-bookmarks.js";
 import { readPersonaName, viewPreferencesKey, writePersonaHint } from "./view-preferences.js";
-import { removedAliasesKey, userDeletionsKey, ledgerEditOriginsKey } from "./user-deletions.js";
+import { userDeletionsKey, ledgerEditOriginsKey } from "./user-deletions.js";
+import { removedAliasesKey } from "./entities.js";
 import { dialogueAccessIdentityKey, detailAccessEditsKey } from "./item-access.js";
 import { chatPacketBudgetKey } from "./story-spine.js";
 import { narrationViewpointKey } from "./perspectives.js";

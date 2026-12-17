@@ -1,3 +1,4 @@
+import { personLabels } from "./film/names.js";
 import { memoryLocationTranslationRecords } from "../translation.js";
 import { chartPersonColors } from "./person-colors.js";
 import type { DashboardData } from "../dashboard.js";
@@ -38,6 +39,7 @@ const changesOf = (series: readonly Record<FlowAxis, AxisFlow>[], axis?: FlowAxi
 export function renderFlowReadout(data: DashboardData, names: readonly [string, string], axis: FlowAxis, scene: number | undefined, copy: Copy): string {
   if (scene === undefined) return '<p class="duet-hint">그래프를 누르거나 밀어 봐 주세요. 그 장면에서 두 사람의 마음이 어떻게 바뀌었는지 보여줘요.</p>';
   const { series, range, numbers } = pairFlows(data, ...names);
+  const displayNames = names.map(personLabels(data.entities ?? []));
   // That scene's own changes; when it has none, the nearest change within two scenes, so a near miss still answers.
   const all = changesOf(series, axis);
   let changes = all.filter(({ point }) => point.scene === scene);
@@ -47,7 +49,7 @@ export function renderFlowReadout(data: DashboardData, names: readonly [string, 
   }
   changes.sort((a, b) => a.person - b.person);
   const memoryId = [...numbers].find(([, number]) => number === scene)?.[0];
-  return `<div class="duet-readout__head"><b>S#${scene}</b>${memoryId ? btn("장면 열기 ›", { kind: "quiet", action: "open-timeline-memory", data: { memoryId }, hit: true }) : ""}</div>${changes.length ? `<ul>${changes.map(({ point, person }) => `<li class="duet-person-${person}"><span>S#${point.scene} · <b>${esc(names[person])}</b> <i>${sign(point.delta)}</i></span><span>${reason(point, copy)}</span></li>`).join("")}</ul>` : '<p class="duet-hint">이 장면에는 기록된 마음의 변화가 없어요.</p>'}`;
+  return `<div class="duet-readout__head"><b>S#${scene}</b>${memoryId ? btn("장면 열기 ›", { kind: "quiet", action: "open-timeline-memory", data: { memoryId }, hit: true }) : ""}</div>${changes.length ? `<ul>${changes.map(({ point, person }) => `<li class="duet-person-${person}"><span>S#${point.scene} · <b>${esc(displayNames[person])}</b> <i>${sign(point.delta)}</i></span><span>${reason(point, copy)}</span></li>`).join("")}</ul>` : '<p class="duet-hint">이 장면에는 기록된 마음의 변화가 없어요.</p>'}`;
 }
 
 const drawnFlows = new Set<string>();
@@ -78,6 +80,7 @@ function chartPins(data: DashboardData, meta: RelationshipFlowMeta, names: reado
 
 export function renderRelationshipFlow(data: DashboardData, directions: readonly Direction[], options: PairDetailRenderOptions, meta: RelationshipFlowMeta): string {
   const names: [string, string] = [directions[0]![0], directions[0]![1]];
+  const displayNames = names.map(personLabels(data.entities ?? []));
   const levelOf = (from: string, axis: FlowAxis) => options.axisValue(directions.find(direction => direction[0] === from)?.[2], axis).level;
   const { series, range, numbers } = pairFlows(data, ...names, levelOf);
   const all = changesOf(series);
@@ -93,9 +96,9 @@ export function renderRelationshipFlow(data: DashboardData, directions: readonly
   const flows = series.map(flows => flows[axis]);
   const top = ladderTop(axis), scale = ladderScale(top);
   const scene = options.flowView?.scene === undefined ? undefined : Math.max(range[0], Math.min(range[1], options.flowView.scene));
-  const colors = chartPersonColors(...names);
+  const colors = chartPersonColors(displayNames[0]!, displayNames[1]!);
   const style = colors.map((color, index) => `--flow-${index === 0 ? "a" : "b"}-h:${r(color.h)};--flow-${index === 0 ? "a" : "b"}-s:${r(color.s)}%;--flow-${index === 0 ? "a" : "b"}-l:${r(color.l)}%`).join(";");
-  const header = `<header class="duet-head"><div class="duet-avatars pair-avs">${avatar(names[0])}${avatar(names[1])}</div><div><p class="duet-credit">${esc(names.join(" & "))}</p><h3>두 사람의 마음</h3><p class="duet-meta">함께한 ${meta.scenes}장면${meta.days === null ? "" : ` · 처음 만난 지 D+${meta.days}`}</p></div></header>`;
+  const header = `<header class="duet-head"><div class="duet-avatars pair-avs">${avatar(displayNames[0]!)}${avatar(displayNames[1]!)}</div><div><p class="duet-credit">${esc(displayNames.join(" & "))}</p><h3>두 사람의 마음</h3><p class="duet-meta">함께한 ${meta.scenes}장면${meta.days === null ? "" : ` · 처음 만난 지 D+${meta.days}`}</p></div></header>`;
   const pins = chartPins(data, meta, names, numbers, options.copy);
   const pinLayout = flowPinLabels(pins, range, 240);
   const pinHtml = pins.map((pin, index) => `<span class="duet-pin" data-pin-scene="${pin.scene}" style="left:${r(pinLayout[index]!.left)}%"><i>${icon("heart")}</i><span class="duet-pin__label is-${pinLayout[index]!.anchor}"${pinLayout[index]!.showLabel ? "" : " hidden"}>${pin.label}</span></span>`).join("");
@@ -122,8 +125,8 @@ export function renderRelationshipFlow(data: DashboardData, directions: readonly
   // Draw the lines in once per pair and axis; scrubbing and other re-renders must not replay it.
   const drawKey = `${names.join("|")}|${axis}`, fresh = !drawnFlows.has(drawKey);
   drawnFlows.add(drawKey);
-  const chart = `<div class="duet-chart${fresh ? " is-drawing" : ""}" role="img" tabindex="0" data-action="pair-flow-scrub" data-axis="${axis}" data-from="${esc(names[0])}" data-to="${esc(names[1])}" data-first="${range[0]}" data-last="${range[1]}" data-scene="${scene ?? ""}" data-top="${top}" data-curves="${esc(JSON.stringify(flows.map(flow => ({ start: flow.start, points: flow.points.map(({ scene, value }) => ({ scene, value })) }))))}" aria-label="${esc(names.join("와 "))}의 ${labels[axis]} 흐름, S#${range[0]}부터 S#${range[1]}까지. ${names.map((name, person) => `${esc(name)} ${esc(options.levelLabels[levels[person]!] ?? levels[person])}`).join(", ")}. 좌우 화살표로 장면을 고를 수 있어요."><div class="duet-plot"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="duet-grid" d="${rungs}"/><path class="duet-floor" d="M0,${r(flowY(0, scale))} H100"/>${paths}<path class="duet-baseline" d="M0,100 H100"/></svg>${pins.map(pin => `<i class="duet-pin-rule" style="left:${r(xOf(pin.scene, range))}%"></i>`).join("")}${edges}${dots}${endWords}${syncHtml}${turnHtml}${cursor}</div><div class="duet-pins" aria-hidden="true">${pinHtml}</div><div class="duet-ruler" aria-hidden="true"><span>S#${range[0]}</span><span>S#${Math.round((range[0] + range[1]) / 2)}</span><span>S#${range[1]}</span></div></div>`;
-  const legend = `<div class="duet-legend">${names.map((name, person) => `<span class="duet-person-${person}"><i></i>${esc(name)}의 마음</span>`).join("")}</div>`;
+  const chart = `<div class="duet-chart${fresh ? " is-drawing" : ""}" role="img" tabindex="0" data-action="pair-flow-scrub" data-axis="${axis}" data-from="${esc(names[0])}" data-to="${esc(names[1])}" data-first="${range[0]}" data-last="${range[1]}" data-scene="${scene ?? ""}" data-top="${top}" data-curves="${esc(JSON.stringify(flows.map(flow => ({ start: flow.start, points: flow.points.map(({ scene, value }) => ({ scene, value })) }))))}" aria-label="${esc(displayNames.join("와 "))}의 ${labels[axis]} 흐름, S#${range[0]}부터 S#${range[1]}까지. ${displayNames.map((name, person) => `${esc(name)} ${esc(options.levelLabels[levels[person]!] ?? levels[person])}`).join(", ")}. 좌우 화살표로 장면을 고를 수 있어요."><div class="duet-plot"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="duet-grid" d="${rungs}"/><path class="duet-floor" d="M0,${r(flowY(0, scale))} H100"/>${paths}<path class="duet-baseline" d="M0,100 H100"/></svg>${pins.map(pin => `<i class="duet-pin-rule" style="left:${r(xOf(pin.scene, range))}%"></i>`).join("")}${edges}${dots}${endWords}${syncHtml}${turnHtml}${cursor}</div><div class="duet-pins" aria-hidden="true">${pinHtml}</div><div class="duet-ruler" aria-hidden="true"><span>S#${range[0]}</span><span>S#${Math.round((range[0] + range[1]) / 2)}</span><span>S#${range[1]}</span></div></div>`;
+  const legend = `<div class="duet-legend">${displayNames.map((name, person) => `<span class="duet-person-${person}"><i></i>${esc(name)}의 마음</span>`).join("")}</div>`;
   // Only the axis being looked at speaks up when it is quiet; the chips already mark the others as 조용함.
   const quietLines: Record<FlowAxis, string> = {
     affection: "아직 마음이 움직인 장면이 없어요.", trust: "아직 믿음이 오간 장면이 없어요.", intimacy: "아직 가까워진 장면이 없어요.",
@@ -131,7 +134,7 @@ export function renderRelationshipFlow(data: DashboardData, directions: readonly
   };
   const quiet = hasEvents(axis) ? "" : `<p>${quietLines[axis]}</p>`;
   const recent = changesOf(series, axis).sort((a, b) => b.point.scene - a.point.scene || a.person - b.person).slice(0, 3);
-  const recentHtml = `<section class="duet-recent"><h4>최근 변화</h4><ul>${recent.map(({ point, person }) => `<li><button type="button" class="duet-person-${person}" data-action="open-timeline-memory" data-memory-id="${esc(point.memoryId)}"><span class="duet-scene">S#${point.scene}</span><span><b>${esc(names[person])}</b> · ${reason(point, options.copy)}</span><i class="duet-trend${point.delta > 0 ? " is-up" : point.delta < 0 ? " is-down" : ""}">${sign(point.delta)}</i></button></li>`).join("")}</ul>${recent.length ? "" : '<p class="duet-hint">아직 기록된 마음의 변화가 없어요.</p>'}</section>`;
+  const recentHtml = `<section class="duet-recent"><h4>최근 변화</h4><ul>${recent.map(({ point, person }) => `<li><button type="button" class="duet-person-${person}" data-action="open-timeline-memory" data-memory-id="${esc(point.memoryId)}"><span class="duet-scene">S#${point.scene}</span><span><b>${esc(displayNames[person])}</b> · ${reason(point, options.copy)}</span><i class="duet-trend${point.delta > 0 ? " is-up" : point.delta < 0 ? " is-down" : ""}">${sign(point.delta)}</i></button></li>`).join("")}</ul>${recent.length ? "" : '<p class="duet-hint">아직 기록된 마음의 변화가 없어요.</p>'}</section>`;
   const memoryHtml = memoryChange ? (() => {
     const { point, person } = memoryChange;
     const memory = (data.memories ?? []).find(item => item.id === point.memoryId);
@@ -140,7 +143,7 @@ export function renderRelationshipFlow(data: DashboardData, directions: readonly
     const location = memoryLocationTranslationRecords(memory)[0];
     const place = location ? options.copy(location.text, location.itemId) : "장소 미상";
     const slug = `추억 · S#${point.scene} · ${place}`;
-    return `<figure class="duet-memory"><figcaption>${slug}</figcaption><blockquote>${dialogue ? options.copy(String(dialogue.text), `${point.memoryId}:dialogue:${index}`) : reason(point, options.copy)}</blockquote><p>— ${esc(dialogue?.speaker ?? names[person])}${dialogue ? ` · ${reason(point, options.copy)}` : ""}</p>${btn("장면 열기 ›", { kind: "quiet", action: "open-timeline-memory", data: { memoryId: point.memoryId }, hit: true })}</figure>`;
+    return `<figure class="duet-memory"><figcaption>${slug}</figcaption><blockquote>${dialogue ? options.copy(String(dialogue.text), `${point.memoryId}:dialogue:${index}`) : reason(point, options.copy)}</blockquote><p>— ${esc(dialogue?.speaker ?? displayNames[person])}${dialogue ? ` · ${reason(point, options.copy)}` : ""}</p>${btn("장면 열기 ›", { kind: "quiet", action: "open-timeline-memory", data: { memoryId: point.memoryId }, hit: true })}</figure>`;
   })() : "";
   return `<div class="duet" style="${style}">${header}<div class="duet-chips" role="group" aria-label="마음의 축" data-preserve-scroll="duet-chips:${esc(names.join("|"))}" data-drag-scroll>${chips}</div><div class="duet-layout"><div class="duet-primary"><section class="duet-panel">${legend}${chart}<div class="duet-readout" data-flow-readout aria-live="polite">${renderFlowReadout(data, names, axis, scene, options.copy)}</div></section>${quiet ? `<div class="duet-quiet">${quiet}</div>` : ""}</div><aside class="duet-aside">${memoryHtml}${recentHtml}</aside></div></div>`;
 }

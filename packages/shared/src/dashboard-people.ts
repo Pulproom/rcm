@@ -1,5 +1,22 @@
 import type {DashboardModel} from "./dashboard-model.js";
-import {classifyEntityType} from "./index.js";
+import { classifyEntityType } from "./entity-identity.js";
+import { normalizeName } from "./dashboard-pairs.js";
+
+/** A host persona can use a new profile name while ledger keys stay unchanged. */
+export function matchPersonaEntity(
+  personaName: string | undefined,
+  entities: readonly { name: string; displayName?: string; aliases?: string[] }[],
+  override: string | null,
+): string | null {
+  if (override !== null) return override;
+  const target = normalizeName(personaName);
+  if (!target) return null;
+  return entities.find(entity => normalizeName(entity.name) === target)?.name
+    ?? entities.find(entity => normalizeName(entity.displayName) === target)?.name
+    ?? entities.find(entity => entity.aliases?.some(alias => normalizeName(alias) === target))?.name
+    ?? null;
+}
+
 export function dashboardPersonNames(data:DashboardModel,selectedId?:string):Set<string> {
   const normalize=(value:unknown)=>String(value ?? '').normalize('NFKC').trim().toLocaleLowerCase();
   const people=dashboardPeople(data),persona=normalize(data.personaEntity);

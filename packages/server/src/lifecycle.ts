@@ -8,11 +8,11 @@ import { resetProgress } from "./pair-progress.js";
 import { staticMetadata } from "./setup-storage.js";
 import { reopenSeedsBySource } from "./story-seeds.js";
 import { syncManualCognition } from "./social-knowledge.js";
-import { UNCORRECTED_SQL, invalidateAutomaticTransitions, rebaseCorrectionsAfterTailRollback } from "./user-corrections.js";
+import { invalidateAutomaticTransitions, rebaseCorrectionsAfterTailRollback } from "./user-corrections.js";
+import { UNCORRECTED_SQL } from "./user-correction-sql.js";
 import { createHash, randomUUID } from "node:crypto";
 import { canonicalizeSourceText, defaultCanonicalizationPolicy, isImageOnlySourceChange, type ChatMessageSnapshot, type MessageLifecycle, type TurnPrepareRequest } from "@rcm/shared";
 import type { RcmDatabase } from "./db.js";
-import { now } from "./db.js";
 import { applyHostVisibilityProjection } from "./host-visibility.js";
 import { invalidateSocialKnowledgeEvidence } from "./social-knowledge.js";
 import { queueRelationshipProjection } from "./relationship-projections.js";
@@ -55,7 +55,7 @@ function invalidateDerived(
   invalidatedMessages?: Set<string>,
   invalidatedSupports: Set<string> = new Set(),
 ): void {
-  const timestamp = now();
+  const timestamp = Date.now();
   const recordSupports = (kind: string, rows: Array<{ id: string }>): void => {
     rows.forEach(row => invalidatedSupports.add(`${kind}:${row.id}`));
   };
@@ -176,7 +176,7 @@ function invalidateDerived(
   db.prepare(`UPDATE promises SET status='invalidated',updated_revision=? WHERE ${UNCORRECTED_SQL} AND source_memory_id IN (${placeholders})`).run(revision, ...ids);
   promiseIds.forEach(id => invalidatedSupports.add(`promises:${id}`));
   for (const promise of invalidatedPromises) db.prepare(`INSERT INTO promise_events(id,chat_id,promise_id,promise_key,promisor,promisee,content,status,source_memory_id,source_ordinal,created_revision,created_at) VALUES(?,?,?,?,?,?,?,'invalidated',?,?,?,?)`).run(
-    randomUUID(), chatId, promise.id, promise.promise_key, promise.promisor, promise.promisee, promise.content, promise.source_memory_id, sourceOrdinal, revision, now(),
+    randomUUID(), chatId, promise.id, promise.promise_key, promise.promisor, promise.promisee, promise.content, promise.source_memory_id, sourceOrdinal, revision, Date.now(),
   );
   db.prepare(`UPDATE physical_intimacy_milestones SET active=0 WHERE manual_override=0 AND source_memory_id IN (${placeholders})`).run(...ids);
   const qualitativePairs = db.prepare(`SELECT DISTINCT from_entity,to_entity FROM relationship_events WHERE source_memory_id IN (${placeholders})`).all(...ids) as Array<{ from_entity: string; to_entity: string }>;
@@ -186,11 +186,11 @@ function invalidateDerived(
   db.prepare(`
     INSERT INTO conflicts(id,chat_id,kind,existing_json,incoming_json,status,created_revision,created_at)
     VALUES(?,?,?,?,?,'pending',?,?)
-  `).run(randomUUID(), chatId, "source_revision", JSON.stringify({ messageId, memoryIds: ids }), JSON.stringify({ reason }), revision, now());
+  `).run(randomUUID(), chatId, "source_revision", JSON.stringify({ messageId, memoryIds: ids }), JSON.stringify({ reason }), revision, Date.now());
 }
 
 function staleSourceWork(db: RcmDatabase, chatId: string, messageId: string, reason: string, cancelQueued = false): void {
-  const timestamp = now();
+  const timestamp = Date.now();
   const blocks = db.prepare(`SELECT id FROM embedding_blocks WHERE chat_id=?
     AND EXISTS(SELECT 1 FROM json_each(message_ids_json) WHERE value=?)`).all(chatId, messageId) as Array<{ id: string }>;
   for (const block of blocks) {
@@ -264,13 +264,13 @@ function classifyMissing(
   retainedOldOrdinals: number[],
   previousLifecycle: MessageLifecycle,
 ): { lifecycle: MessageLifecycle; purgeAfter: number | null } {
-  if (previousLifecycle === "pending") return { lifecycle: "superseded", purgeAfter: now() + 7 * DAY };
-  if (retainedOldOrdinals.length === 0) return { lifecycle: "branch_truncated", purgeAfter: now() + 30 * DAY };
+  if (previousLifecycle === "pending") return { lifecycle: "superseded", purgeAfter: Date.now() + 7 * DAY };
+  if (retainedOldOrdinals.length === 0) return { lifecycle: "branch_truncated", purgeAfter: Date.now() + 30 * DAY };
   const min = Math.min(...retainedOldOrdinals);
   const max = Math.max(...retainedOldOrdinals);
   if (oldOrdinal < min) return { lifecycle: "client_pruned", purgeAfter: null };
-  if (oldOrdinal > max) return { lifecycle: "branch_truncated", purgeAfter: now() + 30 * DAY };
-  return { lifecycle: "deleted", purgeAfter: now() + 30 * DAY };
+  if (oldOrdinal > max) return { lifecycle: "branch_truncated", purgeAfter: Date.now() + 30 * DAY };
+  return { lifecycle: "deleted", purgeAfter: Date.now() + 30 * DAY };
 }
 
 /** Host title metadata does not change source revisions or schedule work. */
@@ -292,7 +292,7 @@ export function syncSnapshot(db: RcmDatabase, request: TurnPrepareRequest, mutat
     // locked. Use the ordinary invalidation path below, then retire a changed
     // phase-1 shadow in this same transaction before it can ever be promoted.
     const upgrade = chatUpgradeLock(db,request.chatId);
-    const timestamp = now();
+    const timestamp = Date.now();
     const existingChat = db.prepare("SELECT revision,static_hash,static_json,ingestion_state,memory_language,pending_memory_language,completed_turn_count FROM chats WHERE id = ?").get(request.chatId) as
       | { revision: number; static_hash: string | null; static_json: string | null; ingestion_state: string; memory_language: string; pending_memory_language: string | null; completed_turn_count: number }
       | undefined;
@@ -717,7 +717,7 @@ export function recanonicalizeSourceLedger(db: RcmDatabase, chatId: string): num
     for (const message of messages) {
       const canonical = canonicalizeSourceText(message.content, policy);
       const canonicalHash = sha256(`${message.role}\0${canonical}`);
-      changed += updateMessage.run(canonical, canonicalHash, now(), chatId, message.message_id).changes;
+      changed += updateMessage.run(canonical, canonicalHash, Date.now(), chatId, message.message_id).changes;
     }
     for (const revision of revisionRows.all(chatId) as Array<{ message_id: string; content: string; content_hash: string }>) {
       const role = roles.get(revision.message_id);
@@ -730,7 +730,7 @@ export function recanonicalizeSourceLedger(db: RcmDatabase, chatId: string): num
 }
 
 export function purgeExpiredContent(db: RcmDatabase): number {
-  const timestamp = now();
+  const timestamp = Date.now();
   return db.transaction(() => {
     const revisions = db.prepare(`
       UPDATE message_revisions SET content=NULL,canonical_content=NULL
@@ -758,12 +758,12 @@ export function hardDeleteMessage(db: RcmDatabase, chatId: string, messageId: st
     db.prepare(`
       UPDATE message_revisions SET content=NULL,canonical_content=NULL,lifecycle='hard_deleted',purge_after=?
       WHERE chat_id=? AND message_id=?
-    `).run(now(), chatId, messageId);
+    `).run(Date.now(), chatId, messageId);
     db.prepare(`
       UPDATE messages SET content=NULL,canonical_content=NULL,lifecycle='hard_deleted',visible=0,extraction_state='blocked',updated_at=?
       WHERE chat_id=? AND message_id=?
-    `).run(now(), chatId, messageId);
-    db.prepare("UPDATE chats SET revision=revision+1,updated_at=? WHERE id=?").run(now(), chatId);
+    `).run(Date.now(), chatId, messageId);
+    db.prepare("UPDATE chats SET revision=revision+1,updated_at=? WHERE id=?").run(Date.now(), chatId);
     syncManualCognition(db,chatId,invalidatedSupports);
     invalidateStorySupports(db,chatId,invalidatedSupports);
     return true;

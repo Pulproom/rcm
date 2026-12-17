@@ -1,25 +1,21 @@
 import {
   addDaysToIsoDate,
-  birthdayPeople,
-  buildAnniversaries,
-  calculateOccasions,
   daysInCalendarMonth,
   eventOccurrenceInMonth,
   extractDatedScheduleFromText,
   formatIsoDate,
   isFutureAssertionSchedule,
-  isPersonEntityType,
   isoDateDiffDays,
-  latestStoryTime,
   storyNowTime,
-  occasionOffsetLabel,
   parseIsoDate,
   storyTimeToIsoDate,
   upcomingCalendarEvents,
   weekdayOfIsoDate,
   type CalendarEvent,
   type CalendarRecurrence,
-} from "./index.js";
+} from "./calendar.js";
+import { birthdayPeople, buildAnniversaries, calculateOccasions, latestStoryTime, occasionOffsetLabel } from "./occasions.js";
+import { isPersonEntityType } from "./entity-identity.js";
 import type { DashboardModel as DashboardData } from "./dashboard-model.js";
 type CalendarText = (text: string, translated: string | undefined, display: TranslationDisplay) => string;
 const rawText: CalendarText = text => text;

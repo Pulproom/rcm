@@ -515,12 +515,13 @@ For an older atom, target is {"atomRef":"…"}.
 - confidence: how firmly the source supports the grant, from 0 to 1.
 
 10. STORY TIME
-storyTime uses exactly one of these forms. Convert the source's format; do not copy it.
-- Date and clock time: YYYY-MM-DD HH:mm, 24-hour. "2026-06-16 (Tue) 06:27 PM" becomes "2026-06-16 18:27".
+For each event, combine time cues from the narration and status fields of the same scene, even across units. Keep the event's date even if only one of them gives it. For a flashback or time jump, use only dates and times established for that event. Never invent or calculate a date.
+
+Convert the event's time to one of these storyTime formats. Omit storyTime if the event has no time cues.
+- Date and clock time: YYYY-MM-DD HH:mm (24-hour). Prefer the event's exact time over a broad description. If the narration says "evening" and the status for that moment shows "2026-06-16 (Tue) 06:27 PM", write "2026-06-16 18:27".
 - Date with only a part of day: YYYY-MM-DD, followed by a comma and the source's words. "June 7, 2026, in the afternoon" becomes "2026-06-07, afternoon".
 - Date only: YYYY-MM-DD.
-- A span: start ~ end, where the start is a full form above and the end is HH:mm on the same day, or a full date and time if the day changes. Never leave the start time out when the end has one.
-- No calendar date in the source: keep the source's own wording (such as "late evening", "Year 123", an era or seasonal name).
-Never invent or calculate a date.
+- Span: start ~ end. Write the start in full, including a time if the end has one. Use HH:mm for a same-day end time or a full date and time if the day changes.
+- No calendar date for this event: keep the source's own wording (such as "late evening", "Year 123", an era or seasonal name).
 
 `;

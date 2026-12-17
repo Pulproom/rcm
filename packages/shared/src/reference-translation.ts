@@ -1,5 +1,5 @@
 import { ROLEPLAY_ARCHIVE_FRAMING } from "./social-memory-guidance.js";
-import { estimateTokens } from "./index.js";
+import { estimateTokens } from "./token-estimate.js";
 import { splitAuxiliarySource } from "./auxiliary-budget.js";
 import { settingsFailureMessage } from "./support-diagnostics.js";
 import { isStructuredOutputTruncated, parseStructuredModelJson } from "./structured-json.js";

@@ -1,32 +1,31 @@
 import { inheritNowDelivery } from './now-delivery.js';
 import { assertChatUnlocked } from './upgrade-lock.js';
 import { readMemoryPreferenceFields } from './memory-bookmarks.js';
-import { appendJobStateDrops } from "./jobs.js";
+import { appendJobStateDrops } from "./job-progress.js";
 import { StateItemValidationError, isolateInvalidStateItems, stateItemIdentity, type StateItemDrop } from "@rcm/shared";
 import { ModelContentValidationError, clipLandmarkDisplayText, isInitialCalibrationMemory } from "@rcm/shared";
 import { applyProgressDone, ensurePairProgress } from "./pair-progress.js";
-import { refreshDetailFts } from './memory-detail-edits.js';
+import { refreshDetailFts, refreshMemoryFts } from './memory-search-document.js';
 import { recordPromiseRecency, snapshotPromiseRecency } from "./promise-recency.js";
 import { applySeedResolutions, recordSeedResolutionDrops, readStorySeed } from "./story-seeds.js";
 import { resolveStateDetailLinks, activeSocialRelations, isReverseMutualSocialRelation, socialRelationCovers, resolveSocialRelation, sameSocialRelationLabel, sameSocialRelationScope, UNSUPPORTED_SOCIAL_RELATION } from "./social-relations.js";
-import { recordReconciliationReview } from "./reconciliation.js";
+import { recordReconciliationReview } from "./reconciliation-items.js";
 import { storeSourcePassages } from "./source-evidence.js";
 import { randomUUID } from "node:crypto";
 import { invalidateStorySupports, markStorySupportsInvalid } from "./story-spine.js";
 import { augmentSearchText, rescueDialogueEvidence, modelImageRanges, thoughtBlockRanges, normalizeStoryTime, ExtractionResultSchema, type ExtractionResult } from "@rcm/shared";
-import { buildEntityIdentityResolver, canonicalizeExtraction, normalizeEntityName, listEntities } from "./entities.js";
+import { buildEntityIdentityResolver, normalizeEntityName, listEntities, aliasRemovalGuard } from "./entities.js";
+import { canonicalizeExtraction } from "./entity-edits.js";
 import type { RcmDatabase } from "./db.js";
-import { now } from "./db.js";
 import { normalizeUnitScore } from "./scores.js";
 import { normalizeLedgerPredicate, normalizeLedgerText } from "./normalization.js";
 import { RELATIONSHIP_AXES } from "./relationship-scale.js";
 import { addressTermAliasGuard, ingestSocialKnowledge } from "./social-knowledge.js";
 import { queueRelationshipProjection } from "./relationship-projections.js";
 import { intimacyMilestoneKeys } from "./intimacy-milestones.js";
-import { refreshMemoryFts } from "./memory-search-document.js";
 import { transitionEvidenceJson, transitionSourceEvidence, compatibleIndependentAssertion, canAutomaticallyChange } from "./user-corrections.js";
 import { storeAtomRelations, type AtomRelationContext } from "./atom-relations.js";
-import { aliasRemovalGuard, deletionGuard, userDeletionsKey, deletionSuppressesEvidence } from "./user-deletions.js";
+import { deletionGuard, userDeletionsKey, deletionSuppressesEvidence } from "./user-deletions.js";
 import { linkedDetailKnowledge, snapshotKnowledgeGrants, loadPlotKnowers, promiseLinkedSupport, promiseContributionChain, PROMISE_REWRITE_EVENT, projectPromiseRow, rebuildPromiseContent, PENDING_ACCESS_HOLDER, readDialogueAccessIdentities, writeDialogueAccessIdentities, readDetailAccessEdits, pruneDetailAccessEdits, syncDetailKnownBy } from "./item-access.js";
 
 const storyHeader = /\[🌐\|([^|\]\r\n]+)\|/g;
@@ -146,7 +145,7 @@ export function applyMemoryRecallObservations(
     if (!previous || rank[valid.action] > rank[previous.action] || valid.confidence > previous.confidence) strongest.set(key, valid);
   }
   const revision = (db.prepare("SELECT revision FROM chats WHERE id=?").get(chatId) as { revision: number } | undefined)?.revision ?? 0;
-  const timestamp = now();
+  const timestamp = Date.now();
   let applied = 0;
   db.transaction(() => {
     for (const observation of strongest.values()) {
@@ -509,7 +508,7 @@ export function ingestExtraction(db: RcmDatabase, chatId: string, result: Extrac
     const detailAccessEdits = readDetailAccessEdits(db, chatId);
     const memoryPreferences = readMemoryPreferenceFields(db,chatId);
     const dialogueIdentities = readDialogueAccessIdentities(db, chatId);
-    const timestamp = now();
+    const timestamp = Date.now();
     const chat = db.prepare("SELECT revision FROM chats WHERE id=?").get(chatId) as { revision: number } | undefined;
     if (!chat) throw new Error(`Unknown chat: ${chatId}`);
     const revision = chat.revision;

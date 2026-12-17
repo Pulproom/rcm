@@ -1,8 +1,7 @@
 import { storyGroups } from "@rcm/shared";
 import { automaticPacketBudget } from "./packet-budget.js";
-import { assertUpgradeJobWritable, chatUpgradeLock } from './upgrade-lock.js';
+import { chatUpgradeLock } from './upgrade-lock.js';
 import { modelEntityContext } from './entities.js';
-import { refreshChatUpgrade } from './upgrade-run.js';
 import { escapeMemoryText as xml, storyReaderGroupKey } from "@rcm/shared";
 import { chatPacketPricing, type PacketPricing, chargedSectionTokens } from "./charged-cost.js";
 import { isUserOwnedMemoryDetail, preservedLegacyParentIds } from "./memory-group-search.js";
@@ -13,8 +12,6 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   STORY_TIME_GUIDANCE, estimateTokens, storedStoryTimeEnd,
   measureAuxiliaryPrompt,
-  StorySpineConsolidationResultSchema,
-  validateStorySpineConsolidation,
   type LeasedJob,
   type MemoryLanguage,
   type RpProfile,
@@ -23,9 +20,8 @@ import {
 } from "@rcm/shared";
 import type { RcmDatabase } from "./db.js";
 import { hasActiveBackfillBarrier } from "./backfill-barrier.js";
-import { now } from "./db.js";
 import { loadItemAccess, resolveItemAccess } from "./item-access.js";
-import { UNCORRECTED_SQL } from "./user-corrections.js";
+import { UNCORRECTED_SQL } from "./user-correction-sql.js";
 import { appliedSourceBoundsSql } from './source-processing.js';
 
 const SEGMENT_BATCH_TARGET = 4;
@@ -38,9 +34,17 @@ function storySourceRows(db:RcmDatabase,chatId:string,start:number,end:number): 
 }
 
 function currentStoryBatches(db:RcmDatabase,chatId:string): Array<Record<string,any>> {
-  return db.prepare(`SELECT b.id,current.start_ordinal,current.end_ordinal,b.source_message_ids_json,b.final_json,b.updated_at
+  return db.prepare(`SELECT b.id,current.start_ordinal,current.end_ordinal,b.updated_at
     FROM (${appliedSourceBoundsSql}) current JOIN extraction_batches b ON b.id=current.batch_id
     ORDER BY current.start_ordinal,b.id`).all(chatId) as Array<Record<string,any>>;
+}
+
+// The fingerprint includes the full extraction results in current source order.
+// Load those only for the batches intersecting this segment.
+function segmentSources(db: RcmDatabase, chatId: string, ids: string[]) {
+  return db.prepare(`SELECT b.id,b.final_json FROM json_each(?) source
+    CROSS JOIN extraction_batches b ON b.id=source.value AND b.chat_id=? ORDER BY source.key`)
+    .all(JSON.stringify(ids),chatId) as Array<Record<string,any>>;
 }
 
 /** Baseline scheduling estimate; model output paging and repairs are additional. */
@@ -69,7 +73,7 @@ interface StoryAtom {
   sourceEndOrdinal?: number;
 }
 
-interface SpinePayload {
+export interface SpinePayload {
   level: "segment" | "arc" | "overview";
   generationId: string;
   startOrdinal: number;
@@ -102,8 +106,8 @@ const parseArray = (value: unknown): string[] => {
 const fingerprint = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 // A readable lineage tag survives hashing and cumulative replacement without a schema change.
-const USER_OVERVIEW_PREFIX = "user_overview:";
-function previousOwnerSummary(db: RcmDatabase, chatId: string, payload: SpinePayload): string | undefined {
+export const USER_OVERVIEW_PREFIX = "user_overview:";
+export function previousOwnerSummary(db: RcmDatabase, chatId: string, payload: SpinePayload): string | undefined {
   if (payload.level !== "overview") return undefined;
   const row = db.prepare(`SELECT summary FROM story_spine_nodes WHERE chat_id=? AND level='overview'
     AND id IN (SELECT value FROM json_each(?)) AND substr(source_fingerprint,1,?)=?
@@ -465,12 +469,14 @@ export function buildStoryConsolidationJob(db: RcmDatabase, row: { id: string; c
   const offset = row.payload.storyAtomOffset ?? 0;
   const mainCharacters = primaryCharacters(db, row.chatId);
   const {allowsName}=modelEntityContext(db,row.chatId);
+  const outputScopes = storyOutputScopes(db, row.payload);
+  const replacementScopes = outputScopes?.filter(scope => !scope.holder || allowsName(scope.holder));
   const render = (end: number) => JSON.stringify({
     level: row.payload.level,
     mainCharacters,
     ...(previousUserSummary === undefined ? {} : { previousUserSummary }),
     sourceRange: { startOrdinal: row.payload.startOrdinal, endOrdinal: row.payload.endOrdinal },
-    ...(storyOutputScopes(db,row.payload) ? { replacementScopes: storyOutputScopes(db,row.payload)!.filter(scope=>!scope.holder||allowsName(scope.holder)) } : {}),
+    replacementScopes,
     ...(row.payload.storyPartialResult ? { previousValidated: {...row.payload.storyPartialResult,nodes:row.payload.storyPartialResult.nodes.filter(node=>!node.holder||allowsName(node.holder))} } : {}),
     atoms: atoms.slice(offset, end).map(atom=>({...atom,accessibleTo:atom.accessibleTo.filter(allowsName),
       ...(atom.holderHint && !allowsName(atom.holderHint) ? {holderHint:undefined} : {})})),
@@ -502,7 +508,7 @@ export function buildStoryConsolidationJob(db: RcmDatabase, row: { id: string; c
     estimatedInputTokens: payload.estimatedInputTokens,
     plannedParts: payload.plannedParts,
     storyConsolidation: {
-      outputScopes: storyOutputScopes(db, payload),
+      outputScopes,
       level: row.payload.level,
       generationId: row.payload.generationId,
       startOrdinal: row.payload.startOrdinal,
@@ -526,12 +532,13 @@ function queued(db: RcmDatabase, chatId: string, level: SpinePayload["level"]): 
   });
 }
 
-function storyInputGuard(db: RcmDatabase, chatId: string, payload: SpinePayload): string | undefined {
+export function storyInputSnapshot(db: RcmDatabase, chatId: string, payload: SpinePayload) {
+  if (!storySourceSetIsComplete(db, chatId, payload)) return undefined;
   // Hash the source atoms, including access projection and ledger atoms.
   // A later reconciliation can therefore invalidate an in-flight result even
   // when the extraction batch's archived final_json itself did not change.
   const atoms = storyInputAtoms(db,chatId,payload);
-  return atoms.length ? fingerprint(atoms) : undefined;
+  return atoms.length ? { inputGuardFingerprint: fingerprint(atoms), atomCount: atoms.length } : undefined;
 }
 
 function storyOutputScopes(db: RcmDatabase, payload: SpinePayload): SpinePayload['outputScopes'] {
@@ -585,8 +592,7 @@ function storySourceSetIsComplete(db: RcmDatabase, chatId: string, payload: Spin
 }
 
 export function refreshStoryInputGuard(db: RcmDatabase, chatId: string, payload: SpinePayload): SpinePayload | undefined {
-  if (!storySourceSetIsComplete(db, chatId, payload)) return undefined;
-  const inputGuardFingerprint = storyInputGuard(db, chatId, payload);
+  const inputGuardFingerprint = storyInputSnapshot(db, chatId, payload)?.inputGuardFingerprint;
   if (payload.storyPartialResult && payload.inputGuardFingerprint !== inputGuardFingerprint) return undefined;
   return inputGuardFingerprint ? { ...payload, inputGuardFingerprint } : undefined;
 }
@@ -611,7 +617,7 @@ function enqueue(db: RcmDatabase, chatId: string, payload: SpinePayload): boolea
   const failures=db.prepare("SELECT payload_json FROM jobs WHERE chat_id=? AND type='story_consolidation' AND status='failed'")
     .all(chatId) as Array<{payload_json:string}>;
   if (failures.some(row=>target(JSON.parse(row.payload_json))===target(guarded))) return false;
-  const timestamp = now();
+  const timestamp = Date.now();
   const id = randomUUID();
   db.prepare(`INSERT INTO jobs(id,chat_id,type,status,payload_json,attempts,created_at,updated_at)
     VALUES(?,?,'story_consolidation','queued',?,0,?,?)`).run(id, chatId, JSON.stringify({ ...guarded,
@@ -628,6 +634,7 @@ function enqueue(db: RcmDatabase, chatId: string, payload: SpinePayload): boolea
 }
 
 function maybeEnqueueSegment(db: RcmDatabase, chatId: string, backfillRunId?: string, flushTail = false, trigger?: JobTrigger): boolean {
+  if (queued(db, chatId, "segment")) return false;
   const batches = currentStoryBatches(db,chatId);
   const coverage=db.prepare(`SELECT start_ordinal,end_ordinal,status,scope,holder,updated_at FROM story_spine_nodes
     WHERE chat_id=? AND generation_id='active' AND level='segment' AND status IN ('active','pending','stale')`)
@@ -684,15 +691,16 @@ function maybeEnqueueSegment(db: RcmDatabase, chatId: string, backfillRunId?: st
     }
     if (!selected.length || (!flushTail && selected.length < SEGMENT_BATCH_TARGET)) continue;
     const tokens=storySourceRows(db,chatId,startOrdinal,endOrdinal).reduce((sum,row)=>sum+estimateTokens(row.content ?? ''),0);
+    const sourceBatchIds = selected.map(row => String(row.id));
     const payload: SpinePayload={level:'segment',generationId:'active',startOrdinal,endOrdinal,outputScopes:first.outputScopes,
-      sourceBatchIds:selected.map(row=>String(row.id)),sourceTokens:tokens,sourceFingerprint:'',backfillRunId,trigger};
-    payload.sourceFingerprint=fingerprint(rewriteSources(db,chatId,payload));
+      sourceBatchIds,sourceTokens:tokens,sourceFingerprint:fingerprint(segmentSources(db,chatId,sourceBatchIds)),backfillRunId,trigger};
     if (enqueue(db,chatId,payload)) return true;
   }
   return false;
 }
 
 function maybeEnqueueArc(db: RcmDatabase, chatId: string, backfillRunId?: string, flushTail = false, trigger?: JobTrigger): boolean {
+  if (queued(db, chatId, "arc")) return false;
   const segments = db.prepare(`SELECT n.id,n.start_ordinal,n.end_ordinal,n.source_fingerprint,n.source_token_count
     FROM story_spine_nodes n
     WHERE n.chat_id=? AND n.generation_id='active' AND n.level='segment' AND n.status='active'
@@ -720,6 +728,7 @@ function maybeEnqueueArc(db: RcmDatabase, chatId: string, backfillRunId?: string
 }
 
 function maybeEnqueueOverview(db: RcmDatabase, chatId: string, backfillRunId?: string, trigger?: JobTrigger): boolean {
+  if (queued(db, chatId, "overview")) return false;
   const current = db.prepare("SELECT id,start_ordinal,end_ordinal,source_fingerprint,source_token_count FROM story_spine_nodes WHERE chat_id=? AND generation_id='active' AND level='overview' AND status='active' ORDER BY updated_at DESC LIMIT 1")
     .get(chatId) as Record<string, any> | undefined;
   const arcs = db.prepare("SELECT id,start_ordinal,end_ordinal,source_fingerprint,source_token_count FROM story_spine_nodes WHERE chat_id=? AND generation_id='active' AND level='arc' AND status='active' AND (? IS NULL OR end_ordinal>?) ORDER BY start_ordinal,end_ordinal,created_at")
@@ -768,7 +777,7 @@ export function maybeEnqueueStorySpine(db: RcmDatabase, chatId: string, backfill
     payload.sourceFingerprint=fingerprint(sources);
     if (!storyInputAtoms(db,chatId,payload,rangeCache).length) {
       db.prepare("UPDATE story_spine_nodes SET status='stale',updated_at=? WHERE id IN (SELECT value FROM json_each(?)) AND status='pending'")
-        .run(now(),JSON.stringify(payload.replaceNodeIds));
+        .run(Date.now(),JSON.stringify(payload.replaceNodeIds));
       continue;
     }
     if (enqueue(db,chatId,payload)) repairCount++;
@@ -800,9 +809,9 @@ export function maybeEnqueueStorySpine(db: RcmDatabase, chatId: string, backfill
 }
 
 function rewriteSources(db: RcmDatabase, chatId: string, payload: SpinePayload): Array<Record<string,any>> {
-  if(payload.level==='segment') return currentStoryBatches(db,chatId)
+  if(payload.level==='segment') return segmentSources(db,chatId,currentStoryBatches(db,chatId)
     .filter(batch=>batch.end_ordinal>=payload.startOrdinal && batch.start_ordinal<=payload.endOrdinal)
-    .map(({id,final_json})=>({id,final_json}));
+    .map(batch=>String(batch.id)));
   return db.prepare(`SELECT id,source_fingerprint FROM story_spine_nodes WHERE chat_id=? AND generation_id='active' AND status='active' AND level='${payload.level==='arc'?'segment':'arc'}' AND start_ordinal>=? AND end_ordinal<=? ORDER BY start_ordinal,id`)
     .all(chatId,payload.startOrdinal,payload.endOrdinal) as Array<Record<string,any>>;
 }
@@ -814,7 +823,7 @@ function rewriteSources(db: RcmDatabase, chatId: string, payload: SpinePayload):
  * extraction batches. User-managed canon is not stored in this table.
  */
 export function invalidateStorySpine(db: RcmDatabase, chatId: string): void {
-  const timestamp = now();
+  const timestamp = Date.now();
   db.transaction(() => {
     db.prepare("UPDATE story_spine_nodes SET status='superseded',updated_at=? WHERE chat_id=? AND generation_id='active' AND status IN ('active','pending','stale')")
       .run(timestamp, chatId);
@@ -883,7 +892,7 @@ export function markStoryRangesInvalid(db: RcmDatabase, chatId: string, messageI
     .all(chatId,JSON.stringify(messageIds)) as Array<{id:string}>;
   const affected = storyAncestors(db,chatId,segments.map(row => row.id));
   db.prepare(`UPDATE story_spine_nodes SET status='pending',updated_at=?
-    WHERE id IN (SELECT value FROM json_each(?)) AND status IN ('active','pending')`).run(now(),JSON.stringify([...affected]));
+    WHERE id IN (SELECT value FROM json_each(?)) AND status IN ('active','pending')`).run(Date.now(),JSON.stringify([...affected]));
 }
 
 /** Every mutation supplies only the typed atoms it actually revoked. Ancestor
@@ -931,7 +940,7 @@ export function markStorySupportsInvalid(db: RcmDatabase, chatId: string, invali
           && atomsForRange(db,chatId,lower.start_ordinal,lower.end_ordinal,rangeCache).some(atom=>atomSupportsScope(atom,lower));
       });
     }
-    update.run(keepPending ? 'pending' : 'stale',now(),id);
+    update.run(keepPending ? 'pending' : 'stale',Date.now(),id);
   }
 }
 
@@ -1002,146 +1011,6 @@ export function invalidateStorySupports(db: RcmDatabase, chatId: string, invalid
   // Source-only sync uses the marking step alone. Ordinary mutations also
   // schedule repairs, guarded again after any replacement extraction.
   maybeEnqueueStorySpine(db,chatId,undefined,'support_change',rangeCache);
-}
-
-export function completeStoryConsolidationJob(
-  db: RcmDatabase,
-  job: LeasedJob,
-  workerId: string,
-  rawResult: StorySpineConsolidationResult,
-): { chatId: string; warnings: string[]; pendingReconciliations: number } {
-  assertUpgradeJobWritable(db,job.id);
-  const meta = job.storyConsolidation;
-  if (!meta) throw new Error("Story consolidation metadata unavailable");
-  const result = StorySpineConsolidationResultSchema.parse(rawResult);
-  validateStorySpineConsolidation(result, meta);
-  const chronologicalBeats = (beats: typeof result.nodes[number]["beats"]): typeof beats => {
-    const ordered: typeof beats = [];
-    let knownRun: Array<{ beat: typeof beats[number]; index: number; sourceOrdinal: number }> = [];
-    const flush = () => {
-      knownRun.sort((left, right) => left.sourceOrdinal - right.sourceOrdinal || left.index - right.index);
-      ordered.push(...knownRun.map(({ beat }) => beat));
-      knownRun = [];
-    };
-    beats.forEach((beat, index) => {
-      const ordinals = beat.supportItemIds
-        .map((id) => meta.supportAccess[id]?.sourceOrdinal)
-        .filter((value): value is number => Number.isFinite(value));
-      const ends = beat.supportItemIds.map(id => meta.supportAccess[id]?.sourceEndOrdinal ?? meta.supportAccess[id]?.sourceOrdinal).filter((value): value is number => Number.isFinite(value));
-      if (ordinals.length !== beat.supportItemIds.length || (ends.length && Math.max(...ends) > Math.min(...ordinals))) {
-        flush();
-        ordered.push(beat);
-      } else {
-        knownRun.push({ beat, index, sourceOrdinal: Math.min(...ordinals) });
-      }
-    });
-    flush();
-    return ordered;
-  };
-  const orderedNodes = result.nodes.map((node) => ({ ...node, beats: chronologicalBeats(node.beats) }));
-  const jobRow = db.prepare("SELECT payload_json FROM jobs WHERE id=? AND lease_owner=? AND status='leased'").get(job.id, workerId) as { payload_json: string } | undefined;
-  if (!jobRow) throw new Error("Lease not found");
-  const payload = JSON.parse(jobRow.payload_json) as SpinePayload;
-  const timestamp = now();
-  if (!payload.inputGuardFingerprint || !storySourceSetIsComplete(db, job.chatId, payload)
-    || storyInputGuard(db, job.chatId, payload) !== payload.inputGuardFingerprint) {
-    db.prepare("UPDATE jobs SET status='done',lease_owner=NULL,leased_until=NULL,last_error='Story source changed before completion',updated_at=? WHERE id=? AND lease_owner=?")
-      .run(timestamp, job.id, workerId);
-    maybeEnqueueStorySpine(db, job.chatId, payload.backfillRunId, payload.trigger);
-    return { chatId: job.chatId, warnings: ["줄거리 입력이 바뀌어 오래된 생성 결과를 저장하지 않았어요."], pendingReconciliations: 0 };
-  }
-  const sourceAtoms = storyInputAtoms(db,job.chatId,payload);
-  const replacements=payload.replaceNodeIds?.length ? db.prepare(`SELECT scope,holder,pinned,hidden FROM story_spine_nodes WHERE id IN (SELECT value FROM json_each(?))`)
-    .all(JSON.stringify(payload.replaceNodeIds)) as Array<{scope:string;holder:string|null;pinned:number;hidden:number}> : [];
-  const outputScopes=storyOutputScopes(db,payload);
-  if (outputScopes) {
-    if (orderedNodes.some(node=>!outputScopes.some(scope=>scope.scope===node.scope && (scope.holder??null)===(node.holder??null)))) {
-      throw new Error('Story rewrite produced an unaffected scope');
-    }
-  }
-  if ((payload.storyPageEnd ?? sourceAtoms.length) < sourceAtoms.length) {
-    const next = { ...payload, storyAtomOffset: payload.storyPageEnd, storyPartialResult: { nodes: orderedNodes },
-      storyCompletedParts: Number(payload.storyCompletedParts ?? 0) + 1, pipelineStage: "queued" };
-    db.prepare("UPDATE jobs SET status='queued',payload_json=?,attempts=0,lease_owner=NULL,leased_until=NULL,last_error=NULL,updated_at=? WHERE id=? AND lease_owner=?")
-      .run(JSON.stringify(next), timestamp, job.id, workerId);
-    return { chatId: job.chatId, warnings: [], pendingReconciliations: 0 };
-  }
-  const ownerEdited = previousOwnerSummary(db, job.chatId, payload) !== undefined;
-  db.transaction(() => {
-    // A cumulative overview may cite the active overview it is replacing.
-    // Resolve all source beats before retiring that source, in the same transaction.
-    const prepared = orderedNodes.map(output => {
-      const nodeId = randomUUID();
-      const storedBeats = output.beats.map((beat, index) => ({ ...beat, id: `beat:${nodeId}:${index}`,
-        version: createHash("sha256").update(JSON.stringify(beat)).digest("hex"),
-        ...(() => {
-          const ranges = beat.supportItemIds.map(id => meta.supportAccess[id]).filter(item => item?.sourceOrdinal != null);
-          return ranges.length === beat.supportItemIds.length && ranges.length ? { sourceOrdinal: Math.min(...ranges.map(item => item!.sourceOrdinal!)),
-            sourceEndOrdinal: Math.max(...ranges.map(item => item!.sourceEndOrdinal ?? item!.sourceOrdinal!)) } : {};
-        })(),
-        supportItemIds: [...new Set(beat.supportItemIds.flatMap(id => {
-          if (!id.startsWith("beat:")) return [id];
-          const match = /^beat:(.+):(\d+)$/.exec(id);
-          if (!match) throw new Error("Invalid lower beat reference");
-          const parent = db.prepare("SELECT beats_json FROM story_spine_nodes WHERE id=? AND chat_id=? AND status='active'").get(match[1], job.chatId) as { beats_json: string } | undefined;
-          const lower = parent && (JSON.parse(parent.beats_json) as Array<{ supportItemIds: string[] }>)[Number(match[2])];
-          if (!lower) throw new Error("Lower beat is no longer active");
-          return lower.supportItemIds;
-        }))],
-      }));
-      return { output, nodeId, storedBeats };
-    });
-    if (meta.level === "overview") db.prepare("UPDATE story_spine_nodes SET status='superseded',updated_at=? WHERE chat_id=? AND generation_id=? AND level='overview' AND status='active'")
-      .run(timestamp, job.chatId, meta.generationId);
-    if (payload.replaceNodeIds?.length) db.prepare(`UPDATE story_spine_nodes SET status='superseded',updated_at=?
-      WHERE id IN (SELECT value FROM json_each(?)) AND status='pending'`).run(timestamp,JSON.stringify(payload.replaceNodeIds));
-    for (const { output, nodeId, storedBeats } of prepared) {
-      db.prepare(`INSERT INTO story_spine_nodes(
-        id,chat_id,generation_id,level,scope,holder,title,summary,beats_json,active_transitions_json,
-        start_ordinal,end_ordinal,source_token_count,source_fingerprint,status,pinned,hidden,created_at,updated_at
-      ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'active',?,?,?,?)`).run(
-        nodeId, job.chatId, meta.generationId, meta.level, output.scope, output.holder ?? null, output.title, output.summary,
-        JSON.stringify(storedBeats), JSON.stringify(output.activeTransitions), meta.startOrdinal, meta.endOrdinal,
-        payload.sourceTokens ?? 0, (ownerEdited ? USER_OVERVIEW_PREFIX : "") + payload.sourceFingerprint,
-        replacements.find(row=>row.scope===output.scope && (row.holder??null)===(output.holder??null))?.pinned ?? 0,
-        replacements.find(row=>row.scope===output.scope && (row.holder??null)===(output.holder??null))?.hidden ?? 0,
-        timestamp, timestamp,
-      );
-      const supports = [...new Set(storedBeats.flatMap((beat) => beat.supportItemIds))];
-      const insertSupport = db.prepare("INSERT INTO story_spine_support(node_id,item_id,ordinal) VALUES(?,?,?)");
-      supports.forEach((id, ordinal) => insertSupport.run(nodeId, id, ordinal));
-      const insertSource = db.prepare("INSERT INTO story_spine_sources(node_id,source_node_id,ordinal) VALUES(?,?,?)");
-      (meta.sourceNodeIds ?? []).forEach((id, ordinal) => insertSource.run(nodeId, id, ordinal));
-    }
-    db.prepare("UPDATE jobs SET status='done',lease_owner=NULL,leased_until=NULL,last_error=NULL,updated_at=? WHERE id=? AND lease_owner=?")
-      .run(timestamp, job.id, workerId);
-  })();
-  maybeEnqueueStorySpine(db, job.chatId, payload.backfillRunId, payload.trigger);
-  refreshChatUpgrade(db,job.chatId);
-  return { chatId: job.chatId, warnings: [], pendingReconciliations: 0 };
-}
-
-export function completeStoryConsolidationById(
-  db: RcmDatabase,
-  jobId: string,
-  workerId: string,
-  result: StorySpineConsolidationResult,
-): { chatId: string; warnings: string[]; pendingReconciliations: number } {
-  assertUpgradeJobWritable(db,jobId);
-  const row = db.prepare(`SELECT j.id,j.chat_id,j.payload_json,j.attempts,c.profile,c.memory_language
-    FROM jobs j JOIN chats c ON c.id=j.chat_id
-    WHERE j.id=? AND j.lease_owner=? AND j.status='leased' AND j.type='story_consolidation'`)
-    .get(jobId, workerId) as { id: string; chat_id: string; payload_json: string; attempts: number; profile: RpProfile; memory_language: MemoryLanguage } | undefined;
-  if (!row) throw new Error("Lease not found");
-  const job = buildStoryConsolidationJob(db, {
-    id: row.id,
-    chatId: row.chat_id,
-    profile: row.profile,
-    memoryLanguage: row.memory_language,
-    attempt: row.attempts,
-    payload: JSON.parse(row.payload_json) as SpinePayload,
-  });
-  return completeStoryConsolidationJob(db, job, workerId, result);
 }
 
 interface StoryRow extends Record<string, any> {
@@ -1348,7 +1217,7 @@ export function updateStorySpineGroup(db: RcmDatabase, chatId: string, groupId: 
   }
   if (!updates.length) return false;
   const ids = matching.map((row) => row.id);
-  const timestamp = now();
+  const timestamp = Date.now();
   db.transaction(() => {
     db.prepare(`UPDATE story_spine_nodes SET ${updates.join(",")},updated_at=? WHERE chat_id=? AND id IN (${ids.map(() => "?").join(",")})`)
       .run(...values, timestamp, chatId, ...ids);

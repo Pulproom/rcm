@@ -1,4 +1,5 @@
-import { estimateTokens, normalizeSearchTokens, type SearchQuerySignal } from "./index.js";
+import { estimateTokens } from "./token-estimate.js";
+import { normalizeSearchTokens, type SearchQuerySignal } from "./index.js";
 
 export const RISU_CONTINUATION_MARKER = "*says nothing*";
 

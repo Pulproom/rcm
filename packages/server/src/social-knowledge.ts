@@ -8,9 +8,9 @@ import { randomUUID } from "node:crypto";
 import type { ExtractionResult, SocialKnowledge } from "@rcm/shared";
 import { chatPacketPricing, type PacketPricing, chargedSectionTokens } from "./charged-cost.js";
 import type { RcmDatabase } from "./db.js";
-import { now } from "./db.js";
 import { buildEntityIdentityResolver, listEntities, modelEntityContext, normalizeEntityName } from "./entities.js";
-import { canAutomaticallyChange, committedEditOrdinal, correctionView, UNCORRECTED_SQL } from "./user-corrections.js";
+import { canAutomaticallyChange, committedEditOrdinal, correctionView } from "./user-corrections.js";
+import { UNCORRECTED_SQL } from "./user-correction-sql.js";
 import { invalidateStorySupports, storyMemorySupportIds } from "./story-spine.js";
 import { memoryAtomKey } from "./memory-atoms.js";
 import { sourceFingerprint } from "./source-fingerprint.js";
@@ -64,7 +64,7 @@ export interface SocialKnowledgeItem {
 
 const levelRank = (value: SocialKnowledgeLevel): number => value === "interacted" ? 2 : 1;
 const nextEventTime = (db: RcmDatabase, chatId: string): number => Math.max(
-  now(),
+  Date.now(),
   Number((db.prepare("SELECT MAX(created_at) value FROM social_knowledge_events WHERE chat_id=?").get(chatId) as { value: number | null }).value ?? 0) + 1,
 );
 const parseArray = <T>(value: string): T[] => {
@@ -332,13 +332,13 @@ export function ingestSocialKnowledge(
       const cognitionDetailIds = recognitionDetailIds(db,chatId,item,memoryByKey,detailByKey).filter(id => id !== undefined);
       db.prepare("INSERT INTO conflicts(id,chat_id,kind,existing_json,incoming_json,created_revision,created_at) VALUES(?,?,?,?,?,?,?)")
         .run(randomUUID(),chatId,"recognition_auto_protected",JSON.stringify({point:"recognition_auto_protected",reason:"User-controlled recognition cannot change automatically",current,
-          sourceFingerprint:sourceFingerprint(db,chatId,[...new Set(item.evidence.map(e => e.messageId))]),sourceMemoryId,cognitionDetailIds}),JSON.stringify(item),chat.revision,now());
+          sourceFingerprint:sourceFingerprint(db,chatId,[...new Set(item.evidence.map(e => e.messageId))]),sourceMemoryId,cognitionDetailIds}),JSON.stringify(item),chat.revision,Date.now());
       continue;
     }
     const cognitionIds = recognitionDetailIds(db,chatId,item,memoryByKey,detailByKey);
     if(holder.ambiguous || cognitionIds.some(id=>id===undefined)) {
       db.prepare("INSERT INTO conflicts(id,chat_id,kind,existing_json,incoming_json,created_revision,created_at) VALUES(?,?,?,?,?,?,?)")
-        .run(randomUUID(),chatId,"C9:persisted_recognition_access",JSON.stringify({reason:"Cognition detail requires live evidence and access for its holder"}),JSON.stringify(item),chat.revision,now());
+        .run(randomUUID(),chatId,"C9:persisted_recognition_access",JSON.stringify({reason:"Cognition detail requires live evidence and access for its holder"}),JSON.stringify(item),chat.revision,Date.now());
       continue;
     }
     const range = evidenceOrdinals(db, chatId, item.evidence);
@@ -349,7 +349,7 @@ export function ingestSocialKnowledge(
       ) VALUES(?,?,?,?,'establish',?,?,?,?,?,?,?,?,0,1,?,?,?)
     `).run(
       randomUUID(), chatId, item.holder, item.subject, item.level, JSON.stringify(knownAs), JSON.stringify(addressTerms), JSON.stringify(item.evidence),
-      item.memoryKey ? memoryByKey.get(item.memoryKey) ?? null : null, sourceBatchId ?? null, range.start, range.end, chat.revision, now(), JSON.stringify(cognitionIds),
+      item.memoryKey ? memoryByKey.get(item.memoryKey) ?? null : null, sourceBatchId ?? null, range.start, range.end, chat.revision, Date.now(), JSON.stringify(cognitionIds),
     );
     inserted += 1;
   }

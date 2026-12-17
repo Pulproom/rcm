@@ -1,11 +1,11 @@
 import { packetFloorUsage, type automaticPacketBudget } from "./packet-budget.js";
-import { foldMemoryCard, isFoldedMemory, emittedMemoryItems, buildEmissionPlan, factReasonsFor, memoryFactReasons, memoryCardHasContent, planMemoryCard, type FactSelectedMemory } from "./emission-plan.js";
+import { foldMemoryCard, isFoldedMemory, emittedMemoryItems, buildEmissionPlan, factReasonsFor, selectFactReasons, memoryFactReasons, memoryCardHasContent, planMemoryCard, type FactSelectedMemory } from "./emission-plan.js";
 import { emitsMemoryPlot, estimateTokens, isAuthorCard, isException, projectMemoryScene, type MemoryContextItem } from "@rcm/shared";
 import { chargedCardTokens } from "./charged-cost.js";
 import { publicKnowledgeScope } from "./item-access.js";
 import { memoryDetailAtomKey, memoryDialogueAtomKey } from "./memory-atoms.js";
 import { signatureSimilarity, type SimilaritySignature } from "./similarity.js";
-import { selectFactReasons, type RetrievalSelectionRole } from "./retrieval.js";
+import type { RetrievalSelectionRole } from "./retrieval.js";
 
 export const AUTOMATIC_ROLE_SHARES = { scene: .62, continuity: .15, association: .13, longterm: .10 } as const;
 
@@ -331,26 +331,32 @@ export function selectAutomaticPortfolio(options: {
     const period = (item: MemoryContextItem) => metadata.get(item.id)!.period
       ?? (metadata.get(item.id)!.storyTime === undefined ? "undated" : String(Math.floor(metadata.get(item.id)!.storyTime! / (7 * 86_400_000))));
     const recency = (item: MemoryContextItem) => options.lastDelivered.get(item.id) ?? -Infinity;
+    const compareCandidates = (a: MemoryContextItem, b: MemoryContextItem) => {
+      const left = metadata.get(a.id)!, right = metadata.get(b.id)!;
+      const noveltyScore = (item: MemoryContextItem) => (role === "association" ? metadata.get(item.id)!.resemblance?.score ?? 1 : role === "longterm" ? Math.max(0,Math.min(1,metadata.get(item.id)!.baseDirect)) : 1) * (1 - PERIPHERAL_NOVELTY_WEIGHT)
+        + (1 - redundancy(item)) * PERIPHERAL_NOVELTY_WEIGHT;
+      if (role === "continuity") return right.sourceOrdinal - left.sourceOrdinal || noveltyScore(b) - noveltyScore(a) || a.id.localeCompare(b.id);
+      if (role === "longterm" && !seedSelected) {
+        const sa=openSeed(a), sb=openSeed(b);
+        if (sa || sb) return Number(Boolean(sb)) - Number(Boolean(sa))
+          || Number(Boolean(sb?.seed?.noticedBy.some(name => actors.has(normalize(name)))))-Number(Boolean(sa?.seed?.noticedBy.some(name => actors.has(normalize(name)))))
+          || (sa?.sourceOrdinal ?? left.sourceOrdinal) - (sb?.sourceOrdinal ?? right.sourceOrdinal) || a.id.localeCompare(b.id);
+      }
+      if (role === "longterm") return noveltyScore(b) - noveltyScore(a) || Number(sceneLinked(b)) - Number(sceneLinked(a))
+        || (periodVisits.get(period(a)) ?? 0) - (periodVisits.get(period(b)) ?? 0)
+        || (recency(a) === recency(b) ? 0 : recency(a) - recency(b)) || left.sourceOrdinal - right.sourceOrdinal || a.id.localeCompare(b.id);
+      const typed = Number(right.typedDetailIds.length > 0) - Number(left.typedDetailIds.length > 0);
+      return typed || (right.resemblance?.adjustedScore ?? 0) - (left.resemblance?.adjustedScore ?? 0)
+        || timeDistance(b) - timeDistance(a) || Number(differentPeriod(b)) - Number(differentPeriod(a))
+        || noveltyScore(b) - noveltyScore(a) || a.id.localeCompare(b.id);
+    };
+    // Only accepting a card changes redundancy, period visits or seed priority.
+    let needsRanking = true;
     while (pool.length) {
-      pool.sort((a,b) => {
-        const left = metadata.get(a.id)!, right = metadata.get(b.id)!;
-        const noveltyScore = (item: MemoryContextItem) => (role === "association" ? metadata.get(item.id)!.resemblance?.score ?? 1 : role === "longterm" ? Math.max(0,Math.min(1,metadata.get(item.id)!.baseDirect)) : 1) * (1 - PERIPHERAL_NOVELTY_WEIGHT)
-          + (1 - redundancy(item)) * PERIPHERAL_NOVELTY_WEIGHT;
-        if (role === "continuity") return right.sourceOrdinal - left.sourceOrdinal || noveltyScore(b) - noveltyScore(a) || a.id.localeCompare(b.id);
-        if (role === "longterm" && !seedSelected) {
-          const sa=openSeed(a), sb=openSeed(b);
-          if (sa || sb) return Number(Boolean(sb)) - Number(Boolean(sa))
-            || Number(Boolean(sb?.seed?.noticedBy.some(name => actors.has(normalize(name)))))-Number(Boolean(sa?.seed?.noticedBy.some(name => actors.has(normalize(name)))))
-            || (sa?.sourceOrdinal ?? left.sourceOrdinal) - (sb?.sourceOrdinal ?? right.sourceOrdinal) || a.id.localeCompare(b.id);
-        }
-        if (role === "longterm") return noveltyScore(b) - noveltyScore(a) || Number(sceneLinked(b)) - Number(sceneLinked(a))
-          || (periodVisits.get(period(a)) ?? 0) - (periodVisits.get(period(b)) ?? 0)
-          || (recency(a) === recency(b) ? 0 : recency(a) - recency(b)) || left.sourceOrdinal - right.sourceOrdinal || a.id.localeCompare(b.id);
-        const typed = Number(right.typedDetailIds.length > 0) - Number(left.typedDetailIds.length > 0);
-        return typed || (right.resemblance?.adjustedScore ?? 0) - (left.resemblance?.adjustedScore ?? 0)
-          || timeDistance(b) - timeDistance(a) || Number(differentPeriod(b)) - Number(differentPeriod(a))
-          || noveltyScore(b) - noveltyScore(a) || a.id.localeCompare(b.id);
-      });
+      if (needsRanking) {
+        pool.sort(compareCandidates);
+        needsRanking = false;
+      }
       const candidate = pool.shift()!;
       if (redundancy(candidate) >= AUTOMATIC_NEAR_DUPLICATE) continue;
       const seedDetail = role === "longterm" && !seedSelected ? openSeed(candidate) : undefined;
@@ -369,6 +375,7 @@ export function selectAutomaticPortfolio(options: {
           : { kind: "not_recalled_for", turns: Number.isFinite(age(item.id)) ? age(item.id) : null,
             participants: item.participants.filter(name => people.has(normalize(name))) };
       accept(item, role, reason);
+      needsRanking = true;
       if (seedDetail) seedSelected = true;
       periodVisits.set(period(item), (periodVisits.get(period(item)) ?? 0) + 1);
     }

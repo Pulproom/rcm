@@ -15,7 +15,7 @@ import { currentLineageOperation, runLineageOperation, lineageFailureMessage } f
 import { drainWorker } from "../worker.js";
 declare const __RCM_DISTRIBUTION__: boolean;
 
-export type HostChatInventoryItem = { characterId: string; characterName: string; chatId: string; chatTitle: string; messageCount: number };
+export type HostChatInventoryItem = { characterId: string; characterName: string; chatId: string; chatTitle: string; messageCount?: number };
 
 export type HostChatInventory = {
   items: HostChatInventoryItem[];
@@ -31,8 +31,6 @@ export type DataViewState = {
   inventory: HostChatInventoryItem[];
   deletedChatIds?: string[];
   inventoryPartial?: boolean;
-  inventoryError?: string;
-  inventoryErrorReport?: string;
   cleanupConfirmation?: string[];
   cleanupRunning?: boolean;
   cleanupResult?: string;
@@ -249,41 +247,36 @@ export async function readHostChatInventory(): Promise<HostChatInventory> {
   const characters = Array.isArray(raw) ? raw : Object.values(raw);
   const items: HostChatInventoryItem[] = [];
   const characterIds = new Set<string>();
-  const completeCharacterIds = new Set<string>();
-  const duplicateCharacterIds = new Set<string>();
+  const incomplete = new Set<string>();
+  const ownerByChat = new Map<string, string>();
   let charactersComplete = true;
-  for (const [index, character] of characters.entries()) {
-    if (!character || typeof character !== "object") { charactersComplete = false; continue; }
-    const stableId = character.chaId ?? character.id;
-    const stableCharacter = typeof stableId === "string" && stableId.length > 0;
-    if (!stableCharacter) charactersComplete = false;
-    else {
-      if (characterIds.has(stableId)) { charactersComplete = false; duplicateCharacterIds.add(stableId); }
-      characterIds.add(stableId);
+  for (const character of characters) {
+    const id = character?.chaId ?? character?.id;
+    const characterId = typeof id === "string" && id.trim() ? id : "";
+    if (!characterId || characterIds.has(characterId)) {
+      charactersComplete = false;
+      incomplete.add(characterId);
     }
-    const characterId = String((character as any).chaId ?? (character as any).id ?? index);
-    const characterName = String((character as any).name ?? characterId).trim() || characterId;
-    const chats = Array.isArray((character as any).chats) ? (character as any).chats : [];
-    let complete = stableCharacter && Array.isArray(character.chats);
-    const chatIds = new Set<string>();
-    for (const [chatIndex, chat] of chats.entries()) {
-      if (!chat || typeof chat !== "object") { complete = false; continue; }
-      const chatId = String(chat.id || `${characterId}:${chatIndex}`);
-      if (chatIds.has(chatId)) { complete = false; continue; }
-      chatIds.add(chatId);
-      let messageCount = Array.isArray((chat as any).message) ? storyChat(chat).message.length : 0;
-      if (!messageCount) {
-        try {
-          const full = await risuai.getChatFromIndex(index, chatIndex);
-          if (!full || full.id !== chat.id || !Array.isArray(full.message)) complete = false;
-          messageCount = Array.isArray(full?.message) ? storyChat(full).message.length : 0;
-        } catch { complete = false; /* Keep counts already read, but never infer deletion from this character. */ }
+    if (characterId) characterIds.add(characterId);
+    if (!Array.isArray(character?.chats)) { incomplete.add(characterId); continue; }
+    const characterName = String(character.name ?? "").trim() || characterId;
+    for (const [index, chat] of character.chats.entries()) {
+      const chatId = chat?.id;
+      if (typeof chatId !== "string" || !chatId.trim()) { incomplete.add(characterId); continue; }
+      const previous = ownerByChat.get(chatId);
+      if (previous !== undefined) {
+        incomplete.add(previous);
+        incomplete.add(characterId);
+        continue;
       }
-      items.push({ characterId, characterName, chatId, chatTitle: String(chat.name ?? chat.title ?? "").trim() || `채팅 ${chatIndex + 1}`, messageCount });
+      ownerByChat.set(chatId, characterId);
+      // PocketRisu placeholders already carry the ID. Never fetch a transcript for the count.
+      const messageCount = !chat._placeholder && Array.isArray(chat.message) ? storyChat(chat).message.length : undefined;
+      items.push({ characterId, characterName, chatId, chatTitle: String(chat.name ?? chat.title ?? "").trim() || `채팅 ${index + 1}`, messageCount });
     }
-    if (complete) completeCharacterIds.add(characterId);
   }
-  for (const id of duplicateCharacterIds) completeCharacterIds.delete(id);
+  if (!characterIds.size || !items.length) throw new Error("Risu 채팅 목록이 비어 있어요");
+  const completeCharacterIds = new Set([...characterIds].filter(id => !incomplete.has(id)));
   return { items, characterIds, completeCharacterIds, charactersComplete };
 }
 
@@ -294,16 +287,19 @@ export function deletedHostChats(state: RuntimeState, data: Pick<DashboardData, 
 }
 
 
-export async function scanDeletedHostChats(state: RuntimeState, client: Pick<ServerClient, "request">, data: Pick<DashboardData, "adminChats">, view: DataViewState): Promise<void> {
+export async function scanDeletedHostChats(state: RuntimeState, data: Pick<DashboardData, "adminChats">, view: DataViewState): Promise<void> {
   view.deletedChatIds = [];
   view.cleanupConfirmation = undefined;
   view.cleanupResult = undefined; view.cleanupErrorReport = undefined;
-  view.inventoryError = undefined; view.inventoryErrorReport = undefined;
   view.inventoryPartial = false;
   view.inventoryStatus = "loading";
   let inventory: HostChatInventory;
   try {
     inventory = await readHostChatInventory();
+    const current = state.current;
+    if (current && !inventory.items.some(item => item.chatId === current.chatId && item.characterId === current.characterId)) {
+      throw new Error("현재 채팅을 Risu 목록에서 확인하지 못했어요");
+    }
   } catch {
     view.inventory = [];
     view.inventoryStatus = "unavailable";
@@ -312,16 +308,10 @@ export async function scanDeletedHostChats(state: RuntimeState, client: Pick<Ser
   view.inventory = inventory.items;
   view.inventoryPartial = !inventory.charactersComplete || inventory.completeCharacterIds.size !== inventory.characterIds.size;
   const hostIds = new Set(inventory.items.map(item => item.chatId));
-  view.deletedChatIds = data.adminChats.filter(chat => chat.id !== state.current?.chatId && !hostIds.has(chat.id)
+  view.deletedChatIds = data.adminChats.filter(chat => chat.id?.trim() && chat.characterId?.trim()
+    && chat.id !== state.current?.chatId && !hostIds.has(chat.id)
     && (inventory.completeCharacterIds.has(chat.characterId)
       || (inventory.charactersComplete && !inventory.characterIds.has(chat.characterId)))).map(chat => chat.id);
-  const failures: string[] = [];
-  for (const chat of deletedHostChats(state, data, view)) {
-    if (chat.id === state.current?.chatId) continue;
-    try { await stopDeletedHostChatWork(state, client, chat.id); }
-    catch (error) { view.inventoryErrorReport ||= formatServerError(error); failures.push(`${chat.chatTitle || chat.id}: ${sanitizeDiagnosticText(String(error))}`); }
-  }
-  view.inventoryError = failures.length ? `작업 중지 실패 ${failures.length}개 · ${failures.join(" · ")}. 다시 찾아 주세요.` : undefined;
   view.inventoryStatus = "ready";
 }
 
@@ -339,16 +329,19 @@ export async function deleteServerChatRecords(state: RuntimeState, client: Pick<
 export async function cleanupDeletedHostChats(state: RuntimeState, client: Pick<ServerClient, "request">, data: Pick<DashboardData, "adminChats">, view: DataViewState): Promise<void> {
   if (view.cleanupRunning || !view.cleanupConfirmation || view.inventoryStatus !== "ready") return;
   const confirmed = new Set(view.cleanupConfirmation);
-  const chats = deletedHostChats(state, data, view).filter(chat => confirmed.has(chat.id));
-  view.cleanupRunning = true; view.cleanupErrorReport = undefined;
-  view.cleanupConfirmation = undefined;
+  view.cleanupRunning = true;
   let deleted = 0;
   let skipped = 0;
   const failures: string[] = [];
   try {
+    await scanDeletedHostChats(state, data, view);
+    if (view.inventoryStatus !== "ready") return;
+    const chats = deletedHostChats(state, data, view).filter(chat => confirmed.has(chat.id));
     for (const chat of chats) {
       if (chat.id === state.current?.chatId) { skipped++; continue; }
       try {
+        await stopDeletedHostChatWork(state, client, chat.id);
+        if (chat.id === state.current?.chatId) { skipped++; continue; }
         await deleteServerChatRecords(state, client, chat.id);
         data.adminChats = data.adminChats.filter(item => item.id !== chat.id);
         view.deletedChatIds = view.deletedChatIds?.filter(id => id !== chat.id);
@@ -437,7 +430,7 @@ export function createDataController(state: RuntimeState, view: DataViewState, r
     },
     async loadInventory(data, isActive) {
       if (view.inventoryStatus === "loading" || view.cleanupRunning) return;
-      const scan = scanDeletedHostChats(state, client, data, view);
+      const scan = scanDeletedHostChats(state, data, view);
       render();
       await scan;
       if (isActive()) render();

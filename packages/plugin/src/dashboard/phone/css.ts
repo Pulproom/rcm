@@ -3005,6 +3005,8 @@ button.say:hover .say__bub { filter: brightness(.97); }
 .cal-layout { display: grid; grid-template-columns: minmax(310px, 380px) minmax(0, 1fr); gap: 16px; align-items: start; margin-top: 8px; min-width: 0; max-width: 100%; width: 100%; }
 @media (max-width: 899px) {
   .cal-layout { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .app:has(.calbook) .topbar:has(> .bar__island) { background: var(--house); }
+  .cal-agenda { scroll-margin-top: 112px; } /* Clear the top bar and calendar tabs. */
   .now-bar .now-mode button { padding: 0 11px; }
   .calbook .now-bar { top: 54px; background: color-mix(in srgb, var(--house) 94%, transparent); }
 }
@@ -3062,16 +3064,22 @@ button.say:hover .say__bub { filter: brightness(.97); }
 .cal-scene-row .i { flex: none; }
 
 .cal-form { display: flex; flex-direction: column; gap: 12px; }
+.cal-form fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.cal-form legend { padding: 0; margin-bottom: 6px; }
+@media (max-width: 760px) {
+  /* Keep the actions below the fields inside the clipped agenda card. */
+  .cal-form > .form__bar { position: static; margin: 0; padding: 12px 0 0; background: none; border-top: .5px solid var(--sep); }
+}
 .cal-form__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .cal-form__head h3 { margin: 0; font-size: 16px; font-weight: 700; }
-.cal-form__time-field[data-all-day="true"] { opacity: .45; }
+.cal-form__time-field[data-all-day] { opacity: .45; }
 .cal-recur { display: grid; grid-template-columns: repeat(3, 1fr); }
 .cal-recur__opt { position: relative; display: flex; align-items: center; justify-content: center; cursor: pointer; }
 .cal-recur__opt input { position: absolute; opacity: 0; inset: 0; cursor: pointer; }
 .cal-recur__opt span { width: 100%; text-align: center; padding: 6px 8px; border-radius: 8px; font-size: 13px; font-weight: 500; color: var(--ink-2); }
 .cal-recur__opt input:checked + span { background: var(--screen); color: var(--ink); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.14); }
 .cal-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-.cal-chip { position: relative; display: inline-flex; cursor: pointer; }
+.cal-chip { position: relative; display: inline-flex; min-width: 0; overflow-wrap: anywhere; cursor: pointer; }
 .cal-chip input { position: absolute; opacity: 0; inset: 0; cursor: pointer; }
 .cal-chip span { padding: 5px 11px; border-radius: 999px; font-size: 12.5px; font-weight: 500; background: var(--fill); color: var(--ink-2); border: 1px solid transparent; transition: all .12s ease; }
 .cal-chip input:checked + span { background: color-mix(in srgb, var(--cal-event) 16%, transparent); color: var(--cal-event); border-color: color-mix(in srgb, var(--cal-event) 45%, transparent); font-weight: 600; }

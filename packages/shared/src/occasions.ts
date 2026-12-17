@@ -1,4 +1,7 @@
-import { EntityBirthdaySchema, compareParsedStoryTimes, parseStoryTime, isRecognitionMemory, type EntityBirthday, type StoredLandmarkKind } from "./index.js";
+import { EntityBirthdaySchema, type EntityBirthday } from "./birthday.js";
+import { compareParsedStoryTimes, parseStoryTime } from "./story-time.js";
+import { isRecognitionMemory } from "./memory-origin.js";
+import type { StoredLandmarkKind } from "./index.js";
 import { ANNIVERSARY_KINDS, landmarkAlwaysInjected } from "./landmark-injection.js";
 
 export type OccasionMemory = {

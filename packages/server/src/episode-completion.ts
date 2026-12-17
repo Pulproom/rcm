@@ -10,7 +10,6 @@ import { maybeEnqueueQuiz } from "./quiz.js";
 import { randomUUID } from "node:crypto";
 import { extractionAuditDraftForJob, KeyDialogueSchema, type EpisodeCapsuleResult, type ExtractionAuditSubmission, type ExtractionDraftResult, type ExtractionResult, type ReconciliationSubmission } from "@rcm/shared";
 import type { RcmDatabase } from "./db.js";
-import { now } from "./db.js";
 import { validateDialogueEvidence, normalizeStandaloneKeyDialogues, validateExtractionSources, ingestExtraction } from "./ingest.js";
 import { markJobComplete } from "./jobs.js";
 import { ExtractionValidationError } from "./extraction-completion.js";
@@ -19,7 +18,8 @@ import { flushRelationshipProjectionQueue, queueLaggingRelationshipProjections }
 import { applyExtractionAuditPatch, recordExtractionAudit } from "./extraction-audit.js";
 import { fingerprintMatches, type SourceFingerprintItem } from "./source-fingerprint.js";
 import { lockInitialCalibration } from "./initial-calibration.js";
-import { applyReconciliation, remapReconciliationReviews } from "./reconciliation.js";
+import { applyReconciliation } from "./reconciliation.js";
+import { remapReconciliationReviews } from "./reconciliation-items.js";
 import { enqueueFinalLedgerConsistency } from "./ledger-consistency.js";
 import { maybeEnqueueStorySpine } from "./story-spine.js";
 
@@ -79,10 +79,10 @@ export function completeEpisodeJob(
   const sourceSet = new Set(sourceMessageIds);
   if (payload.sourceFingerprint?.length && !fingerprintMatches(db, job.chat_id, payload.sourceFingerprint)) {
     db.transaction(() => {
-      db.prepare("UPDATE extraction_audits SET status='stale',error='Source fingerprint changed',updated_at=? WHERE job_id=?").run(now(), jobId);
-      db.prepare("UPDATE jobs SET status='done',lease_owner=NULL,leased_until=NULL,last_error='Source fingerprint changed before completion',updated_at=? WHERE id=?").run(now(), jobId);
-      db.prepare("UPDATE episodes SET status='failed',last_error='Source changed; reprocess required',updated_at=? WHERE id=?").run(now(), episodeId);
-      for (const id of sourceMessageIds) db.prepare("UPDATE messages SET extraction_state=CASE WHEN host_visibility IN ('active','all_before') THEN 'pending' ELSE 'blocked' END,updated_at=? WHERE chat_id=? AND message_id=?").run(now(), job.chat_id, id);
+      db.prepare("UPDATE extraction_audits SET status='stale',error='Source fingerprint changed',updated_at=? WHERE job_id=?").run(Date.now(), jobId);
+      db.prepare("UPDATE jobs SET status='done',lease_owner=NULL,leased_until=NULL,last_error='Source fingerprint changed before completion',updated_at=? WHERE id=?").run(Date.now(), jobId);
+      db.prepare("UPDATE episodes SET status='failed',last_error='Source changed; reprocess required',updated_at=? WHERE id=?").run(Date.now(), episodeId);
+      for (const id of sourceMessageIds) db.prepare("UPDATE messages SET extraction_state=CASE WHEN host_visibility IN ('active','all_before') THEN 'pending' ELSE 'blocked' END,updated_at=? WHERE chat_id=? AND message_id=?").run(Date.now(), job.chat_id, id);
     })();
     return { chatId: job.chat_id, warnings: ["원문이 변경되어 오래된 에피소드 추출·검수 결과를 적용하지 않았어요."], pendingReconciliations: 0 };
   }
@@ -172,7 +172,7 @@ export function completeEpisodeJob(
     remapReconciliationReviews(db,job.chat_id,jobId,keys);
     const previousChildren = containedMemoryIds(db, job.chat_id, sourceSet);
     ingestExtraction(db, job.chat_id, extraction, jobId, payload.batchId);
-    if (payload.batchId) db.prepare("UPDATE extraction_batches SET status='applied',draft_json=?,final_json=?,audit_patch_json=?,updated_at=? WHERE id=?").run(JSON.stringify(prepared), JSON.stringify(extraction), audit?.patch ? JSON.stringify(audit.patch) : null, now(), payload.batchId);
+    if (payload.batchId) db.prepare("UPDATE extraction_batches SET status='applied',draft_json=?,final_json=?,audit_patch_json=?,updated_at=? WHERE id=?").run(JSON.stringify(prepared), JSON.stringify(extraction), audit?.patch ? JSON.stringify(audit.patch) : null, Date.now(), payload.batchId);
     lockInitialCalibration(db, job.chat_id);
     const parent = db.prepare("SELECT id FROM memories WHERE chat_id=? AND memory_key=?").get(job.chat_id, capsuleKey) as { id: string };
     pendingReconciliations = Math.max(0, pendingReconciliations - recordSmallReviews(db, job.chat_id, jobId, sourceMessageIds, reviewDraft,
@@ -180,7 +180,7 @@ export function completeEpisodeJob(
     const children = previousChildren.filter((id) => id !== parent.id);
     if (children.length > 0) {
       const placeholders = children.map(() => "?").join(",");
-      db.prepare(`UPDATE memories SET capsule_parent_id=?,updated_at=? WHERE id IN (${placeholders})`).run(parent.id, now(), ...children);
+      db.prepare(`UPDATE memories SET capsule_parent_id=?,updated_at=? WHERE id IN (${placeholders})`).run(parent.id, Date.now(), ...children);
       db.prepare(`DELETE FROM memory_fts WHERE memory_id IN (${placeholders})`).run(...children);
       for (const id of children) db.prepare("DELETE FROM embedding_items WHERE kind='memory' AND source_id=?").run(id);
     }
@@ -192,13 +192,13 @@ export function completeEpisodeJob(
     sections.forEach((section, index) => insert.run(
       randomUUID(), episodeId, job.chat_id, index, section.title, section.summary,
       JSON.stringify(section.sourceMessageIds), JSON.stringify(section.evidence), JSON.stringify(section.keyDialogues),
-      Math.max(1, Math.ceil(section.summary.length / 3.5)), now(),
+      Math.max(1, Math.ceil(section.summary.length / 3.5)), Date.now(),
     ));
     staleTranscriptBlocks(db, job.chat_id, sourceMessageIds);
     db.prepare(`
       UPDATE episodes SET title=?,summary=?,status='capsuled',resolution='capsule',memory_id=?,last_error=NULL,end_revision=(SELECT revision FROM chats WHERE id=?),updated_at=?
       WHERE id=? AND chat_id=?
-    `).run(extraction.memories[0]?.title ?? result.capsule.title, extraction.memories[0]?.content ?? result.capsule.content, parent.id, job.chat_id, now(), episodeId, job.chat_id);
+    `).run(extraction.memories[0]?.title ?? result.capsule.title, extraction.memories[0]?.content ?? result.capsule.content, parent.id, job.chat_id, Date.now(), episodeId, job.chat_id);
     if (!markJobComplete(db, jobId, workerId)) throw new Error("Lease not found while completing episode");
   })();
   if (payload.upgradeRunId) return {chatId:job.chat_id,warnings:[],pendingReconciliations};

@@ -3,7 +3,7 @@ import { btn, escapeHtml, fold, icon, menu } from "./film/ui.js";
 import { sceneNumbers } from "./scenes.js";
 import { avatarColorStyle } from "./person-colors.js";
 
-export function renderProgress(pair: PairProgress | undefined, memories: any[], reason?: PairProgressUnavailableReason): string {
+export function renderProgress(pair: PairProgress | undefined, memories: any[], reason?: PairProgressUnavailableReason, personLabel = (name: string) => name): string {
   if (!pair) {
     const messages: Record<PairProgressUnavailableReason, string> = {
       persona_missing: "페르소나를 찾지 못했어요. 인물 메뉴에서 ‘페르소나로 지정’을 선택해 주세요.",
@@ -42,7 +42,7 @@ export function renderProgress(pair: PairProgress | undefined, memories: any[], 
     const tick = (side: string) => {
       const cell = item.cells.find(candidate => candidate.side === side)!;
       const on = cell.state === "done";
-      const label = side === "mutual" ? `${pair.persona}와 ${pair.character} 서로` : `${side}의`;
+      const label = side === "mutual" ? `${personLabel(pair.persona)}와 ${personLabel(pair.character)} 서로` : `${personLabel(side)}의`;
       return `<button type="button" class="prog__tick${cell.state === "unknown" ? " is-unknown" : ""}" aria-pressed="${on}" aria-label="${escapeHtml(label)} ${escapeHtml(item.label)} · ${on ? "아직으로 되돌리기" : "했음으로 바꾸기"}" data-action="progress-cell" data-persona="${escapeHtml(pair.persona)}" data-character="${escapeHtml(pair.character)}" data-item-id="${escapeHtml(item.id)}" data-side="${escapeHtml(side)}" data-state="${on ? "not_yet" : "done"}"><span>${on ? icon("check") : ""}</span></button>`;
     };
     const subtitle = sources.length ? sources.join("<br>") : item.custom ? "직접 추가" : "기본 항목";
@@ -56,7 +56,7 @@ export function renderProgress(pair: PairProgress | undefined, memories: any[], 
   const form = `<details class="prog__add" data-preserve-open="progress-add"><summary class="btn btn--quiet hit">${icon("add")}추가</summary><form id="pair-progress-form" class="form" data-persona="${escapeHtml(pair.persona)}" data-character="${escapeHtml(pair.character)}"><label class="field"><span>진도 이름</span><input class="input" name="label" maxlength="120" required placeholder="예: 처음 손잡기"></label><p class="hint prog__hint">이름 그대로 메인 모델에게 전해지고, 보조 모델이 장면을 보고 체크해요.</p><fieldset class="anniversary-kind"><legend class="label">방식</legend><div class="seg"><label><input type="radio" name="mode" value="each" checked><span>각자</span></label><label><input type="radio" name="mode" value="mutual"><span>서로</span></label></div></fieldset><div class="form__bar">${btn("추가", { kind: "primary", action: "submit-form", data: { formId: "pair-progress-form" } })}</div></form></details>`;
   const restore = hidden.length ? fold("숨긴 항목", hidden.map(item => `<div class="prog__restore"><span>${escapeHtml(item.label)}</span>${btn("복원", { kind: "quiet", action: "progress-restore", data: { ...data, itemId: item.id } })}</div>`).join(""), { count: hidden.length }) : "";
   const column = (name: string) => `<span class="prog__person" title="${escapeHtml(name)}"><i style="${avatarColorStyle(name)}" aria-hidden="true"></i><span>${escapeHtml(name)}</span></span>`;
-  const columns = items.length ? `<div class="prog__cols"><span></span>${column(pair.persona)}${column(pair.character)}<span></span></div>` : "";
+  const columns = items.length ? `<div class="prog__cols"><span></span>${column(personLabel(pair.persona))}${column(personLabel(pair.character))}<span></span></div>` : "";
   const completed = done.length ? `<details class="prog__fold" open data-preserve-open="progress-done"><summary>모두 했음 <span class="n">${done.length}</span></summary>${done.map(row).join("")}</details>` : "";
   const confirm = hasUnknown ? `<div class="prog__actions">${btn("나머지는 아직", { kind: "quiet", action: "progress-remaining_not_yet", data })}</div>` : "";
   const card = `<div class="prog__card">${items.length ? `${columns}${pending.map(row).join("")}${completed}` : '<p class="sub">표시할 항목이 없어요.</p>'}${confirm}</div>`;

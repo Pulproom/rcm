@@ -14,6 +14,17 @@ export const isFoldedMemory = (item: MemoryContextItem): boolean => Boolean((ite
 export const memoryCardSource = (item: MemoryContextItem): MemoryContextItem => isFoldedMemory(item)
   ? {...item,content:(item as FoldedMemory)[foldedMemory]!} : item;
 export type FactReason = "direct" | "open_seed" | "atom_path" | "mcp_atom_ref";
+/** The sole fact-hit decision: retention, role and spare budget confer no reason.
+ * Later seed/MCP selections use this same decision with their explicit typed ID. */
+export function selectFactReasons(selection: { directRelevance?: number; openSeed?: boolean; atomPath?: boolean; mcpAtomRef?: boolean }): FactReason[] {
+  return [
+    ...(selection.directRelevance && selection.directRelevance > 0 ? ["direct" as const] : []),
+    ...(selection.openSeed ? ["open_seed" as const] : []),
+    ...(selection.atomPath ? ["atom_path" as const] : []),
+    ...(selection.mcpAtomRef ? ["mcp_atom_ref" as const] : []),
+  ];
+}
+
 /** Request-local selection provenance survives object spreads, never JSON/DTO serialization. */
 export const memoryFactReasons = Symbol("memoryFactReasons");
 export type FactSelectedMemory = MemoryContextItem & { [memoryFactReasons]?: Map<string, FactReason[]> };

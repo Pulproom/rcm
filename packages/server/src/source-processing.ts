@@ -1,10 +1,11 @@
 import type { RcmDatabase } from "./db.js";
 
 /** Current coverage is the surviving source membership, never a batch's old envelope.
- * Deleted/rolled-back rows remain in the ledger for provenance, not scheduling. */
+ * Deleted/rolled-back rows remain in the ledger for provenance, not scheduling.
+ * Drive the message PK lookup from each batch's IDs, not a messages × batches scan. */
 export const appliedSourceBoundsSql = `SELECT b.id AS batch_id,MIN(m.ordinal) AS start_ordinal,MAX(m.ordinal) AS end_ordinal
   FROM extraction_batches b,json_each(b.source_message_ids_json) s
-  JOIN messages m ON m.chat_id=b.chat_id AND m.message_id=s.value
+  CROSS JOIN messages m ON m.chat_id=b.chat_id AND m.message_id=s.value
   WHERE b.chat_id=? AND b.generation_id='active' AND b.status='applied' AND m.memory_excluded=0
     AND m.lifecycle IN ('committed','client_pruned') AND m.host_visibility IN ('active','all_before')
   GROUP BY b.id`;

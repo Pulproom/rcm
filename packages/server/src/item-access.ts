@@ -1,7 +1,7 @@
 import type { RcmDatabase } from "./db.js";
 import type { ExtractionResult, ItemAccessBasis, MemoryDetailAccess, MemoryContextItem, McpQuestionAnswer } from "@rcm/shared";
 import { inspectSourceReferences, NARRATOR_ARCHIVE_HOLDER, plotKnowers } from "@rcm/shared";
-import { UNCORRECTED_SQL } from "./user-corrections.js";
+import { UNCORRECTED_SQL } from "./user-correction-sql.js";
 import { readStorySeed, accessibleStorySeed } from "./story-seeds.js";
 
 export const EVERYONE_HOLDER = "__everyone__";

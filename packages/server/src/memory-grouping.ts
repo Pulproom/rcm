@@ -2,12 +2,11 @@ import { assertChatUnlocked } from './upgrade-lock.js';
 import { assertUpgradeJobWritable } from './upgrade-lock.js';
 import { deletedMemoryKeys } from './user-deletions.js';
 import { availableMemoryKey } from './extraction-memory-keys.js';
-import { memoryHasLineCorrectionSql } from './memory-detail-edits.js';
+import { memoryHasLineCorrectionSql } from './user-correction-sql.js';
 import { randomUUID } from "node:crypto";
 import { buildSourceUnits, estimateTokens, groupingSystemPrompt, planGroupingInputs, validateGroupingResult,
   type GroupInputStage, type GroupInputUnit, type LeasedJob, type MemoryGroupingResult, type MemoryLanguage, type RpProfile } from "@rcm/shared";
 import type { RcmDatabase } from "./db.js";
-import { now } from "./db.js";
 import { refreshMemoryFts } from "./memory-search-document.js";
 import { sourceAccessFingerprint, memoryTargetFingerprint, rangeMessages, rangeTargetFingerprint, selectSourceRanges } from "./source-ranges.js";
 import { fingerprintMatches, sourceFingerprint, type SourceFingerprintItem } from "./source-fingerprint.js";
@@ -94,7 +93,7 @@ export function previewMemoryGroup(db: RcmDatabase, chatId: string, batchIds: st
 export function startMemoryGroup(db: RcmDatabase, chatId: string, batchIds: string[], review: boolean): { runId: string; jobId: string } {
   assertChatUnlocked(db,chatId);
   const payload = prepareGroup(db, chatId, batchIds, review);
-  const id = randomUUID(), timestamp = now();
+  const id = randomUUID(), timestamp = Date.now();
   const fingerprint = payload.sourceFingerprint;
   db.transaction(() => {
     db.prepare(`INSERT INTO episodes(id,chat_id,title,summary,start_revision,status,start_ordinal,end_ordinal,source_tokens,resolution,created_at,updated_at)
@@ -130,8 +129,8 @@ export function completeMemoryGroupJob(db: RcmDatabase, jobId: string, workerId:
   const payload: GroupPayload = JSON.parse(row.payload_json);
   const result = validateGroupingResult(value, payload.stages[payload.cursor]!);
   if (!fingerprintMatches(db, row.chat_id, payload.sourceFingerprint) || rangeTargetFingerprint(db, row.chat_id, payload.sourceBatchIds) !== payload.targetFingerprint) {
-    db.prepare("UPDATE episodes SET status='stale',updated_at=? WHERE id=?").run(now(), payload.episodeId);
-    db.prepare("UPDATE jobs SET status='done',lease_owner=NULL,leased_until=NULL,last_error='Source or target changed',updated_at=? WHERE id=?").run(now(), jobId);
+    db.prepare("UPDATE episodes SET status='stale',updated_at=? WHERE id=?").run(Date.now(), payload.episodeId);
+    db.prepare("UPDATE jobs SET status='done',lease_owner=NULL,leased_until=NULL,last_error='Source or target changed',updated_at=? WHERE id=?").run(Date.now(), jobId);
     return { chatId: row.chat_id, warnings: ['원문·기억·접근 권한이 바뀌어 이전 후보를 적용하지 않았어'], pendingReconciliations: 0 };
   }
   payload.results.push(result); payload.cursor++;
@@ -152,7 +151,7 @@ export function completeMemoryGroupJob(db: RcmDatabase, jobId: string, workerId:
       const next = planGroupingInputs(reviewNow ? [...payload.originalUnits, ...mergeUnits] : mergeUnits, prompt, estimateTokens, { inputTokens: payload.inputLimit });
       if (!reviewNow && next.length >= payload.stages.length) {
         db.prepare("UPDATE jobs SET payload_json=?,status='failed',lease_owner=NULL,leased_until=NULL,last_error='GROUP_NO_PROGRESS: 통합 단계가 줄어들지 않아 검토가 필요해',updated_at=? WHERE id=?")
-          .run(JSON.stringify(payload), now(), jobId);
+          .run(JSON.stringify(payload), Date.now(), jobId);
         return { chatId: row.chat_id, warnings: ['통합 단계가 줄어들지 않아 중간 결과를 보존하고 중단했어'], pendingReconciliations: 0 };
       }
       payload.priorLevels.push(previous); payload.level++; payload.stages = next; payload.cursor = 0; payload.results = [];
@@ -161,8 +160,8 @@ export function completeMemoryGroupJob(db: RcmDatabase, jobId: string, workerId:
   }
   db.transaction(() => {
     db.prepare("UPDATE jobs SET payload_json=?,status=?,attempts=0,lease_owner=NULL,leased_until=NULL,last_error=NULL,updated_at=? WHERE id=? AND lease_owner=?")
-      .run(JSON.stringify(payload), done ? 'done' : 'queued', now(), jobId, workerId);
-    db.prepare("UPDATE episodes SET status=?,updated_at=? WHERE id=?").run(done ? 'ready' : 'processing', now(), payload.episodeId);
+      .run(JSON.stringify(payload), done ? 'done' : 'queued', Date.now(), jobId, workerId);
+    db.prepare("UPDATE episodes SET status=?,updated_at=? WHERE id=?").run(done ? 'ready' : 'processing', Date.now(), payload.episodeId);
   })();
   return { chatId: row.chat_id, warnings: [], pendingReconciliations: 0 };
 }
@@ -186,11 +185,11 @@ export function applyMemoryGroup(db: RcmDatabase, chatId: string, episodeId: str
   if (episode.status === 'capsuled') return;
   if (episode.status !== 'ready' || !payload.candidate) throw error('확인할 묶기 후보가 아직 없어');
   if (!fingerprintMatches(db, chatId, payload.sourceFingerprint) || rangeTargetFingerprint(db, chatId, payload.sourceBatchIds) !== payload.targetFingerprint) {
-    db.prepare("UPDATE episodes SET status='stale',updated_at=? WHERE id=?").run(now(), episodeId);
+    db.prepare("UPDATE episodes SET status='stale',updated_at=? WHERE id=?").run(Date.now(), episodeId);
     throw error('원문·기억·접근 권한이 바뀌어 이 후보를 적용할 수 없어', 'SOURCE_CHANGED');
   }
   selectSourceRanges(db, chatId, payload.sourceBatchIds, 2);
-  const parentId = randomUUID(), timestamp = now();
+  const parentId = randomUUID(), timestamp = Date.now();
   db.transaction(() => {
     // The top-level label has seen every source, including unverified access. Its
     // scope is the intersection of ALL inputs, never the union of child scopes.
@@ -237,15 +236,15 @@ export function ungroupMemories(db: RcmDatabase, chatId: string, episodeId: stri
     db.prepare(`DELETE FROM memories WHERE chat_id=? AND id=? AND NOT (${memoryHasLineCorrectionSql()})`).run(chatId, episode.memory_id);
     pruneDetailAccessEdits(db, chatId);
     db.prepare("DELETE FROM episode_sections WHERE episode_id=?").run(episodeId);
-    db.prepare("UPDATE episodes SET status=?,memory_id=NULL,updated_at=? WHERE id=?").run(invalidated ? 'stale' : 'discarded', now(), episodeId);
+    db.prepare("UPDATE episodes SET status=?,memory_id=NULL,updated_at=? WHERE id=?").run(invalidated ? 'stale' : 'discarded', Date.now(), episodeId);
     invalidateStorySupports(db,chatId,supports);
   })();
 }
 
 export function discardMemoryGroup(db: RcmDatabase, chatId: string, episodeId: string): void {
   const job = groupJob(db, chatId, episodeId);
-  if (!db.prepare("UPDATE episodes SET status='discarded',updated_at=? WHERE id=? AND chat_id=? AND resolution='group' AND status<>'capsuled'").run(now(), episodeId, chatId).changes) throw error('적용된 묶음은 묶기 해제를 사용해 줘');
-  db.prepare("UPDATE jobs SET status='superseded',lease_owner=NULL,leased_until=NULL,updated_at=? WHERE id=?").run(now(), job.id);
+  if (!db.prepare("UPDATE episodes SET status='discarded',updated_at=? WHERE id=? AND chat_id=? AND resolution='group' AND status<>'capsuled'").run(Date.now(), episodeId, chatId).changes) throw error('적용된 묶음은 묶기 해제를 사용해 줘');
+  db.prepare("UPDATE jobs SET status='superseded',lease_owner=NULL,leased_until=NULL,updated_at=? WHERE id=?").run(Date.now(), job.id);
 }
 
 export function invalidateChangedMemoryGroups(db: RcmDatabase, chatId: string): void {
@@ -270,7 +269,7 @@ export function bindInheritedMemoryGroups(db: RcmDatabase, chatId: string): void
       stages: [], results: [], cursor: 0, level: 0, priorLevels: [], access: {}, postExtractionReview: false, reviewing: false, originalUnits: [],
       appliedFingerprint: memoryTargetFingerprint(db, chatId, [...members.map((row) => row.id), group.memory_id]) };
     db.prepare("INSERT INTO jobs(id,chat_id,type,status,payload_json,attempts,created_at,updated_at) VALUES(?,?,'memory_group','done',?,0,?,?)")
-      .run(randomUUID(), chatId, JSON.stringify(payload), now(), now());
+      .run(randomUUID(), chatId, JSON.stringify(payload), Date.now(), Date.now());
   }
 }
 
@@ -287,13 +286,13 @@ export function resplitMemoryGroupInput(db: RcmDatabase, jobId: string, payload:
   payload.inputLimit = Math.min(payload.inputLimit ?? Infinity, cap);
   payload.stages.splice(payload.cursor, 1, ...split);
   db.prepare("UPDATE jobs SET payload_json=?,status='queued',attempts=0,lease_owner=NULL,leased_until=NULL,last_error='입력 한도에 맞춰 원문 단위로 분할했어',updated_at=? WHERE id=?")
-    .run(JSON.stringify(payload), now(), jobId);
+    .run(JSON.stringify(payload), Date.now(), jobId);
   return true;
 }
 
 export function validatePendingMemoryGroup(db: RcmDatabase, chatId: string, jobId: string, payload: GroupPayload): boolean {
   if (fingerprintMatches(db, chatId, payload.sourceFingerprint) && rangeTargetFingerprint(db, chatId, payload.sourceBatchIds) === payload.targetFingerprint) return true;
-  db.prepare("UPDATE episodes SET status='stale',updated_at=? WHERE id=?").run(now(), payload.episodeId);
-  db.prepare("UPDATE jobs SET status='done',last_error='원문·기억·접근 권한이 바뀌어 생성을 중단했어요',lease_owner=NULL,leased_until=NULL,updated_at=? WHERE id=?").run(now(), jobId);
+  db.prepare("UPDATE episodes SET status='stale',updated_at=? WHERE id=?").run(Date.now(), payload.episodeId);
+  db.prepare("UPDATE jobs SET status='done',last_error='원문·기억·접근 권한이 바뀌어 생성을 중단했어요',lease_owner=NULL,leased_until=NULL,updated_at=? WHERE id=?").run(Date.now(), jobId);
   return false;
 }

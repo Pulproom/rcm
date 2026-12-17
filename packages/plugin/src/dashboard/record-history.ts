@@ -5,7 +5,7 @@ import { displayText } from "../translation.js";
 import type { TranslationDisplay } from "../types.js";
 import { sceneLocator, type SceneRef } from "./scenes.js";
 import { icon, menu, signalIcon, type MenuItem } from "./film/ui.js";
-import { nameHtml } from "./film/names.js";
+import { nameHtml, personLabels } from "./film/names.js";
 
 /**
  * A record's change history. Every version of a state, belief or promise stays in the ledger when it is
@@ -43,19 +43,20 @@ export type RecordDetailOptions = {
 };
 
 /** One record: what it says now (or last said), then every step it took to get there. */
-export function renderRecordDetail(chain: RecordChain, data: Pick<DashboardData, "memories">, options: RecordDetailOptions): string {
+export function renderRecordDetail(chain: RecordChain, data: Pick<DashboardData, "memories"> & Partial<Pick<DashboardData, "entities">>, options: RecordDetailOptions): string {
+  const label = personLabels(data.entities ?? []);
   const sceneAt = sceneLocator(data.memories ?? [], (time) => formatStoryTime(time, true));
   const copy = (text: string, key?: string) => displayText(text || "내용 없음", key ? options.translations.get(key) : undefined, options.display);
   const top = chain.versions[0];
   const item = chain.current ?? top?.item ?? {};
-  const ownerLink = (name: string) => name ? `<button type="button" class="linkbtn" data-action="open-now-owner" data-owner="${escapeHtml(name)}">${nameHtml(name)}</button>` : "World";
+  const ownerLink = (name: string) => name ? `<button type="button" class="linkbtn" data-action="open-now-owner" data-owner="${escapeHtml(name)}">${nameHtml(label(name))}</button>` : "World";
   const kindLabel = chain.kind === "belief" ? "인식" : chain.kind === "promise" ? "약속" : STATE_KIND_LABELS[chain.type] ?? "상태";
   const who = chain.kind === "belief"
-    ? `${ownerLink(String(item.holder ?? ""))} → ${escapeHtml(item.subject ?? "")} · ${kindLabel}`
+    ? `${ownerLink(String(item.holder ?? ""))} → ${escapeHtml(label(item.subject ?? ""))} · ${kindLabel}`
     : chain.kind === "promise" ? `${kindLabel} · ${escapeHtml(PROMISE_STATUS_LABELS[String(item.status)] ?? "")}`
       : `${ownerLink(String(item.subject ?? ""))} · ${kindLabel}`;
   const title = chain.kind === "promise"
-    ? `${escapeHtml(item.promisor ?? "미상")} → ${escapeHtml(item.promisee ?? "미상")}`
+    ? `${escapeHtml(label(item.promisor ?? "미상"))} → ${escapeHtml(label(item.promisee ?? "미상"))}`
     : copy(predicateLabel(item.predicate), `${chain.kind}-predicate:${item.id}`);
 
   const first = top ? sceneAt(top.from) : null;

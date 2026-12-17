@@ -1,5 +1,5 @@
 import { estimateTokens, type ChatLineageStatus, type ResolvedSetupProjection } from "@rcm/shared";
-import { sha256 } from "./context.js";
+import { sha256 } from "./sha256.js";
 import { addLog, isChatMemoryEnabled } from "./settings.js";
 import type { RuntimeState } from "./types.js";
 

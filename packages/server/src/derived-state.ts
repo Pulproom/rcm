@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { resetProgress } from "./pair-progress.js";
 import { assertChatUnlocked, chatUpgradeLock } from './upgrade-lock.js';
-import { refreshDetailFts, memoryHasLineCorrectionSql } from './memory-detail-edits.js';
+import { refreshDetailFts, refreshMemoryFts } from './memory-search-document.js';
+import { memoryHasLineCorrectionSql } from './user-correction-sql.js';
 import { syncManualCognition } from "./social-knowledge.js";
 import type { RcmDatabase } from "./db.js";
-import { refreshMemoryFts } from "./memory-search-document.js";
 import { pruneDetailAccessEdits } from "./item-access.js";
 
 /**

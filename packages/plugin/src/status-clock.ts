@@ -2,7 +2,7 @@ import { parseStatusDate, parseStatusClock, type StatusClockSource, type StatusC
 import type { RuntimeState } from "./types.js";
 import { saveSettings } from "./settings.js";
 import { cachedSourceReceipt } from "./api-client.js";
-import { sha256 } from "./context.js";
+import { sha256 } from "./sha256.js";
 
 export type ClockRegex = { in: string; flag: string; origin: string; comment: string; fingerprint: string };
 export type ClockMessage = { id: string; content: string };

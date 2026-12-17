@@ -10,7 +10,6 @@ import { createHash } from "node:crypto";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { buildSourceUnits, splitAuxiliarySource, estimateTokens, queryViewAuthority, type SearchQuerySignal } from "@rcm/shared";
 import type { RcmDatabase } from "./db.js";
-import { now } from "./db.js";
 import { memoryEmbeddingDocument } from "./memory-search-document.js";
 import { querySourceRows } from './retrieval-planner.js';
 
@@ -235,7 +234,7 @@ export class EmbeddingService {
       const count = this.db.transaction(() => {
         assertChatUnlocked(this.db,chatId);
         const items = this.db.prepare("DELETE FROM embedding_failures WHERE chat_id=? AND attempts>=?").run(chatId, MAX_ITEM_ATTEMPTS).changes;
-        const blocks = this.db.prepare("UPDATE embedding_blocks SET status='queued',attempts=0,last_error=NULL,updated_at=? WHERE chat_id=? AND status='failed'").run(now(), chatId).changes;
+        const blocks = this.db.prepare("UPDATE embedding_blocks SET status='queued',attempts=0,last_error=NULL,updated_at=? WHERE chat_id=? AND status='failed'").run(Date.now(), chatId).changes;
         return items + blocks;
       })();
       if (count) {
@@ -433,7 +432,7 @@ export class EmbeddingService {
           model=excluded.model,dimension=excluded.dimension,updated_at=excluded.updated_at
       `).run(
         item.itemId, item.chatId, item.kind, item.sourceId, item.blockId ?? null,
-        JSON.stringify(item.sourceRanges ? { messageIds: item.sourceIds, ranges: item.sourceRanges } : item.sourceIds ?? []), item.content, item.contentHash, this.model, this.dimension, now(),
+        JSON.stringify(item.sourceRanges ? { messageIds: item.sourceIds, ranges: item.sourceRanges } : item.sourceIds ?? []), item.content, item.contentHash, this.model, this.dimension, Date.now(),
       );
       const stored = this.db.prepare("SELECT rowid FROM embedding_items WHERE item_id=?").get(item.itemId) as { rowid: number };
       if (this.options.vectorEnabled) {
@@ -453,8 +452,8 @@ export class EmbeddingService {
     const requeue = this.db.prepare("UPDATE embedding_blocks SET status='queued',attempts=0,last_error=NULL,updated_at=? WHERE id=? AND status IN ('failed','queued') AND attempts>=?");
     return this.db.transaction(() => rows.reduce((count, row) => {
       const key = `embedding_rowid_recovery:${row.id}`;
-      if (mark.run(key, String(now())).changes !== 1) return count;
-      return count + requeue.run(now(), row.id, MAX_BLOCK_ATTEMPTS).changes;
+      if (mark.run(key, String(Date.now())).changes !== 1) return count;
+      return count + requeue.run(Date.now(), row.id, MAX_BLOCK_ATTEMPTS).changes;
     }, 0))();
   }
 
@@ -479,7 +478,7 @@ export class EmbeddingService {
       if (valid) continue;
       const rows = this.db.prepare("SELECT rowid FROM embedding_items WHERE block_id=?").all(block.id) as Array<{ rowid: number }>;
       this.#deleteRows(rows.map((row) => row.rowid));
-      this.db.prepare("UPDATE embedding_blocks SET status='stale',updated_at=? WHERE id=?").run(now(), block.id);
+      this.db.prepare("UPDATE embedding_blocks SET status='stale',updated_at=? WHERE id=?").run(Date.now(), block.id);
       discarded += 1;
     }
     return discarded;
@@ -539,7 +538,7 @@ export class EmbeddingService {
             attempts=CASE WHEN embedding_failures.content_hash=excluded.content_hash THEN embedding_failures.attempts+1 ELSE 1 END,
             content_hash=excluded.content_hash,last_error=excluded.last_error,updated_at=excluded.updated_at
         `);
-        for (const row of batch) record.run(row.itemId, row.chat_id, row.contentHash, 1, message.slice(0, 1000), now());
+        for (const row of batch) record.run(row.itemId, row.chat_id, row.contentHash, 1, message.slice(0, 1000), Date.now());
         this.#recordFailure(error, "index");
         break;
       }
@@ -727,7 +726,7 @@ export class EmbeddingService {
           VALUES(?,?,?,?,?,?) ON CONFLICT(item_id) DO UPDATE SET chat_id=excluded.chat_id,
           attempts=CASE WHEN embedding_failures.content_hash=excluded.content_hash THEN embedding_failures.attempts+1 ELSE 1 END,
           content_hash=excluded.content_hash,last_error=excluded.last_error,updated_at=excluded.updated_at`);
-        for (const row of batch) record.run(row.itemId, row.chat_id, row.contentHash, 1, message.slice(0, 1000), now());
+        for (const row of batch) record.run(row.itemId, row.chat_id, row.contentHash, 1, message.slice(0, 1000), Date.now());
         this.#recordFailure(error, "index"); break;
       }
     }
@@ -767,15 +766,15 @@ export class EmbeddingService {
         ORDER BY ordinal
       `).all(block.chat_id, ...ids) as MessageRow[];
       if (messages.length !== ids.length || messages.some((message) => message.host_visibility !== undefined && message.host_visibility !== "active") || transcriptBlockHash(messages) !== block.content_hash) {
-        this.db.prepare("UPDATE embedding_blocks SET status='stale',updated_at=? WHERE id=?").run(now(), block.id);
+        this.db.prepare("UPDATE embedding_blocks SET status='stale',updated_at=? WHERE id=?").run(Date.now(), block.id);
         continue;
       }
       const chunks = chunkTranscript(messages);
       if (chunks.length === 0) {
-        this.db.prepare("UPDATE embedding_blocks SET status='stale',updated_at=? WHERE id=?").run(now(), block.id);
+        this.db.prepare("UPDATE embedding_blocks SET status='stale',updated_at=? WHERE id=?").run(Date.now(), block.id);
         continue;
       }
-      this.db.prepare("UPDATE embedding_blocks SET attempts=attempts+1,updated_at=? WHERE id=?").run(now(), block.id);
+      this.db.prepare("UPDATE embedding_blocks SET attempts=attempts+1,updated_at=? WHERE id=?").run(Date.now(), block.id);
       try {
         const vectors = (await this.#request([chunks.map((chunk) => chunk.text)], "document"))[0]!;
         this.#indexSignal?.throwIfAborted();
@@ -786,7 +785,7 @@ export class EmbeddingService {
           blockId: block.id, sourceIds: chunk.messageIds, sourceRanges: chunk.ranges, content: chunk.text, contentHash: sha256(chunk.text), vector: vectors[index]!,
         }));
         this.db.prepare("UPDATE embedding_blocks SET status='indexed',chunk_count=?,last_error=NULL,updated_at=? WHERE id=?").run(
-          chunks.length, now(), block.id,
+          chunks.length, Date.now(), block.id,
         );
         indexed += chunks.length;
       } catch (error) {
@@ -795,7 +794,7 @@ export class EmbeddingService {
           throw error;
         }
         const message = error instanceof Error ? error.message : String(error);
-        this.db.prepare("UPDATE embedding_blocks SET status='failed',last_error=?,updated_at=? WHERE id=?").run(message.slice(0, 1000), now(), block.id);
+        this.db.prepare("UPDATE embedding_blocks SET status='failed',last_error=?,updated_at=? WHERE id=?").run(message.slice(0, 1000), Date.now(), block.id);
         this.#recordFailure(error, "index");
         break;
       }
@@ -809,7 +808,7 @@ export class EmbeddingService {
    */
   #queueIndexChat(chatId: string, run: () => Promise<number>): Promise<number> {
     const result = new Promise<number>((resolve,reject) => {
-      this.#pendingIndex.push({chatId,queuedAt:now(),run,resolve,reject});
+      this.#pendingIndex.push({chatId,queuedAt:Date.now(),run,resolve,reject});
     });
     if (!this.#indexDrainQueued) {
       this.#indexDrainQueued = true;
@@ -832,7 +831,7 @@ export class EmbeddingService {
                   ORDER BY j.created_at,j.rowid LIMIT 1`).get(task.chatId) as {kind:string}|undefined;
                 const lastProgress = upgrade ? this.#lastUpgradeDequeue.get(upgrade.runId)
                   ?? (this.db.prepare('SELECT created_at FROM regeneration_runs WHERE id=?').get(upgrade.runId) as {created_at:number}).created_at : 0;
-                const priority = upgrade ? (now()-lastProgress > UPGRADE_AGING_MS ? 0 : 2)
+                const priority = upgrade ? (Date.now()-lastProgress > UPGRADE_AGING_MS ? 0 : 2)
                   : job?.kind === 'background' ? 2 : 1;
                 if (priority < best || priority === best && task.queuedAt < this.#pendingIndex[selected]!.queuedAt) {
                   selected=index; best=priority;
@@ -863,7 +862,7 @@ export class EmbeddingService {
       this.#discardStaleBlocks(chatId);
       // Recover old interrupted attempts that the selection ceiling excludes.
       this.db.prepare("UPDATE embedding_blocks SET status='failed',updated_at=? WHERE chat_id=? AND status='queued' AND attempts>=?")
-        .run(now(), chatId, MAX_BLOCK_ATTEMPTS);
+        .run(Date.now(), chatId, MAX_BLOCK_ATTEMPTS);
       this.#removeInactiveMemoryItems(chatId);
       const memories = await this.#indexMemories(chatId);
       if (Date.now() < this.#indexRetryAfter || isSourceSnapshotHeld(this.db,chatId)) return memories;
@@ -894,7 +893,7 @@ export class EmbeddingService {
         if (this.db.prepare("SELECT 1 FROM regeneration_runs WHERE shadow_chat_id=? AND mode='upgrade' AND phase=1 AND status NOT IN ('discarded','applied')").get(chat.id)) return 0;
         // Only an admitted upgrade dequeue consumes its priority interval;
         // warm requests that skip locked chats must not postpone real work.
-        if (upgrade) this.#lastUpgradeDequeue.set(upgrade.runId,now());
+        if (upgrade) this.#lastUpgradeDequeue.set(upgrade.runId,Date.now());
         const scope = beginChatWork(this.db, chat.id);
         this.#indexSignal = scope.controller.signal;
         try { return await runChat(chat.id); }

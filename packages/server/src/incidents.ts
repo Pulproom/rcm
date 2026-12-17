@@ -1,4 +1,4 @@
-import { now, type RcmDatabase } from './db.js';
+import type { RcmDatabase } from './db.js';
 
 export type Incident = {
   id: number;
@@ -15,7 +15,7 @@ export function recordIncident(db: RcmDatabase, incident: Omit<Incident, 'id' | 
   }
   db.transaction(() => {
     db.prepare('INSERT INTO incidents(chat_id,kind,detail_json,created_at) VALUES(?,?,?,?)')
-      .run(chatId, incident.kind, JSON.stringify({ detail: incident.detail }), now());
+      .run(chatId, incident.kind, JSON.stringify({ detail: incident.detail }), Date.now());
     db.exec('DELETE FROM incidents WHERE id <= (SELECT id FROM incidents ORDER BY id DESC LIMIT 1 OFFSET 500)');
   })();
 }
@@ -24,7 +24,7 @@ export function recordIncident(db: RcmDatabase, incident: Omit<Incident, 'id' | 
 export function incidentsSince(db: RcmDatabase, cursor?: number, limit = 20): { incidents: Incident[]; incidentCursor: number } {
   const latest = (db.prepare("SELECT seq FROM sqlite_sequence WHERE name='incidents'").get() as {seq:number} | undefined)?.seq ?? 0;
   if (cursor !== undefined && (!Number.isSafeInteger(cursor) || cursor < 0 || cursor > latest)) return { incidents: [], incidentCursor: latest };
-  const recentSince=cursor === undefined ? now()-10*60_000 : null;
+  const recentSince=cursor === undefined ? Date.now()-10*60_000 : null;
   const rows = db.prepare(`SELECT i.id,i.chat_id chatId,c.chat_title chatLabel,i.kind,i.detail_json
     FROM incidents i LEFT JOIN chats c ON c.id=i.chat_id WHERE i.id>? AND (? IS NULL OR i.created_at>=?) ORDER BY i.id LIMIT ?`)
     .all(cursor ?? 0, recentSince, recentSince, Math.max(1, Math.min(20, Math.floor(limit)))) as Array<Incident & {detail_json:string}>;

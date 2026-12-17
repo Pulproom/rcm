@@ -1,5 +1,5 @@
 import { StateItemValidationError, stateDecisionIssues, isolateInvalidStateItems, type ReconciliationResult } from "@rcm/shared";
-import { appendJobStateDrops } from "./jobs.js";
+import { appendJobStateDrops } from "./job-progress.js";
 import { ModelContentValidationError } from "@rcm/shared";
 import { prepareProgress, validateProgressPatches, type ProgressDrop } from "./pair-progress.js";
 import { ROLEPLAY_ARCHIVE_FRAMING, MEMORY_ADDITION_GUIDANCE, memoryAdditionUserNote } from "@rcm/shared";
@@ -7,7 +7,7 @@ import { canAutomaticallyChange } from "./user-corrections.js";
 import { stateCandidateValue } from './now-delivery.js';
 import { createHash } from "node:crypto";
 import { estimateTokens, measureAuxiliaryPrompt, mergeStateExtraction,
-  StateExtractionSchema, StateObservationSchema, ReconciliationDecisionSchema, ExtractedSocialRelationSchema,
+  StateObservationSchema, ReconciliationDecisionSchema, ExtractedSocialRelationSchema,
   ExtractedMemoryDetailSchema, ExtractedMemorySchema, ItemAccessGrantSchema, SocialKnowledgeSchema,
   RelationshipEventSchema, PhysicalIntimacyEventSchema, SeedResolutionSchema, buildSourceUnits, type ExtractionDraftResult, type ReconciliationSubmission } from "@rcm/shared";
 import type { RcmDatabase } from "./db.js";

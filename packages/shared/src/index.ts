@@ -664,7 +664,7 @@ export const TurnPrepareResponseSchema = z.object({
   requiresLanguageReprocess: z.boolean().optional().default(false),
   packet: z.string(),
   stableAnchors: z.string(),
-  assembly: z.object({chargedTokens:z.number().int().nonnegative(),renderedTokens:z.number().int().nonnegative()}).passthrough().optional(),
+  assembly: z.object({chargedTokens:z.number().int().nonnegative(),renderedTokens:z.number().int().nonnegative(),processedThroughMessageId:z.string().nullable().optional()}).passthrough().optional(),
   estimatedTokens: z.number().int(),
   selected: z.array(MemoryContextItemSchema),
   // Inspector-only copies of final rendered state lines; never retrieval grants.
@@ -2541,7 +2541,7 @@ export * from './dashboard-home-pairs.js';
 export * from './dashboard-story.js';
 export * from './dashboard-view.js';
 export {buildSceneLog,storyWeekday,type SceneChip,type SceneCard,type SceneDay} from './dashboard-scene-log.js';
-export {dashboardPeople,dashboardPersonNames} from './dashboard-people.js';
+export {dashboardPeople,dashboardPersonNames,matchPersonaEntity} from './dashboard-people.js';
 export {buildCast,type CastMember} from './dashboard-cast.js';
 
 export * from './translation-cache.js';

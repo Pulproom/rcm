@@ -2,8 +2,9 @@ import { recordUpgradeIncident } from './incidents.js';
 import { enqueueFinalLedgerConsistency } from './ledger-consistency.js';
 import { randomUUID } from 'node:crypto';
 import { estimateTokens, PickerSetupProjectionSchema, CHAT_WORK_HELD_MESSAGE, type ResolvedSetupProjection } from '@rcm/shared';
-import { now, type RcmDatabase } from './db.js';
-import { DEFAULT_EXTRACTION_CONTRACTS, editProtectedMessageIds, manualRetryPayload } from './jobs.js';
+import type { RcmDatabase } from './db.js';
+import { DEFAULT_EXTRACTION_CONTRACTS, manualRetryPayload } from './jobs.js';
+import { editProtectedMessageIds, responseTurns } from './turn-clock.js';
 import { legacyMemorySummary, isChatCurrent, markChatRebuilt } from './legacy-memory.js';
 import { assertChatUnlocked } from './upgrade-lock.js';
 import { abortChatWork, isChatWorkHeld } from './chat-work.js';
@@ -15,7 +16,6 @@ import { rangeMessages, type RangeMessage } from './source-ranges.js';
 import { fingerprintMatches, sourceFingerprint, type SourceFingerprintItem } from './source-fingerprint.js';
 import { sourceInventory, assertSourceSnapshotAccepted, isSourceSnapshotHeld } from './source-snapshot.js';
 import { createChatBackup } from './backup.js';
-import { responseTurns } from './turn-clock.js';
 
 export type UpgradeRun = {
   id: string; chatId: string; shadowChatId: string; phase: 1 | 2;
@@ -97,7 +97,7 @@ export function startUpgrade(db:RcmDatabase,chatId:string,opts:{backup:boolean;r
     const contracts = {...DEFAULT_EXTRACTION_CONTRACTS};
     db.prepare(`INSERT INTO regeneration_runs(id,chat_id,mode,shadow_chat_id,source_fingerprint_json,post_extraction_review,
       status,phase,range_json,contract,created_at,updated_at) VALUES(?,?,'upgrade',?,?,0,'processing',1,?,?,?,?)`)
-      .run(runId,chatId,shadowChatId,JSON.stringify(range.fingerprint),JSON.stringify(range),`${contracts.event}/${contracts.state}`,now(),now());
+      .run(runId,chatId,shadowChatId,JSON.stringify(range.fingerprint),JSON.stringify(range),`${contracts.event}/${contracts.state}`,Date.now(),Date.now());
     db.prepare('UPDATE regeneration_runs SET backup_path=? WHERE id=?').run(backupPath,runId);
     const queuedJobs = enqueueRegenerationShadow(db,chatId,shadowChatId,0,false,range.sourceMessageIds,runId,{...contracts,resolvedSetup:setup.data,identityHints:opts.identityHints ?? {}});
     if (!queuedJobs) throw failure('NO_REGENERATION_WORK');
@@ -108,7 +108,7 @@ export function startUpgrade(db:RcmDatabase,chatId:string,opts:{backup:boolean;r
     const embeddingsParticipating = phase2EmbeddingAvailability.get(db)?.() ?? false;
     db.prepare('UPDATE regeneration_runs SET preview_json=? WHERE id=?').run(JSON.stringify({retiredJobIds,embeddingsParticipating}),runId);
     db.prepare(`UPDATE jobs SET status='queued',attempts=MAX(0,attempts-1),lease_owner=NULL,leased_until=NULL,updated_at=?
-      WHERE chat_id=? AND status='leased'`).run(now(),chatId);
+      WHERE chat_id=? AND status='leased'`).run(Date.now(),chatId);
     abortChatWork(db,chatId,new Error('CHAT_UPGRADING'));
     return {runId,shadowChatId,queuedJobs};
   })();
@@ -152,7 +152,7 @@ export function refreshUpgradeRun(db:RcmDatabase,runId:string): void {
   // Fresh calibration's local setup projections inform extraction's prior
   // context. Once extraction/ledger are done, phase 2 owns rebuilding projections.
   db.prepare("DELETE FROM relationship_projections WHERE chat_id=? AND projection_origin='setup'").run(run.shadow_chat_id);
-  db.prepare("UPDATE regeneration_runs SET status='ready',error=NULL,updated_at=? WHERE id=?").run(now(),runId);
+  db.prepare("UPDATE regeneration_runs SET status='ready',error=NULL,updated_at=? WHERE id=?").run(Date.now(),runId);
   if (phase2Dependencies.has(db)) {
     // Completion may still be inside its ingest transaction and have shadow
     // housekeeping left. Promote only once that synchronous stack has returned.
@@ -213,16 +213,16 @@ export function resumeUpgrade(db:RcmDatabase,chatId:string,runId:string): void {
     db.prepare(`UPDATE regeneration_runs SET preview_json=json_set(COALESCE(preview_json,'{}'),'$.retiredJobIds',json(?)) WHERE id=?`)
       .run(JSON.stringify((db.prepare('SELECT id FROM jobs WHERE chat_id=?').all(chatId) as {id:string}[]).map(row=>row.id)),runId);
     db.prepare(`UPDATE jobs SET status='queued',attempts=MAX(0,attempts-1),lease_owner=NULL,leased_until=NULL,updated_at=?
-      WHERE chat_id=? AND status='leased'`).run(now(),chatId);
+      WHERE chat_id=? AND status='leased'`).run(Date.now(),chatId);
     abortChatWork(db,chatId,new Error('CHAT_UPGRADING'));
     db.prepare(`UPDATE jobs SET status='queued',attempts=0,lease_owner=NULL,leased_until=NULL,last_error=NULL,
       payload_json=json_remove(payload_json,'$.nextAttemptAt'),updated_at=?
-      WHERE chat_id=? AND status='failed' AND json_extract(payload_json,'$.upgradeRunId')=?`).run(now(),run.shadow_chat_id,runId);
+      WHERE chat_id=? AND status='failed' AND json_extract(payload_json,'$.upgradeRunId')=?`).run(Date.now(),run.shadow_chat_id,runId);
     db.prepare(`UPDATE extraction_batches SET status='queued',updated_at=? WHERE chat_id=? AND status='failed'
       AND job_id IN (SELECT id FROM jobs WHERE chat_id=? AND status='queued' AND json_extract(payload_json,'$.upgradeRunId')=?)`)
-      .run(now(),run.shadow_chat_id,run.shadow_chat_id,runId);
-    db.prepare("UPDATE initial_calibrations SET status='queued',last_error=NULL,updated_at=? WHERE chat_id=? AND status='failed' AND EXISTS(SELECT 1 FROM jobs WHERE chat_id=? AND type='initial_calibration' AND status='queued')").run(now(),run.shadow_chat_id,run.shadow_chat_id);
-    db.prepare("UPDATE regeneration_runs SET status='processing',error=NULL,updated_at=? WHERE id=?").run(now(),runId);
+      .run(Date.now(),run.shadow_chat_id,run.shadow_chat_id,runId);
+    db.prepare("UPDATE initial_calibrations SET status='queued',last_error=NULL,updated_at=? WHERE chat_id=? AND status='failed' AND EXISTS(SELECT 1 FROM jobs WHERE chat_id=? AND type='initial_calibration' AND status='queued')").run(Date.now(),run.shadow_chat_id,run.shadow_chat_id);
+    db.prepare("UPDATE regeneration_runs SET status='processing',error=NULL,updated_at=? WHERE id=?").run(Date.now(),runId);
   })();
 }
 
@@ -239,7 +239,7 @@ export function checkUpgradeSource(db:RcmDatabase,chatId:string,runId:string): '
     && fingerprintMatches(db,chatId,range.fingerprint)) return 'ok';
   db.transaction(() => {
     cancelUpgrade(db,chatId,runId);
-    db.prepare("UPDATE regeneration_runs SET error='SOURCE_CHANGED',updated_at=? WHERE id=?").run(now(),runId);
+    db.prepare("UPDATE regeneration_runs SET error='SOURCE_CHANGED',updated_at=? WHERE id=?").run(Date.now(),runId);
     recordUpgradeIncident(db,runId,'upgrade_failed');
   })();
   return 'SOURCE_CHANGED';
@@ -333,7 +333,7 @@ export function runUpgradePhase2(db:RcmDatabase,chatId:string,runId:string,deps 
         db.transaction(() => {
           const contract = (db.prepare('SELECT contract FROM regeneration_runs WHERE id=?').get(runId) as {contract:string}).contract;
           markChatRebuilt(db,chatId,contract);
-          db.prepare("UPDATE regeneration_runs SET status='applied',error=NULL,updated_at=? WHERE id=?").run(now(),runId);
+          db.prepare("UPDATE regeneration_runs SET status='applied',error=NULL,updated_at=? WHERE id=?").run(Date.now(),runId);
           recordUpgradeIncident(db,runId,'upgrade_done');
         })();
         return;
@@ -342,7 +342,7 @@ export function runUpgradePhase2(db:RcmDatabase,chatId:string,runId:string,deps 
         const state = JSON.parse((db.prepare('SELECT preview_json FROM regeneration_runs WHERE id=?').get(runId) as {preview_json:string}).preview_json ?? '{}');
         state.phase2Attempts = (state.phase2Attempts ?? 0) + 1;
         const exhausted = state.phase2Attempts >= 3;
-        db.prepare('UPDATE regeneration_runs SET preview_json=?,error=?,updated_at=? WHERE id=?').run(JSON.stringify(state),exhausted ? String(error instanceof Error ? error.message : error) : null,now(),runId);
+        db.prepare('UPDATE regeneration_runs SET preview_json=?,error=?,updated_at=? WHERE id=?').run(JSON.stringify(state),exhausted ? String(error instanceof Error ? error.message : error) : null,Date.now(),runId);
         if (exhausted) { recordUpgradeIncident(db,runId,'upgrade_failed'); return; }
         requeuePhase2Failures(db,chatId,runId);
       }
@@ -357,7 +357,7 @@ export function retryUpgradePhase2(db:RcmDatabase,chatId:string,runId:string): P
   const run = requireRun(db,chatId,runId);
   if (run.phase !== 2 || !['finishing','failed'].includes(run.status)) throw failure('PHASE_LOCKED');
   db.prepare(`UPDATE regeneration_runs SET status='finishing',error=NULL,
-    preview_json=json_set(COALESCE(preview_json,'{}'),'$.phase2Attempts',0),updated_at=? WHERE id=?`).run(now(),runId);
+    preview_json=json_set(COALESCE(preview_json,'{}'),'$.phase2Attempts',0),updated_at=? WHERE id=?`).run(Date.now(),runId);
   requeuePhase2Failures(db,chatId,runId);
   return runUpgradePhase2(db,chatId,runId);
 }
@@ -372,7 +372,7 @@ function requeuePhase2Failures(db:RcmDatabase,chatId:string,runId:string): void 
     const rows=db.prepare(`SELECT id,payload_json FROM jobs WHERE chat_id=? AND status='failed'
       AND json_extract(payload_json,'$.upgradePhase2RunId')=?`).all(chatId,runId) as {id:string;payload_json:string}[];
     const update=db.prepare(`UPDATE jobs SET status='queued',attempts=0,lease_owner=NULL,leased_until=NULL,last_error=NULL,payload_json=?,updated_at=? WHERE id=?`);
-    for (const row of rows) update.run(JSON.stringify(manualRetryPayload(JSON.parse(row.payload_json))),now(),row.id);
+    for (const row of rows) update.run(JSON.stringify(manualRetryPayload(JSON.parse(row.payload_json))),Date.now(),row.id);
   })();
 }
 
@@ -398,7 +398,7 @@ export function refreshChatUpgrade(db:RcmDatabase,chatId:string): void {
 
 function failUpgrade(db:RcmDatabase,runId:string,error:string): void {
   db.transaction(() => {
-    db.prepare("UPDATE regeneration_runs SET status='failed',error=?,updated_at=? WHERE id=?").run(error,now(),runId);
+    db.prepare("UPDATE regeneration_runs SET status='failed',error=?,updated_at=? WHERE id=?").run(error,Date.now(),runId);
     recordUpgradeIncident(db,runId,'upgrade_failed');
   })();
 }

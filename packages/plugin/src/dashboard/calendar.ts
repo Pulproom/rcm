@@ -1,31 +1,21 @@
 import {
-  addDaysToIsoDate,
-  birthdayPeople,
-  buildAnniversaries,
-  calculateOccasions,
   daysInCalendarMonth,
-  eventOccurrenceInMonth,
   extractDatedScheduleFromText,
   formatIsoDate,
-  isFutureAssertionSchedule,
+  promiseScheduledFor,
   isPersonEntityType,
   isoDateDiffDays,
-  latestStoryTime,
   occasionOffsetLabel,
   parseIsoDate,
-  storyTimeToIsoDate,
-  upcomingCalendarEvents,
   weekdayOfIsoDate,
   type CalendarEvent,
   type CalendarRecurrence,
 } from "@rcm/shared";
 import type { DashboardData } from "../dashboard.js";
 import { displayText } from "../translation.js";
-import type { TranslationDisplay } from "../types.js";
+import type { RuntimeState, TranslationDisplay } from "../types.js";
 import { btn, escapeHtml, icon, empty } from "./film/ui.js";
 import { nameHtml } from "./film/names.js";
-import { buildPairs } from "./pairs.js";
-import { sceneNumbers } from "./scenes.js";
 
 export type CalendarItemKind = "event" | "anniversary" | "birthday" | "schedule";
 
@@ -87,6 +77,90 @@ export function buildUpcomingCalendarEntries(data:DashboardData, asOfIso:string|
 }
 export interface CalendarViewState {year?:number;month?:number;selectedDate?:string;editing?:CalendarEditorDraft;busy?:boolean}
 const WEEKDAYS_KO = ["일", "월", "화", "수", "목", "금", "토"] as const;
+export const calendarDatePattern = /^\d{4}-\d{2}-\d{2}$/;
+
+export function calendarOnDate(date: string, anchor: CalendarViewState): CalendarViewState {
+  const [year, month] = date.split("-").map(Number);
+  return { year: year || anchor.year, month: month || anchor.month, selectedDate: date };
+}
+
+export function moveCalendarMonth(data: DashboardData, view: CalendarViewState | undefined, delta: number): CalendarViewState {
+  let { year, month } = resolveCalendarAnchor(data, view);
+  month += delta;
+  while (month < 1) { month += 12; year -= 1; }
+  while (month > 12) { month -= 12; year += 1; }
+  return { ...view, year, month, selectedDate: formatIsoDate(year, month, 1), editing: undefined };
+}
+
+export function calendarDraft(data: DashboardData, state: RuntimeState, date: string, event?: CalendarEvent): CalendarEditorDraft {
+  return {
+    ...(event ? { id: event.id } : {}),
+    chatId: data.chatId ?? state.current?.chatId, serverUrl: state.settings.serverUrl,
+    title: event?.title ?? "", date, allDay: event?.allDay ?? true, time: event?.time ?? "14:00",
+    recurrence: event?.recurrence ?? "once", participants: event ? [...event.participants] : [],
+    privateToParticipants: event?.privateToParticipants ?? false, note: event?.note ?? "",
+  };
+}
+
+export function calendarFromRecord(data: DashboardData, state: RuntimeState, view: CalendarViewState | undefined, target: DOMStringMap): CalendarViewState {
+  const anchor = resolveCalendarAnchor(data, view);
+  const draft = calendarDraft(data, state, anchor.selectedDate);
+  const id = target.id ?? "";
+  let schedule;
+  if (target.kind === "promise") {
+    const row = data.promises.find(item => String(item.id) === id);
+    if (row) {
+      draft.title = String(row.content ?? "").slice(0, 120);
+      draft.participants = [row.promisor, row.promisee].filter(Boolean);
+      schedule = extractDatedScheduleFromText(promiseScheduledFor(row), { referenceDate: anchor.asOfIso, allowYearless: true });
+    }
+  } else if (target.kind === "assertion") {
+    const row = data.assertions.find(item => String(item.id) === id);
+    if (row) {
+      draft.title = String(row.value ?? "").slice(0, 120);
+      if (row.subject) draft.participants = [String(row.subject)];
+      schedule = extractDatedScheduleFromText(row.value);
+    }
+  }
+  if (schedule) draft.date = schedule.date;
+  if (schedule?.time) { draft.time = schedule.time; draft.allDay = false; }
+  return { ...calendarOnDate(draft.date, anchor), editing: draft };
+}
+
+export function syncCalendarInput(input: HTMLInputElement): void {
+  const form = input.closest<HTMLFormElement>("#calendar-event-form");
+  if (!form) return;
+  if (input.dataset.action === "calendar-allday-toggle") {
+    const time = form.querySelector<HTMLInputElement>('input[name="time"]');
+    if (time) time.disabled = input.checked;
+    form.querySelector(".cal-form__time-field")?.toggleAttribute("data-all-day", input.checked);
+  }
+  if (input.name === "participant") {
+    const privacy = form.querySelector<HTMLInputElement>('input[name="privateToParticipants"]');
+    if (!privacy) return;
+    privacy.disabled = !form.querySelector('input[name="participant"]:checked');
+    if (privacy.disabled) privacy.checked = false;
+  }
+}
+
+export function calendarEventPayload(form: FormData, values: Record<string, FormDataEntryValue>) {
+  const allDay = form.has("allDay");
+  const participants = form.getAll("participant").map((value) => String(value).trim()).filter(Boolean);
+  const payload = {
+    title: String(values.title ?? "").trim(),
+    date: String(values.date ?? "").trim(),
+    allDay,
+    time: allDay ? null : (String(values.time ?? "").trim() || null),
+    recurrence: (["once", "monthly", "yearly"].includes(String(values.recurrence)) ? String(values.recurrence) : "once") as CalendarRecurrence,
+    participants,
+    privateToParticipants: participants.length > 0 && form.has("privateToParticipants"),
+    note: String(values.note ?? "").trim() || null,
+  };
+  if (!payload.title) throw new Error("일정 제목을 입력해 주세요.");
+  if (!calendarDatePattern.test(payload.date)) throw new Error("올바른 날짜를 골라 주세요.");
+  return payload;
+}
+
 const RECURRENCE_LABELS: Record<CalendarRecurrence,string> = {once:"한 번만",monthly:"매월",yearly:"매년"};
 function formatOffsetBadge(diff:number|null|undefined) {return diff == null ? "" : diff === 0 ? "기준일" : diff > 0 ? `D-${diff}` : `D+${Math.abs(diff)}`;}
 function monthGridCells(year: number, month: number): Array<{ date: string | null; day: number | null; weekday: number }> {

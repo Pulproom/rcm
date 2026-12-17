@@ -148,3 +148,10 @@ export function rebuildMixedScriptFtsIfNeeded(db: RcmDatabase): number {
     return rebuilt;
   })();
 }
+
+export function refreshDetailFts(db:RcmDatabase, id:string):void {
+  const item=db.prepare('SELECT * FROM memory_details WHERE id=?').get(id) as Record<string,any>|undefined;
+  db.prepare('DELETE FROM memory_detail_fts WHERE detail_id=?').run(id);
+  if (item?.active && !item.user_hidden) db.prepare('INSERT INTO memory_detail_fts(detail_id,chat_id,memory_id,text,participants,locations) VALUES(?,?,?,?,?,?)')
+    .run(id,item.chat_id,item.memory_id,augmentSearchText(item.text),augmentSearchText(JSON.parse(item.participants_json).join(' ')),augmentSearchText(JSON.parse(item.locations_json).join(' ')));
+}

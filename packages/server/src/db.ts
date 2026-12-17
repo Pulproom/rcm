@@ -1317,12 +1317,10 @@ export function openDatabase(path: string): DatabaseHandle {
   return { db, vectorEnabled: currentVectorEnabled };
 }
 
-export const now = (): number => Date.now();
-
 export function purgeExpiredRevisionBodies(db: RcmDatabase): number {
   return db.prepare(`
     UPDATE message_revisions
     SET content = NULL
     WHERE purge_after IS NOT NULL AND purge_after <= ? AND content IS NOT NULL
-  `).run(now()).changes;
+  `).run(Date.now()).changes;
 }

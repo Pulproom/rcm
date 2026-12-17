@@ -1,8 +1,7 @@
 import { retiredBatchSourceSql } from './source-processing.js';
 import { ExtractionResultSchema, type ExtractionResult } from '@rcm/shared';
 import type { RcmDatabase } from './db.js';
-import { refreshMemoryFts } from './memory-search-document.js';
-import { refreshDetailFts } from './memory-detail-edits.js';
+import { refreshMemoryFts, refreshDetailFts } from './memory-search-document.js';
 import { parseSourceFingerprintJson } from './source-fingerprint.js';
 import { readDetailAccessEdits, writeDetailAccessEdits, promiseContributionChain, restorePromiseEventKind, projectPromiseRow } from './item-access.js';
 import { snapshotRegenerationItems, structuralJson, type RegenerationItemChange, type RegenerationItemSnapshot } from './regeneration-items.js';

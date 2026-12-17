@@ -1,10 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { type MessageHostVisibility, type MessageVisibilitySnapshot } from "@rcm/shared";
 import type { RcmDatabase } from "./db.js";
-import { now } from "./db.js";
 import { queueRelationshipProjection } from "./relationship-projections.js";
 import { deactivateItemAccess } from "./item-access.js";
-import { UNCORRECTED_SQL } from "./user-corrections.js";
+import { UNCORRECTED_SQL } from "./user-correction-sql.js";
 import { invalidateStorySupports, storyMemorySupportIds } from "./story-spine.js";
 
 export function deactivateDerivedMemories(db: RcmDatabase, chatId: string, memoryIds: string[], revision: number): void {
@@ -19,7 +18,7 @@ export function deactivateDerivedMemories(db: RcmDatabase, chatId: string, memor
   deactivateItemAccess(db, chatId, "dialogue", dialogueIds);
   deactivateItemAccess(db, chatId, "promise", promiseIds);
   deactivateItemAccess(db, chatId, "physical_milestone", milestoneIds);
-  db.prepare(`UPDATE memories SET active=0,updated_at=? WHERE id IN (${placeholders})`).run(now(), ...memoryIds);
+  db.prepare(`UPDATE memories SET active=0,updated_at=? WHERE id IN (${placeholders})`).run(Date.now(), ...memoryIds);
   db.prepare(`DELETE FROM memory_fts WHERE memory_id IN (${placeholders})`).run(...memoryIds);
   db.prepare(`DELETE FROM memory_detail_fts WHERE memory_id IN (${placeholders})`).run(...memoryIds);
   db.prepare(`UPDATE memory_details SET active=0 WHERE memory_id IN (${placeholders})`).run(...memoryIds);
@@ -29,7 +28,7 @@ export function deactivateDerivedMemories(db: RcmDatabase, chatId: string, memor
   db.prepare(`UPDATE promises SET status='invalidated',updated_revision=? WHERE ${UNCORRECTED_SQL} AND source_memory_id IN (${placeholders})`).run(revision, ...memoryIds);
   for (const promise of promiseRows) {
     const ordinal = (db.prepare("SELECT MAX(m.ordinal) AS ordinal FROM evidence_spans e JOIN messages m ON m.chat_id=e.chat_id AND m.message_id=e.message_id WHERE e.memory_id=?").get(promise.source_memory_id) as { ordinal: number | null }).ordinal;
-    db.prepare("INSERT INTO promise_events(id,chat_id,promise_id,promise_key,promisor,promisee,content,status,source_memory_id,source_ordinal,created_revision,created_at) VALUES(?,?,?,?,?,?,?,'invalidated',?,?,?,?)").run(randomUUID(), chatId, promise.id, promise.promise_key, promise.promisor, promise.promisee, promise.content, promise.source_memory_id, ordinal, revision, now());
+    db.prepare("INSERT INTO promise_events(id,chat_id,promise_id,promise_key,promisor,promisee,content,status,source_memory_id,source_ordinal,created_revision,created_at) VALUES(?,?,?,?,?,?,?,'invalidated',?,?,?,?)").run(randomUUID(), chatId, promise.id, promise.promise_key, promise.promisor, promise.promisee, promise.content, promise.source_memory_id, ordinal, revision, Date.now());
   }
   const pairs = db.prepare(`SELECT DISTINCT from_entity,to_entity FROM relationship_events WHERE source_memory_id IN (${placeholders})`).all(...memoryIds) as Array<{ from_entity: string; to_entity: string }>;
   db.prepare(`UPDATE relationship_events SET active=0 WHERE source_memory_id IN (${placeholders})`).run(...memoryIds);
@@ -57,7 +56,7 @@ function cancelQueuedJobsContaining(db: RcmDatabase, chatId: string, hiddenIds: 
       db.prepare(`
         UPDATE messages SET extraction_state=CASE WHEN host_visibility IN ('active','all_before') AND lifecycle='committed' THEN 'pending' ELSE 'blocked' END,updated_at=?
         WHERE chat_id=? AND message_id=? AND extraction_state IN ('queued','cancelled')
-      `).run(now(), chatId, id);
+      `).run(Date.now(), chatId, id);
     }
   }
 }
@@ -75,7 +74,7 @@ export function applyHostVisibilityProjection(
   const byId = new Map(stored.map((row) => [row.message_id, row]));
   const hidden = new Set<string>();
   let changes = 0;
-  const timestamp = now();
+  const timestamp = Date.now();
   for (const item of projection) {
     const previous = byId.get(item.id);
     if (!previous || previous.host_visibility === item.visibility) continue;

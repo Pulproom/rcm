@@ -4,14 +4,21 @@ import type { DashboardData } from "../dashboard.js";
 import type { PairDiaryFilter, PairDiarySort } from "./pair-detail.js";
 import type { MemoryLandmarkPatchQueue } from "./landmark-mutations.js";
 import { remapHiddenAnniversariesAfterDelete } from "./diary.js";
+import type { FlowAxis } from "./relationship-flow.js";
+import type { RelationshipFlowView } from "./relationship-flow-view.js";
 
 export interface PairViewState {
+  emotionMode: "now" | "flow";
+  flowViews: Map<string, RelationshipFlowView>;
   diaryFilter: PairDiaryFilter;
   diarySort: PairDiarySort;
   anniversaryEditorEntryId: string;
 }
 
-export const createPairView = (): PairViewState => ({ diaryFilter: "all", diarySort: "newest", anniversaryEditorEntryId: "" });
+export const createPairView = (): PairViewState => ({
+  diaryFilter: "all", diarySort: "newest", anniversaryEditorEntryId: "",
+  emotionMode: "now", flowViews: new Map(),
+});
 
 export type AnniversaryAction = "toggle-anniversary-always" | "delete-anniversary" | "hide-anniversary";
 export function isAnniversaryAction(action: string | undefined): action is AnniversaryAction {
@@ -20,6 +27,7 @@ export function isAnniversaryAction(action: string | undefined): action is Anniv
 
 export interface PairActionHost {
   render(): void;
+  updateFlowReadout(element: HTMLElement, names: [string, string], axis: FlowAxis, scene: number): void;
   openEditor(kind: "new" | "designate" | "cancel"): void;
 }
 
@@ -32,7 +40,7 @@ export interface AnniversaryMutationContext {
 }
 
 export interface PairController {
-  handleViewAction(action: string | undefined, target: HTMLElement): boolean;
+  handleViewAction(action: string | undefined, target: HTMLElement, selectedRelationship: string): boolean;
   applyDiarySort(value: string): void;
   changeProgress(action: string, target: HTMLElement, chatId: string): Promise<void>;
   addProgress(form: HTMLFormElement, values: Record<string, FormDataEntryValue>, chatId: string): Promise<void>;
@@ -53,7 +61,25 @@ const landmarkEntryIndex = (items: StoredLandmarkKind[], target: StoredLandmarkK
 export function createPairController(view: PairViewState, root: HTMLElement,
   client: Pick<ServerClient, "request" | "patchMemory" | "putViewPreferences">, host: PairActionHost): PairController {
   return {
-    handleViewAction(action, target) {
+    handleViewAction(action, target, selectedRelationship) {
+      if (action === "pair-flow-scrub") {
+        const scene = Number(target.dataset.scene);
+        if (!Number.isInteger(scene) || scene < Number(target.dataset.first) || scene > Number(target.dataset.last)) return true;
+        const axis = target.dataset.axis as FlowAxis;
+        view.flowViews.set(selectedRelationship, { axis, scene });
+        const readout = target.closest(".duet-panel")?.querySelector<HTMLElement>("[data-flow-readout]");
+        if (readout) host.updateFlowReadout(readout, [target.dataset.from!, target.dataset.to!], axis, scene);
+        return true;
+      }
+      if (action === "pair-emotion-view" || action === "pair-flow-axis") {
+        const { value, axis } = target.dataset;
+        if (action === "pair-emotion-view") view.emotionMode = value === "flow" ? "flow" : "now";
+        else view.flowViews.set(selectedRelationship, { axis });
+        host.render();
+        Array.from(root.querySelectorAll<HTMLElement>("[data-action]")).find(element => element.dataset.action === action
+          && element.dataset.value === value && element.dataset.axis === axis)?.focus({ preventScroll: true });
+        return true;
+      }
       if (action === "pair-diary-filter") {
         const next = target.dataset.value as PairDiaryFilter;
         if (["all", "key", "intimacy", "heart", "promise", "bookmark"].includes(next)) view.diaryFilter = next;

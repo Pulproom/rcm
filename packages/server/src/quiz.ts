@@ -3,7 +3,7 @@ import { ROLEPLAY_ARCHIVE_FRAMING } from "@rcm/shared";
 import { createHash, randomUUID } from "node:crypto";
 import { acceptQuizItems, orderStoryMemories, estimateTokens, measureAuxiliaryPrompt, isScene, sceneNumbers, QUIZ_BATCH_SIZE, quizDateLabel, QUIZ_MIX, QUIZ_REFILL_BELOW,
   type QuizRegenerateResponse, type QuizStatus, type LeasedJob, type MemoryLanguage, type RpProfile, type QuizJobMeta, type QuizAnswerResponse, type QuizDraftItem, type QuizNextResponse, type QuizQuestion, type QuizStats } from "@rcm/shared";
-import { now, type RcmDatabase } from "./db.js";
+import type { RcmDatabase } from "./db.js";
 import { auxiliaryModelReady } from "./server-llm.js";
 import { initialCalibrationView } from "./initial-calibration.js";
 
@@ -203,7 +203,7 @@ export function quizUnits(db: RcmDatabase, chatId: string): QuizUnit[] {
 }
 
 function ensureState(db: RcmDatabase, chatId: string): void {
-  db.prepare("INSERT OR IGNORE INTO quiz_state(chat_id,updated_at) VALUES(?,?)").run(chatId, now());
+  db.prepare("INSERT OR IGNORE INTO quiz_state(chat_id,updated_at) VALUES(?,?)").run(chatId, Date.now());
 }
 
 function quizState(db: RcmDatabase, chatId: string): QuizStateRow {
@@ -225,10 +225,10 @@ function openQuizCount(db: RcmDatabase, chatId: string): number {
 
 function retireInvalidQuizItems(db: RcmDatabase, chatId: string, scenes: QuizSceneRow[]): void {
   db.prepare(`UPDATE quiz_items SET retired_at=? WHERE chat_id=? AND retired_at IS NULL
-    AND memory_id NOT IN (SELECT value FROM json_each(?))`).run(now(), chatId, JSON.stringify(scenes.map(scene => scene.id)));
+    AND memory_id NOT IN (SELECT value FROM json_each(?))`).run(Date.now(), chatId, JSON.stringify(scenes.map(scene => scene.id)));
   const retireChanged = db.prepare(`UPDATE quiz_items SET retired_at=? WHERE chat_id=? AND memory_id=? AND retired_at IS NULL
     AND memory_fingerprint IS NOT NULL AND memory_fingerprint<>?`);
-  for (const scene of scenes) retireChanged.run(now(), chatId, scene.id, sceneFingerprint(scene));
+  for (const scene of scenes) retireChanged.run(Date.now(), chatId, scene.id, sceneFingerprint(scene));
 }
 
 function quizGenerating(db: RcmDatabase, chatId: string): boolean {
@@ -238,8 +238,8 @@ function quizGenerating(db: RcmDatabase, chatId: string): boolean {
 export function setQuizEnabled(db: RcmDatabase, chatId: string, enabled: boolean): void {
   db.transaction(() => {
     ensureState(db, chatId);
-    db.prepare("UPDATE quiz_state SET enabled=?,updated_at=? WHERE chat_id=?").run(enabled ? 1 : 0, now(), chatId);
-    if (!enabled) db.prepare("UPDATE jobs SET status='superseded',lease_owner=NULL,leased_until=NULL,updated_at=? WHERE chat_id=? AND type='quiz' AND status='queued'").run(now(), chatId);
+    db.prepare("UPDATE quiz_state SET enabled=?,updated_at=? WHERE chat_id=?").run(enabled ? 1 : 0, Date.now(), chatId);
+    if (!enabled) db.prepare("UPDATE jobs SET status='superseded',lease_owner=NULL,leased_until=NULL,updated_at=? WHERE chat_id=? AND type='quiz' AND status='queued'").run(Date.now(), chatId);
   })();
 }
 
@@ -269,7 +269,7 @@ export function inheritQuizzes(db: RcmDatabase, parent: string, child: string, m
   }
   db.prepare("DELETE FROM quiz_items WHERE chat_id=?").run(child);
   db.prepare(`INSERT OR REPLACE INTO quiz_state(chat_id,enabled,streak,best_streak,answered,correct,last_batch_scene_count,updated_at)
-    VALUES(?,?,?,?,?,?,?,?)`).run(child, enabled, state.streak, state.best_streak, state.answered, state.correct, state.last_batch_scene_count, now());
+    VALUES(?,?,?,?,?,?,?,?)`).run(child, enabled, state.streak, state.best_streak, state.answered, state.correct, state.last_batch_scene_count, Date.now());
   const batchIds = new Map<string, string>();
   const progress = sourceProgress(db, child);
   const insert = db.prepare(`INSERT INTO quiz_items(id,chat_id,batch_id,format,difficulty,question,options_json,answer_index,explanation,quote,memory_id,memory_fingerprint,
@@ -287,7 +287,7 @@ export function inheritQuizzes(db: RcmDatabase, parent: string, child: string, m
       // Archived provenance retains quota age; it can never be leased or refilled as a live job.
       db.prepare("INSERT INTO jobs(id,chat_id,type,status,payload_json,attempts,created_at,updated_at) VALUES(?,?,'quiz','archived',?,0,?,?)")
         .run(batchId, child, JSON.stringify({sourceTurns:Number.isFinite(turns) ? Math.min(turns,progress.turns) : progress.turns,
-          sceneCount:childMemoryScenes.length, ...(metadata?.exhausted ? {exhausted:true} : {})}), row.created_at, now());
+          sceneCount:childMemoryScenes.length, ...(metadata?.exhausted ? {exhausted:true} : {})}), row.created_at, Date.now());
     }
     insert.run(randomUUID(), child, batchId, row.format, row.difficulty, row.question, row.options_json, row.answer_index, row.explanation, row.quote,
       scene.id, sceneFingerprint(scene), row.position, row.created_at, row.answered_at, row.chosen_index, row.correct, row.retry_after, row.retired_at);
@@ -299,13 +299,13 @@ export function inheritQuizzes(db: RcmDatabase, parent: string, child: string, m
 export function disableAllQuizzes(db: RcmDatabase): void {
   for (const row of db.prepare('SELECT id FROM chats').all() as {id:string}[]) assertChatUnlocked(db,row.id);
   db.transaction(() => {
-    db.prepare("UPDATE quiz_state SET enabled=0,updated_at=?").run(now());
-    db.prepare("UPDATE jobs SET status='superseded',lease_owner=NULL,leased_until=NULL,updated_at=? WHERE type='quiz' AND status='queued'").run(now());
+    db.prepare("UPDATE quiz_state SET enabled=0,updated_at=?").run(Date.now());
+    db.prepare("UPDATE jobs SET status='superseded',lease_owner=NULL,leased_until=NULL,updated_at=? WHERE type='quiz' AND status='queued'").run(Date.now());
   })();
 }
 
 function enqueueQuiz(db: RcmDatabase, chatId: string, sceneCount: number): void {
-  const timestamp = now();
+  const timestamp = Date.now();
   db.prepare(`INSERT INTO jobs(id,chat_id,type,status,payload_json,attempts,created_at,updated_at)
     VALUES(?,?,'quiz','queued',?,0,?,?)`).run(randomUUID(), chatId, JSON.stringify({ sceneCount, sourceTurns: sourceProgress(db, chatId).turns }), timestamp, timestamp);
 }
@@ -323,7 +323,7 @@ export function regenerateQuizzes(db: RcmDatabase, chatId: string): QuizRegenera
     ensureState(db, chatId);
     if (!quizState(db, chatId).enabled) return { retired: 0, enqueued: false, reason: "disabled" };
     if (!quizGenerationEligible(db, chatId)) return { retired: 0, enqueued: false, reason: "no_material" };
-    const retired = db.prepare("UPDATE quiz_items SET retired_at=? WHERE chat_id=? AND retired_at IS NULL AND answered_at IS NULL").run(now(), chatId).changes;
+    const retired = db.prepare("UPDATE quiz_items SET retired_at=? WHERE chat_id=? AND retired_at IS NULL AND answered_at IS NULL").run(Date.now(), chatId).changes;
     if (!quizUnits(db, chatId).some(unit => unit.remaining > 0)) return { retired, enqueued: false, reason: "no_material" };
     enqueueQuiz(db, chatId, quizSceneRows(db, chatId).length);
     return { retired, enqueued: true };
@@ -362,7 +362,7 @@ export function maybeEnqueueQuiz(db: RcmDatabase, chatId: string): boolean {
 export function storeQuizBatch(db: RcmDatabase, chatId: string, batchId: string, items: QuizDraftItem[], refs: Record<string, string>, sceneCount: number, fingerprints?: Record<string, string>): number {
   return db.transaction(() => {
     ensureState(db, chatId);
-    const timestamp = now();
+    const timestamp = Date.now();
     const insert = db.prepare(`INSERT INTO quiz_items(id,chat_id,batch_id,format,difficulty,question,options_json,answer_index,explanation,quote,memory_id,memory_fingerprint,position,created_at)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
     const scenes = new Map(quizContentRows(db, chatId).map(scene => [scene.id, scene]));
@@ -442,7 +442,7 @@ export function answerQuiz(db: RcmDatabase, chatId: string, itemId: string, chos
     if (eligible) {
       const correct = chosenIndex === item.answer_index ? 1 : 0;
       // A persisted per-item attempt version, strictly increasing even within one millisecond.
-      const timestamp = Math.max(now(), (item.answered_at ?? 0) + 1);
+      const timestamp = Math.max(Date.now(), (item.answered_at ?? 0) + 1);
       const retryAfter = correct ? null : quizState(db, chatId).answered + 1 + 3;
       db.prepare("UPDATE quiz_items SET answered_at=?,chosen_index=?,correct=?,retry_after=? WHERE id=?")
         .run(timestamp, chosenIndex, correct, retryAfter, itemId);
@@ -471,7 +471,7 @@ export function resetQuizStats(db: RcmDatabase, chatId: string): QuizStats {
     // Rebase deadlines before clearing the counter, preserving each remaining wait.
     db.prepare("UPDATE quiz_items SET retry_after=MAX(0,retry_after-?) WHERE chat_id=? AND retry_after IS NOT NULL")
       .run(quizState(db, chatId).answered, chatId);
-    db.prepare("UPDATE quiz_state SET streak=0,best_streak=0,answered=0,correct=0,updated_at=? WHERE chat_id=?").run(now(), chatId);
+    db.prepare("UPDATE quiz_state SET streak=0,best_streak=0,answered=0,correct=0,updated_at=? WHERE chat_id=?").run(Date.now(), chatId);
     return quizStats(db, chatId);
   })();
 }
@@ -650,7 +650,7 @@ export function completeQuizJob(db: RcmDatabase, jobId: string, workerId: string
     });
     const accepted = storeQuizBatch(db, row.chat_id, jobId, bounded.slice(0, target).map(item => shuffleQuizOptions(stripQuizGlosses(item), random)), payload.refs, payload.sceneCount, payload.fingerprints);
     db.prepare("UPDATE jobs SET payload_json=? WHERE id=?").run(JSON.stringify({ ...payload, sourceTurns: sourceProgress(db, row.chat_id).turns, exhausted: accepted < target }), jobId);
-    db.prepare("UPDATE jobs SET status='done',lease_owner=NULL,leased_until=NULL,last_error=NULL,updated_at=? WHERE id=?").run(now(), jobId);
+    db.prepare("UPDATE jobs SET status='done',lease_owner=NULL,leased_until=NULL,last_error=NULL,updated_at=? WHERE id=?").run(Date.now(), jobId);
     return { chatId: row.chat_id, accepted, warnings: dropped ? [`퀴즈 ${dropped}개는 형식이 맞지 않아 제외했어.`] : [] };
   })();
 }

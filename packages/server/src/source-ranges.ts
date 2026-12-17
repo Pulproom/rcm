@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { publicKnowledgeScope } from "./item-access.js";
 import { contiguousSourceRangeSelection, estimateTokens } from "@rcm/shared";
 import type { RcmDatabase } from "./db.js";
-import { editProtectedMessageIds } from "./jobs.js";
+import { editProtectedMessageIds } from "./turn-clock.js";
 import { fingerprintMatches, isOrdinalFallbackMessageId, parseSourceFingerprintJson } from "./source-fingerprint.js";
 import { stripThoughtBlocks } from "./source-text.js";
 

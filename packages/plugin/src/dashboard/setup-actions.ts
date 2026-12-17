@@ -59,6 +59,7 @@ export interface SetupController {
 export function createSetupController(setupView: SetupViewState, root: HTMLElement, state: RuntimeState,
   client: Pick<ServerClient, "request">, host: SetupActionHost): SetupController {
   const { render } = host;
+  let confirmationShownFor: string | undefined;
   const assertUpgradeEnabled = () => {
     if (!state.current || !isChatMemoryEnabled(state.settings,state.current.chatId,state.current.characterId) || host.getData().upgrade?.workEnabled === false)
       throw Object.assign(new Error(CHAT_WORK_HELD_MESSAGE),{code:'CHAT_WORK_OFF'});
@@ -165,9 +166,15 @@ export function createSetupController(setupView: SetupViewState, root: HTMLEleme
       render();
     },
     async observeRefresh(refreshed, isCurrentRefresh) {
-      if (refreshed.initialCalibration?.status === "awaiting_confirmation"
-        && ["overview", "data", "operations"].includes(host.getActiveTab())) host.setActiveTab("initial");
       const setupChatId = refreshed.chatId;
+      if (refreshed.initialCalibration?.status === "awaiting_confirmation") {
+        const tab = host.getActiveTab();
+        if (tab === "initial" && !setupView.picker) confirmationShownFor = setupChatId;
+        if (setupChatId !== confirmationShownFor && ["overview", "data", "operations"].includes(tab)) {
+          host.setActiveTab("initial");
+          return host.refresh();
+        }
+      } else if (refreshed.initialCalibration) confirmationShownFor = undefined;
       if (setupChatId && setupChatId === state.current?.chatId && !currentLineageOperation(state)) {
         observeSetupAttention(state, setupChatId, refreshed.initialCalibration?.status, refreshed.lineage);
         if (!setupView.openChecked.has(setupChatId)) {

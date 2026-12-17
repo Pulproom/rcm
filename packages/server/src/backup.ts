@@ -25,8 +25,9 @@ import { dirname, join, resolve } from 'node:path';
 import { deleteDerivedRows, renewMemoryEpoch } from "./derived-state.js";
 import { memoryTransferQueuedJobs, cancelQueuedMemoryTransferJobs } from "./jobs.js";
 import { storyTranslationKeyMap } from "./story-spine.js";
-import { migrateTranslationKeys, pruneTranslationCache, remapReaderTranslationId, translationCacheKey } from "./translation-cache.js";
-import { ledgerEditOriginsKey, readRemovedAliases, readUserDeletions, removedAliasesKey, userDeletionsKey, type Deletion, type RemovedAliases } from "./user-deletions.js";
+import { invalidateTranslations, migrateTranslationKeys, pruneTranslationCache, remapReaderTranslationId, translationCacheKey } from "./translation-cache.js";
+import { ledgerEditOriginsKey, readUserDeletions, userDeletionsKey, type Deletion } from "./user-deletions.js";
+import { readRemovedAliases, removedAliasesKey, type RemovedAliases } from "./entities.js";
 import { dialogueAccessIdentityKey, detailAccessEditsKey } from "./item-access.js";
 
 export const BACKUP_VERSION = 35 as const;
@@ -790,6 +791,8 @@ export function transplantCompleteArchive(db: RcmDatabase, archive: Uint8Array, 
       try { db.prepare(`DELETE FROM embedding_vectors_v4_chat WHERE rowid IN (${vectorRows.map(() => "?").join(",")})`).run(...vectorRows.map((row) => BigInt(row.rowid))); } catch { /* sqlite-vec is optional */ }
     }
     deleteDerivedRows(db, targetChatId);
+    // Relationship and recognition translations reuse the same keys across replacements.
+    invalidateTranslations(db, { chatId: targetChatId });
     for (const [key, value] of [
       [userDeletionsKey(targetChatId), JSON.stringify([...readUserDeletions(db, targetChatId), ...deletions.map(rewriteDeletion)])],
       [ledgerEditOriginsKey(targetChatId), JSON.stringify(Object.fromEntries(Object.entries(origins).map(([id, entry]) => [rewriteIdentifier(id, ids), rewriteDeletion(entry)])))],
@@ -800,6 +803,15 @@ export function transplantCompleteArchive(db: RcmDatabase, archive: Uint8Array, 
     db.prepare("UPDATE chats SET engaged_at=COALESCE(engaged_at,?) WHERE id=?").run(Date.now(), targetChatId);
     db.prepare("DELETE FROM messages WHERE chat_id=? AND source_kind='archive'").run(targetChatId);
     for (const table of insertionOrder) if (transplantTables.has(table)) insertRows(db, table, remapped[table] ?? []);
+    // Transfer the ledger decision, never the source's picker input, jobs or backfill request.
+    const setup = tables.initial_calibrations?.find(row => row.chat_id === sourceChatId);
+    if (setup && ["ready", "inherited", "skipped", "awaiting_confirmation"].includes(String(setup.status))) {
+      const status = setup.status === "ready" ? "inherited" : setup.status;
+      const now = Date.now();
+      db.prepare(`INSERT INTO initial_calibrations(chat_id,status,origin,setup_fingerprint,confirmation_required,locked_at,confirmed_at,created_at,updated_at)
+        VALUES(?,?,'inherited',?,?,?,?,?,?)`).run(targetChatId, status, setup.setup_fingerprint, status === "awaiting_confirmation" ? 1 : 0,
+          setup.locked_at, setup.confirmed_at, now, now);
+    }
     // Later target edits must follow every imported revision.
     db.prepare("UPDATE chats SET revision=? WHERE id=?").run(lineageRevisionFloor(db,targetChatId),targetChatId);
     for (const row of remapped.extraction_batches ?? []) {

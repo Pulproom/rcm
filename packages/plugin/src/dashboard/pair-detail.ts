@@ -10,7 +10,7 @@ import { birthdayPeople } from "./birthdays.js";
 import { chartPersonColors } from "./person-colors.js";
 import { buildSceneLog, type SceneCard, type SceneChip, type SceneDay } from "./scene-log.js";
 import { intimacyLabelTranslationKey, milestoneLabel, normalizeName, type PairSummary, pairKey, relationshipLabelTranslationKey } from "./pairs.js";
-import { nameHtml } from "./film/names.js";
+import { nameHtml, personLabels } from "./film/names.js";
 import { sceneDate } from "./film/scene.js";
 import { detailAccessLine, avatar, btn, contactRow, empty, field, filters, fold, icon, menu, seg, type MenuItem } from "./film/ui.js";
 import { promiseChainKey } from "./record-history.js";
@@ -144,7 +144,7 @@ const renderSceneLog = (days: SceneDay[], options: PairDetailRenderOptions, pres
   return `${renderChronicle(entries.slice(0, cut), options)}${more}`;
 };
 
-const renderView = (item: any | undefined, from: string, to: string, options: PairDetailRenderOptions): string => {
+const renderView = (item: any | undefined, from: string, to: string, options: PairDetailRenderOptions, personLabel: (name: string) => string): string => {
   const directionKey = `${from}|${to}`;
   const items: MenuItem[] = [
     { label: "관계 수정", icon: "edit", action: "edit-relationship", data: { directionKey } },
@@ -153,8 +153,8 @@ const renderView = (item: any | undefined, from: string, to: string, options: Pa
   // Projection pending is the server-owned placeholder, not a prose classification.
   const summary = ["Projection pending", "아직 계산 전"].includes(String(item?.summary).trim()) ? "" : String(item?.summary ?? "");
   const tensions = (item?.activeTensions ?? []).map((text: string, index: number) => `<li>${icon("cloud")}${options.copy(text, `relationship:${directionKey}:tension:${index}`)}</li>`).join("");
-  const face = `<div class="pov__head"><h3>${avatar(from, "sm")}${nameHtml(from)}<span class="pov__to">→ ${escapeHtml(to)}</span></h3></div><div class="pov__card">${summary ? `<p class="pov__text">${options.copy(summary, `relationship:${directionKey}:summary`)}</p>` : ""}${tensions ? `<ul class="beats tensions">${tensions}</ul>` : ""}${summary || tensions || item?.summary === "" ? "" : '<p class="pov__none">아직 관측되지 않음</p>'}</div>`;
-  return `<div class="pov">${menu({ label: `${from}의 시선`, items, face: { html: face, className: "pov__face" } })}</div>`;
+  const face = `<div class="pov__head"><h3>${avatar(personLabel(from), "sm")}${nameHtml(personLabel(from))}<span class="pov__to">→ ${escapeHtml(personLabel(to))}</span></h3></div><div class="pov__card">${summary ? `<p class="pov__text">${options.copy(summary, `relationship:${directionKey}:summary`)}</p>` : ""}${tensions ? `<ul class="beats tensions">${tensions}</ul>` : ""}${summary || tensions || item?.summary === "" ? "" : '<p class="pov__none">아직 관측되지 않음</p>'}</div>`;
+  return `<div class="pov">${menu({ label: `${personLabel(from)}의 시선`, items, face: { html: face, className: "pov__face" } })}</div>`;
 };
 
 const canonicalAxes = Object.keys(RelationshipProjectionItemSchema.shape.axes.shape);
@@ -170,9 +170,9 @@ const STRONG_LEVELS = ["strong", "deep", "high", "extreme"];
  * Both directions' feelings as mirrored meters: the first direction grows left from the axis name, the second right,
  * each in its person's chart colour (the same pair of colours as 흐름).
  */
-const emotionMeters = (directions: readonly Direction[], axes: string[], valueOf: (item: any, axis: string) => RelationshipAxisValue | undefined, options: PairDetailRenderOptions, label: string, footer = ""): string => {
+const emotionMeters = (directions: readonly Direction[], axes: string[], valueOf: (item: any, axis: string) => RelationshipAxisValue | undefined, options: PairDetailRenderOptions, label: string, personLabel: (name: string) => string, footer = ""): string => {
   let unobserved = false;
-  const [first, second] = chartPersonColors(directions[0]?.[0] ?? "", directions[1]?.[0] ?? "");
+  const [first, second] = chartPersonColors(personLabel(directions[0]?.[0] ?? ""), personLabel(directions[1]?.[0] ?? ""));
   const tone = (color: { h: number; s: number; l: number }) => `--pc:hsl(${color.h} ${color.s}% ${color.l}%)`;
   const side = (item: any, axis: string, end: "l" | "r") => {
     const value = item ? valueOf(item, axis) : undefined;
@@ -186,7 +186,7 @@ const emotionMeters = (directions: readonly Direction[], axes: string[], valueOf
     const word = `<span class="feel__word${known && STRONG_LEVELS.includes(value.level) ? " is-strong" : ""}"${trend ? ` title="${escapeHtml(`${level} · ${trend}`)}"` : ""}>${end === "l" ? `${arrow}${escapeHtml(level)}` : `${escapeHtml(level)}${arrow}`}</span>`;
     return `<div class="feel__side feel__side--${end}"><span class="feel__bar${cls}"><i style="width:${fill}%"></i></span>${word}</div>`;
   };
-  const dir = ([from, to]: Direction) => `<span class="meters__dir">${avatar(from, "sm")}${icon("arrow-right")}${avatar(to, "sm")}<span class="sr-only">${escapeHtml(from)} → ${escapeHtml(to)}</span></span>`;
+  const dir = ([from, to]: Direction) => `<span class="meters__dir">${avatar(personLabel(from), "sm")}${icon("arrow-right")}${avatar(personLabel(to), "sm")}<span class="sr-only">${escapeHtml(personLabel(from))} → ${escapeHtml(personLabel(to))}</span></span>`;
   const rows = axes.map((axis) => `<div class="feel"><span class="feel__axis">${escapeHtml(options.axisLabels[axis] ?? axis)}</span>${side(directions[0]?.[2], axis, "l")}${side(directions[1]?.[2], axis, "r")}</div>`).join("");
   return `<div class="meters" role="group" aria-label="${escapeHtml(label)}" style="${tone(first)};--pc2:hsl(${second.h} ${second.s}% ${second.l}%)"><div class="meters__head">${directions[0] ? dir(directions[0]) : ""}${directions[1] ? dir(directions[1]) : ""}</div>${rows}${unobserved ? '<p class="meters__note">— 아직 관측되지 않음</p>' : ""}${footer}</div>`;
 };
@@ -200,7 +200,7 @@ const renderEmotions = (data: DashboardData, directions: readonly Direction[], o
     { value: "now", label: "지금", pressed: options.flowView?.mode !== "flow", action: "pair-emotion-view" },
     { value: "flow", label: "흐름", pressed: options.flowView?.mode === "flow", action: "pair-emotion-view" },
   ]);
-  return `<section class="psec"><div class="sec-head"><h2 class="sec">감정 <span class="n">${axes.length}</span></h2>${switcher}</div>${options.flowView?.mode === "flow" ? renderRelationshipFlow(data, directions, options, meta) : emotionMeters(directions, axes, options.axisValue, options, "서로의 감정", footer)}</section>`;
+  return `<section class="psec"><div class="sec-head"><h2 class="sec">감정 <span class="n">${axes.length}</span></h2>${switcher}</div>${options.flowView?.mode === "flow" ? renderRelationshipFlow(data, directions, options, meta) : emotionMeters(directions, axes, options.axisValue, options, "서로의 감정", personLabels(data.entities ?? []), footer)}</section>`;
 };
 
 
@@ -212,10 +212,11 @@ import { pairOpenPromises } from "@rcm/shared";
 export { pairOpenPromises } from "@rcm/shared";
 
 /** A promise as an app row: what was promised, then who → whom as small avatars, 예정 and its scene. Shared by the pair and person sheets. */
-export function appPromiseRow(item: any, copy: (text: string, key: string) => string, sceneAt: (target: unknown) => { label: string } | null, accessEditing?: string): string {
+export function appPromiseRow(item: any, copy: (text: string, key: string) => string, sceneAt: (target: unknown) => { label: string } | null, accessEditing: string | undefined, personLabel: (name: string) => string): string {
+  const from = personLabel(String(item.promisor ?? "")), to = personLabel(String(item.promisee ?? ""));
   const scene = sceneAt(item.source_memory_id ?? item.sourceMemoryId ?? item.lastMention?.ordinal);
   const meta = [item.scheduled_for ? `<span class="pair-pill">예정</span>${escapeHtml(formatStoryTime(item.scheduled_for))}` : "", scene ? escapeHtml(scene.label) : ""].filter(Boolean).join('<span class="dot">·</span>');
-  return `<li class="entry"><button type="button" class="entry__face entry__tap pair-row" data-action="open-now-record" data-key="${escapeHtml(promiseChainKey(item))}"><span class="pair-row__ic is-blue">${icon("check")}</span><span class="pair-row__tx"><span class="pair-row__t">${copy(String(item.content ?? ""), `promise:${item.id ?? item.promise_key ?? ""}`)}</span><span class="pair-row__s"><span class="pair-row__who">${avatar(String(item.promisor ?? ""), "sm")}${icon("arrow-right")}${avatar(String(item.promisee ?? ""), "sm")}<span class="pair-row__names">${escapeHtml(String(item.promisor ?? ""))} → ${escapeHtml(String(item.promisee ?? ""))}</span></span>${meta}</span></span>${icon("chevron")}</button>${detailAccessLine("", item, accessEditing === item.id, "promise")}</li>`;
+  return `<li class="entry"><button type="button" class="entry__face entry__tap pair-row" data-action="open-now-record" data-key="${escapeHtml(promiseChainKey(item))}"><span class="pair-row__ic is-blue">${icon("check")}</span><span class="pair-row__tx"><span class="pair-row__t">${copy(String(item.content ?? ""), `promise:${item.id ?? item.promise_key ?? ""}`)}</span><span class="pair-row__s"><span class="pair-row__who">${avatar(from, "sm")}${icon("arrow-right")}${avatar(to, "sm")}<span class="pair-row__names">${escapeHtml(from)} → ${escapeHtml(to)}</span></span>${meta}</span></span>${icon("chevron")}</button>${detailAccessLine("", item, accessEditing === item.id, "promise")}</li>`;
 }
 
 /** App rows in one card; past `limit` the rest fold behind 더 보기. */
@@ -233,6 +234,7 @@ export function renderRelationshipRow(pair: PairSummary, scenes: number, selecte
 }
 
 export function renderPairDetail(data: DashboardData, pair: PairSummary, options: PairDetailRenderOptions): string {
+  const personLabel = personLabels(data.entities ?? []);
   const anniversaries = buildAnniversaries(data, pair, data.viewPreferences?.hiddenAnniversaries ?? []);
   const firstMet = earliestFirstMetStoryTime(anniversaries);
   const days = daysSinceFirstMet(anniversaries, storyToday(data));
@@ -255,7 +257,7 @@ export function renderPairDetail(data: DashboardData, pair: PairSummary, options
   const bar = `<div class="reader__bar"><button type="button" class="back hit" data-action="back-relationship-list">${icon("back")}<span>관계</span></button><div class="reader__acts">${pageMenu}</div></div>`;
   if (options.editingContent) {
     const role = [pair.label ? options.copy(pair.label, relationshipLabelTranslationKey(pair)) : "", `${allScenes}장면 함께함`].filter(Boolean).join(" · ");
-    const titles = `<section class="titles titles--plain"><div class="pair-avs">${avatar(lead, "xl")}${avatar(other, "xl")}</div><h2 class="pair-name">${[lead, other].map((name) => `<button type="button" class="pair-name__who" data-action="open-relationship-person" data-person-name="${escapeHtml(name)}">${nameHtml(name)}</button>`).join(" &amp; ")}</h2><p class="pair-tie">${role}</p></section>`;
+    const titles = `<section class="titles titles--plain"><div class="pair-avs">${avatar(personLabel(lead), "xl")}${avatar(personLabel(other), "xl")}</div><h2 class="pair-name">${[lead, other].map((name) => `<button type="button" class="pair-name__who" data-action="open-relationship-person" data-person-name="${escapeHtml(name)}">${nameHtml(personLabel(name))}</button>`).join(" &amp; ")}</h2><p class="pair-tie">${role}</p></section>`;
     return `<article class="reader pairsheet">${bar}${titles}<div class="pairsheet__edit">${options.editingContent}</div></article>`;
   }
 
@@ -301,24 +303,24 @@ export function renderPairDetail(data: DashboardData, pair: PairSummary, options
       { label: "삭제", icon: "delete", action: "delete-world", data, danger: true },
     ];
   }
-  const [firstTone, secondTone] = chartPersonColors(lead, other);
+  const [firstTone, secondTone] = chartPersonColors(personLabel(lead), personLabel(other));
   const tones = `--pc:hsl(${firstTone.h} ${firstTone.s}% ${firstTone.l}%);--pc2:hsl(${secondTone.h} ${secondTone.s}% ${secondTone.l}%)`;
   const relationPills = basicRelations.map((item: any) => {
     const label = String(item?.socialRelation?.label ?? "기본 관계");
     // The pair's own label shares the list row's translation, so the hero and the row read the same.
     const text = pair.label && normalizeName(label) === normalizeName(pair.label) ? options.copy(label, relationshipLabelTranslationKey(pair)) : options.copy(label, `relation-label:${item.id}`);
     // A one-way relation (스승, 보호자…) also names its direction; a mutual one reads by its name alone.
-    const way = item?.socialRelation?.direction === "mutual" ? "" : `<small class="pair-rel__way"> · ${escapeHtml(String(item?.subject ?? ""))} 쪽</small>`;
+    const way = item?.socialRelation?.direction === "mutual" ? "" : `<small class="pair-rel__way"> · ${escapeHtml(personLabel(String(item?.subject ?? "")))} 쪽</small>`;
     return menu({ label, items: relationMenuItems(item), face: { className: "pair-rel", html: `<span>${text}</span>${way}` } });
   }).join("");
-  const names = [lead, other].map((name) => `<button type="button" class="pair-name__who" data-action="open-relationship-person" data-person-name="${escapeHtml(name)}">${nameHtml(name)}</button>`).join('<span class="pair-name__amp">&amp;</span>');
+  const names = [lead, other].map((name) => `<button type="button" class="pair-name__who" data-action="open-relationship-person" data-person-name="${escapeHtml(name)}">${nameHtml(personLabel(name))}</button>`).join('<span class="pair-name__amp">&amp;</span>');
   // Read the pair's numbers as one quiet line under the names.
   const facts = [
     days === null ? "" : `<span>함께한 지 <b>${days}일</b></span>`,
     firstMet ? `<span>첫 만남 <b>${escapeHtml(shortDate(firstMet))}</b></span>` : `<button type="button" class="pair-facts__add" data-action="new-first-met" data-key="${escapeHtml(pair.key)}">${icon("add")}첫 만남 추가</button>`,
     `<span><b>${allScenes}</b>장면</span>`,
   ].filter(Boolean).join("");
-  const hero = `<section class="titles titles--plain pair-hero"><div class="pair-avs">${avatar(lead, "xl")}${avatar(other, "xl")}</div><h2 class="pair-name">${names}</h2>${relationPills ? `<div class="pair-rels">${relationPills}</div>` : ""}<p class="pair-facts">${facts}</p></section>`;
+  const hero = `<section class="titles titles--plain pair-hero"><div class="pair-avs">${avatar(personLabel(lead), "xl")}${avatar(personLabel(other), "xl")}</div><h2 class="pair-name">${names}</h2>${relationPills ? `<div class="pair-rels">${relationPills}</div>` : ""}<p class="pair-facts">${facts}</p></section>`;
 
   const say = (holder: string, subject: string, end: "l" | "r", mine = false) => {
     const item = socialKnowledge.find((candidate) => normalizeName(candidate.holder) === normalizeName(holder) && normalizeName(candidate.subject) === normalizeName(subject));
@@ -328,18 +330,18 @@ export function renderPairDetail(data: DashboardData, pair: PairSummary, options
     const others = known.filter((name) => !terms.some((term) => normalizeName(term) === normalizeName(name)));
     const words = [...terms.map((term) => `<b>${escapeHtml(term)}</b>`), ...others.map(escapeHtml)].join(" · ");
     const line = `<span class="say__bub notranslate${words ? "" : " is-empty"}" translate="no">${words || "아직 부르는 이름이 없어요"}</span>`;
-    const inner = `${mine ? "" : avatar(holder, "sm")}${line}`;
+    const inner = `${mine ? "" : avatar(personLabel(holder), "sm")}${line}`;
     return options.canEditCalls
-      ? `<button type="button" class="say say--${end}${mine ? " is-mine" : ""}" data-action="edit-address" data-holder="${escapeHtml(holder)}" data-subject="${escapeHtml(subject)}" aria-label="${escapeHtml(holder)} → ${escapeHtml(subject)} 이름·호칭 ${known.length || terms.length ? "수정" : "추가"}">${inner}</button>`
+      ? `<button type="button" class="say say--${end}${mine ? " is-mine" : ""}" data-action="edit-address" data-holder="${escapeHtml(holder)}" data-subject="${escapeHtml(subject)}" aria-label="${escapeHtml(personLabel(holder))} → ${escapeHtml(personLabel(subject))} 이름·호칭 ${known.length || terms.length ? "수정" : "추가"}">${inner}</button>`
       : `<div class="say say--${end}${mine ? " is-mine" : ""}">${inner}</div>`;
   };
   const says = isPersonaPair ? `${say(other, lead, "l")}${say(lead, other, "r", true)}` : `${say(lead, other, "l")}${say(other, lead, "r")}`;
   const callCard = says ? `<section class="psec pair-calls"><h2 class="sec">서로를 부르는 말</h2><div class="says" style="${tones}">${says}</div></section>` : "";
 
   const basisFooter = basisItems.length ? `<details class="meters__basis" data-preserve-open="pair-basis:${escapeHtml(pair.key)}"><summary>이 감정의 판단 근거 ${basisItems.length}</summary><ul>${basisItems.map((item: any) => `<li>${options.copy(String(item?.reason ?? ""), `relationship-event:${item.id}:reason`)}</li>`).join("")}</ul></details>` : "";
-  const hearts = `<section class="psec"><h2 class="sec">서로의 마음</h2><div class="povs">${directions.map(([from, to, item]) => renderView(item, from, to, options)).join("")}</div></section>`;
+  const hearts = `<section class="psec"><h2 class="sec">서로의 마음</h2><div class="povs">${directions.map(([from, to, item]) => renderView(item, from, to, options, personLabel)).join("")}</div></section>`;
 
-  const promiseList = promises.map((item: any) => appPromiseRow(item, options.copy, sceneAt, options.accessEditing));
+  const promiseList = promises.map((item: any) => appPromiseRow(item, options.copy, sceneAt, options.accessEditing, personLabel));
   const promiseCard = promises.length ? `<section class="psec"><h2 class="sec">약속 <span class="n">${promises.length}</span></h2>${appListCard(promiseList, `pair-promises:${pair.key}`)}</section>` : "";
 
   const currentStoryTime = storyToday(data);
@@ -373,9 +375,9 @@ export function renderPairDetail(data: DashboardData, pair: PairSummary, options
   const addIntimacy = btn("추가", { kind: "quiet", icon: "add", action: "new-intimacy", data: { a: pair.a, b: pair.b }, hit: true });
   const intimacyCard = keepsakes.length ? `<section class="psec"><div class="sec-head"><h2 class="sec">스킨십 기록 <span class="n">${keepsakes.length}</span></h2>${addIntimacy}</div>${appListCard(keepsakes, `intimacy:${pair.key}`)}</section>` : "";
 
-  const initialViews = initialDirections.filter(([, , item]) => item).map(([from, to, item]) => `<div class="pov"><div class="pov__head"><h3>${avatar(from, "sm")}${nameHtml(from)}<span class="pov__to">→ ${escapeHtml(to)}</span></h3></div>${item?.summary ? `<p class="pov__text">${options.copy(String(item.summary), `initial-relationship:${item?.id ?? `${from}|${to}`}:summary`)}</p>` : ""}</div>`).join("");
-  const initialCard = initialItems.length ? `<section class="psec"><h2 class="sec">처음 설정된 관계</h2>${fold("캐릭터 카드에서 읽은 처음 모습", `${initialFelt ? emotionMeters(initialDirections, canonicalAxes, initialAxis, options, "처음 설정된 감정") : ""}<div class="povs povs--initial">${initialViews}</div>`, { role: "section", preserveKey: `pair-initial:${pair.key}` })}</section>` : "";
+  const initialViews = initialDirections.filter(([, , item]) => item).map(([from, to, item]) => `<div class="pov"><div class="pov__head"><h3>${avatar(personLabel(from), "sm")}${nameHtml(personLabel(from))}<span class="pov__to">→ ${escapeHtml(personLabel(to))}</span></h3></div>${item?.summary ? `<p class="pov__text">${options.copy(String(item.summary), `initial-relationship:${item?.id ?? `${from}|${to}`}:summary`)}</p>` : ""}</div>`).join("");
+  const initialCard = initialItems.length ? `<section class="psec"><h2 class="sec">처음 설정된 관계</h2>${fold("캐릭터 카드에서 읽은 처음 모습", `${initialFelt ? emotionMeters(initialDirections, canonicalAxes, initialAxis, options, "처음 설정된 감정", personLabel) : ""}<div class="povs povs--initial">${initialViews}</div>`, { role: "section", preserveKey: `pair-initial:${pair.key}` })}</section>` : "";
 
   const chronicle = log.replace('<h2 class="sec">기록 ', '<h2 class="sec">함께한 장면 ');
-  return `<article class="reader pairsheet pairsheet--app appsheet">${bar}${hero}${callCard}${renderEmotions(data, directions, options, { anniversaries, days, scenes: allScenes }, basisFooter)}${hearts}${promiseCard}${renderProgress(data.pairProgress?.find(p => pairKey(p.persona,p.character)===pair.key),data.memories,data.pairProgressUnavailableReason)}${intimacyCard}${markCard}${chronicle}${initialCard}</article>`;
+  return `<article class="reader pairsheet pairsheet--app appsheet">${bar}${hero}${callCard}${renderEmotions(data, directions, options, { anniversaries, days, scenes: allScenes }, basisFooter)}${hearts}${promiseCard}${renderProgress(data.pairProgress?.find(p => pairKey(p.persona,p.character)===pair.key),data.memories,data.pairProgressUnavailableReason,personLabel)}${intimacyCard}${markCard}${chronicle}${initialCard}</article>`;
 }

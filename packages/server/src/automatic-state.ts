@@ -134,7 +134,7 @@ export function selectAutomaticState(rows: AutomaticStateRow[], budget: number, 
   const fill = (candidates: readonly AutomaticStateRow[]) => {
     for (const row of candidates) if (!selected.includes(row) && !row.promiseSlot
       && row.relationshipReservation !== "overflow"
-      && renderAutomaticState([...selected, row], undefined, pricing).chargedTokens <= budget) selected.push(row);
+      && layoutAutomaticState([...selected, row], pricing).chargedTokens <= budget) selected.push(row);
   };
   // At most one compact current state and one open promise, inside the existing
   // lane. Pins already count; unused capacity goes straight back to normal ranking.
@@ -143,7 +143,7 @@ export function selectAutomaticState(rows: AutomaticStateRow[], budget: number, 
     if (selected.some(row => row.continuitySlot === slot)) continue;
     // Compactness measures prose; the complete section still funds fixed POV slots.
     const row = rows.find(row => row.continuitySlot === slot && !row.promiseSlot
-      && estimateTokens(row.line) <= slotBudget && renderAutomaticState([...selected, row], undefined, pricing).chargedTokens <= budget);
+      && estimateTokens(row.line) <= slotBudget && layoutAutomaticState([...selected, row], pricing).chargedTokens <= budget);
     if (row) selected.push(row);
   }
   fill(rows);
@@ -151,7 +151,7 @@ export function selectAutomaticState(rows: AutomaticStateRow[], budget: number, 
   for (const slot of ["pinned", "recent"] as const) {
     const extra: AutomaticStateRow[] = [];
     const slotBudget = Math.min(180, Math.floor(budget * .4));
-    for (const row of rows) if (row.promiseSlot === slot && renderAutomaticState([...extra, row], undefined, pricing).chargedTokens <= slotBudget) extra.push(row);
+    for (const row of rows) if (row.promiseSlot === slot && layoutAutomaticState([...extra, row], pricing).chargedTokens <= slotBudget) extra.push(row);
     selected.push(...extra.filter(row=>!selected.includes(row)));
   }
   // First secure the exact promises admitted by the existing policy, including
@@ -172,8 +172,8 @@ export function selectAutomaticState(rows: AutomaticStateRow[], budget: number, 
     // former 480 allowance. Other scene pairs share the new bounded allowance.
     const relationshipBudget = Math.min(budget * .6, pair(row) === topPair ? Math.max(480, sceneRelationshipAllowance) : sceneRelationshipAllowance);
     row.relationshipReservation = "overflow";
-    if (renderAutomaticState([...reserved, row], undefined, pricing).chargedTokens > relationshipBudget
-      || renderAutomaticState([...selected, row], undefined, pricing).chargedTokens > budget) continue;
+    if (layoutAutomaticState([...reserved, row], pricing).chargedTokens > relationshipBudget
+      || layoutAutomaticState([...selected, row], pricing).chargedTokens > budget) continue;
     reserved.push(row); selected.push(row); row.relationshipReservation = "reserved";
   }
   const recognitions = rows.filter(row => row.sceneRecognitionPriority !== undefined).sort((a,b) =>
@@ -183,7 +183,7 @@ export function selectAutomaticState(rows: AutomaticStateRow[], budget: number, 
   // Fill current rows first; history uses only what is left in this lane.
   for (const row of selected) if (row.changeNote && estimateTokens(row.changeNote) <= 80) {
     row.line = row.baseLine! + row.changeNote;
-    if (renderAutomaticState(selected, undefined, pricing).chargedTokens > budget) row.line = row.baseLine!;
+    if (layoutAutomaticState(selected, pricing).chargedTokens > budget) row.line = row.baseLine!;
   }
   return selected;
 }
@@ -245,6 +245,23 @@ function stateGroup(item: StateEvidence): number {
   return item.kind === "recognition" ? 6 : 7;
 }
 
+// Budget probes and final rendering must charge exactly the same grouped text.
+function layoutAutomaticState(rows: AutomaticStateRow[], pricing?: PacketPricing) {
+  const headings = ["Relationships", "Facts of the world", "Goals and beliefs", "Promises (characters may keep, delay or break them)", "Pinned promises", "Recently ended promises", "Who knows whom", "World and secrets"];
+  const openPromise = (row: AutomaticStateRow) => Number(row.item.promiseStatus === "open");
+  const ordered = [...rows].sort((a, b) => stateGroup(a.item) - stateGroup(b.item)
+    || (a.item.kind === "promise" && b.item.kind === "promise" ? openPromise(b) - openPromise(a) : 0) || a.rank - b.rank);
+  const groups = headings.flatMap((heading, index) => {
+    const group = ordered.filter(row => stateGroup(row.item) === index);
+    if (index === 1 && group.every(row => rowScopes(row).every(scope => !scope))) heading += " (who knows them is not recorded)";
+    return group.length ? [escapeState(heading), ...group.map(row => row.line)] : [];
+  });
+  // The final packet consolidator also shares identical lines. Measure that
+  // exact form when distinct canonical rows have the same compact presentation.
+  const lines = rows.length ? [...new Set(groups)].join("\n") : "";
+  return { ordered, lines, chargedTokens: chargedSectionTokens(lines ? `<recorded_state>\n${lines}\n</recorded_state>` : "", pricing) };
+}
+
 export function renderAutomaticState(rows: AutomaticStateRow[], viewpoint?: string, pricing?: PacketPricing): {
   xml: string; manifest: ReturnType<typeof emptyPacketManifest>; tokens: number; chargedTokens: number; lineCount: number;
   linkedDetailIds: string[];
@@ -259,21 +276,10 @@ export function renderAutomaticState(rows: AutomaticStateRow[], viewpoint?: stri
     if (item.kind === "promise") manifest.promiseIds.push(id);
     if (item.relationship) manifest.relationshipPairs.push(item.relationship);
   }
-  const headings = ["Relationships", "Facts of the world", "Goals and beliefs", "Promises (characters may keep, delay or break them)", "Pinned promises", "Recently ended promises", "Who knows whom", "World and secrets"];
-  const openPromise = (row: AutomaticStateRow) => Number(row.item.promiseStatus === "open");
-  const ordered = [...rows].sort((a, b) => stateGroup(a.item) - stateGroup(b.item)
-    || (a.item.kind === "promise" && b.item.kind === "promise" ? openPromise(b) - openPromise(a) : 0) || a.rank - b.rank);
-  const groups = headings.flatMap((heading, index) => {
-    const group = ordered.filter(row => stateGroup(row.item) === index);
-    if (index === 1 && group.every(row => rowScopes(row).every(scope => !scope))) heading += " (who knows them is not recorded)";
-    return group.length ? [escapeState(heading), ...group.map(row => row.line)] : [];
-  });
-  // The final packet consolidator also shares identical lines. Measure that
-  // exact form when distinct canonical rows have the same compact presentation.
-  const lines = rows.length ? [...new Set(groups)].join("\n") : "";
+  const { ordered, lines, chargedTokens } = layoutAutomaticState(rows, pricing);
   const rendered = standaloneViewpoint(lines, rows.flatMap(rowScopes), viewpoint);
   return { xml: rendered ? `<recorded_state>\n${rendered}\n</recorded_state>` : "", manifest,
-    tokens: rendered ? estimateTokens(rendered) : 0, chargedTokens: chargedSectionTokens(lines ? `<recorded_state>\n${lines}\n</recorded_state>` : "", pricing),
+    tokens: rendered ? estimateTokens(rendered) : 0, chargedTokens,
     lineCount: lines ? lines.split("\n").length : 0,
     linkedDetailIds: rows.flatMap(row => [row.item,...(row.line !== row.baseLine && row.item.previous ? [row.item.previous.item] : [])].flatMap(item=>item.linkedDetailIds ?? [])),
     snapshots: ordered.map(row => ({ id: row.item.id, text: standaloneViewpoint(row.line, rowScopes(row), viewpoint) })) };

@@ -9,7 +9,7 @@ import { SETTINGS_FAILURE_GUIDANCE, settingsFailureCode, settingsFailureMessage 
 import { isStructuredOutputTruncated, modelOutputTruncatedError } from "@rcm/shared";
 import { optionalSourceSelectorsOnly, isModelContentRejection } from "@rcm/shared";
 import { parseExtractionAuditResponse } from "@rcm/shared";
-import { sha256 } from './context.js';
+import { sha256 } from './sha256.js';
 import { operationLabel, providerFailureMetadata, auxiliaryUsageMetadata, sanitizeDiagnosticText, assertProviderOutputAllowed } from "@rcm/shared";
 import { auxiliaryInputBudgetMessage, auxiliaryRepairTooLargeError, withAuxiliaryStoryFraming } from "@rcm/shared";
 import { supportFailure } from "./support-diagnostics.js";

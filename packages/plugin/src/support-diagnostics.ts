@@ -103,6 +103,7 @@ const supportEventLabels = {
   "LINEAGE_SETTINGS_SAVE_FAILED": "가져온 채팅 설정 저장 실패",
   "QUIZ_SETTINGS_SYNC_FAILED": "퀴즈 설정 동기화 실패",
   "INJECTION_CACHE_SAVE_FAILED": "전달 기억 확인용 캐시 저장 실패",
+  "HISTORY_CUT_SAVE_FAILED": "채팅 자르기 위치 저장 실패",
   "DELIVERY_RECEIPT_FAILED": "기억 전달 결과 기록 실패",
   "RETRIEVAL_TRACE_DELIVERED": "검색 진단 기록 전달 완료",
   "RETRIEVAL_TRACE_FAILED": "검색 진단 기록 전달 실패",

@@ -1,5 +1,5 @@
 import { assertChatUnlocked } from './upgrade-lock.js';
-import { now, type RcmDatabase } from "./db.js";
+import type { RcmDatabase } from "./db.js";
 import type { RetrievalSelectionRole } from "./retrieval.js";
 
 const DELIVERY_PERSPECTIVE = "__automatic_delivery__";
@@ -31,9 +31,9 @@ export function recordAutomaticDelivery(db: RcmDatabase, chatId: string, memoryI
     SELECT chat_id,?,id,0,?,? FROM memories WHERE chat_id=? AND id=? AND active=1
     ON CONFLICT(chat_id,perspective,memory_id) DO UPDATE SET last_turn_seq=MAX(last_turn_seq,excluded.last_turn_seq),updated_at=excluded.updated_at`);
   db.transaction(() => {
-    for (const id of new Set(memoryIds)) write.run(DELIVERY_PERSPECTIVE, chat.completed_turn_count, now(), chatId, id);
+    for (const id of new Set(memoryIds)) write.run(DELIVERY_PERSPECTIVE, chat.completed_turn_count, Date.now(), chatId, id);
     for (const id of new Set(longtermMemoryIds)) if (memoryIds.includes(id))
-      write.run(LONGTERM_DELIVERY_PERSPECTIVE, chat.completed_turn_count, now(), chatId, id);
+      write.run(LONGTERM_DELIVERY_PERSPECTIVE, chat.completed_turn_count, Date.now(), chatId, id);
   })();
 }
 
@@ -129,7 +129,7 @@ export function persistAutomaticActivationObservations(
         viaMemoryId,
         completedTurn,
         pathExpiresTurn,
-        now(),
+        Date.now(),
       );
     }
   })();

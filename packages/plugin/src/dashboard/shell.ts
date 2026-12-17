@@ -1,3 +1,4 @@
+import { personLabels } from "./film/names.js";
 import type { DashboardData, Tab } from "../dashboard.js";
 import { buildPairs } from "./pairs.js";
 import { icon, iconBtn, seg } from "./film/ui.js";
@@ -32,7 +33,7 @@ const selectedPersonName = (snapshot: ViewSnapshot, data: DashboardData): string
   if (!selectedId || selectedId === "__new__") return "";
   const candidates = [...(data.initialCalibration?.entities ?? []), ...(data.entities ?? [])];
   const person = candidates.find((item: any) => String(item?.id ?? "") === selectedId);
-  return String(person?.name ?? person?.displayName ?? "").trim();
+  return String(person?.displayName || person?.name || "").trim();
 };
 
 type MemoryTitle = (memory: any) => string;
@@ -41,9 +42,10 @@ const snapshotLabel = (snapshot: ViewSnapshot, data: DashboardData, memoryTitle:
   if (snapshot.tab === "initial") return selectedPersonName(snapshot, data) || tabLabels.initial;
   if (snapshot.tab === "relationships" && snapshot.selectedRelationship) {
     const pair = buildPairs(data, data.personaEntity).find((item) => item.key === snapshot.selectedRelationship);
-    if (pair) return `${pair.a} & ${pair.b}`;
+    const label = personLabels(data.entities ?? []);
+    if (pair) return `${label(pair.a)} & ${label(pair.b)}`;
     const names = snapshot.selectedRelationship.split("|").map((name) => name.trim()).filter(Boolean);
-    if (names.length === 2) return `${names[0]} & ${names[1]}`;
+    if (names.length === 2) return names.map(label).join(" & ");
   }
   if (snapshot.tab === "timeline" && snapshot.selectedMemory) {
     const memory = data.memories.find((item: any) => String(item?.id ?? "") === snapshot.selectedMemory);

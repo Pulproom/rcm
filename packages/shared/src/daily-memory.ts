@@ -1,5 +1,6 @@
 import { holidayForStoryDate } from "./dashboard-holidays.js";
-import { parseStoryTime, buildAnniversaries, daysSinceFirstMet, birthdayPeople, type BirthdayPerson } from "./index.js";
+import { parseStoryTime } from "./story-time.js";
+import { buildAnniversaries, daysSinceFirstMet, birthdayPeople, type BirthdayPerson } from "./occasions.js";
 import type { DashboardModel as DashboardData } from "./dashboard-model.js";
 import { buildPairs, normalizeName } from "./dashboard-pairs.js";
 import { storyScenes } from "./scene-order.js";

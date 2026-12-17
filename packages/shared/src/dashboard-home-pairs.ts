@@ -1,5 +1,5 @@
 import type { DashboardModel as DashboardData } from './dashboard-model.js';
-import { buildAnniversaries, daysSinceFirstMet } from './index.js';
+import { buildAnniversaries, daysSinceFirstMet } from './occasions.js';
 import { currentStoryTime } from './dashboard-calendar.js';
 import { storyScenes } from './scene-order.js';
 import { buildPairs, normalizeName, type PairSummary } from './dashboard-pairs.js';

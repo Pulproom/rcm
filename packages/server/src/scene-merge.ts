@@ -9,9 +9,8 @@ import {
   type SceneMergeSynthesis,
 } from "@rcm/shared";
 import type { RcmDatabase } from "./db.js";
-import { now } from "./db.js";
 import { renewMemoryEpoch } from "./derived-state.js";
-import { refreshMemoryParticipantCounts } from "./entities.js";
+import { refreshMemoryParticipantCounts } from "./entity-edits.js";
 import {
   EVERYONE_HOLDER,
   NARRATOR_ARCHIVE_HOLDER,
@@ -278,7 +277,7 @@ export function applySceneMerge(
       throw mergeError("합치는 동안 선택한 장면이 수정되었어요. 다시 시도해 주세요.", "MERGE_SNAPSHOT_CHANGED", 409);
     }
 
-    const timestamp = now();
+    const timestamp = Date.now();
     const quizBefore = snapshotMergedSceneQuizzes(db, chatId, orderedIds);
     const placeholders = absorbedIds.map(() => "?").join(",");
 

@@ -40,6 +40,8 @@ export function sanitizeSetupRows(tables: Record<string, Array<Record<string, an
   const reset = new Set<string>();
   for (const row of tables.chats ?? []) if (row.static_json != null) row.static_json = staticMetadata(row.static_json);
   for (const row of tables.initial_calibrations ?? []) {
+    // A transferred ledger can be reviewed without the original chat's picker materials.
+    if (row.status === "awaiting_confirmation" && row.origin === "inherited" && row.setup_json == null) continue;
     const pending = ["queued", "awaiting_confirmation"].includes(row.status);
     const setup = PickerSetupProjectionSchema.safeParse(object(row.setup_json));
     if (pending && setup.success) row.setup_json = JSON.stringify(setup.data);

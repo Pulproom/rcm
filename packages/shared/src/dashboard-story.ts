@@ -1,4 +1,4 @@
-import { storyReaderGroupKey as storyGroupKey } from "./index.js";
+import { storyReaderGroupKey as storyGroupKey } from "./reference-translation.js";
 export const storyStartOrder = (left: any, right: any): number => {
   const ordinal = (value: unknown) => Number.isFinite(Number(value)) ? Number(value) : Number.MAX_SAFE_INTEGER;
   return ordinal(left?.startOrdinal) - ordinal(right?.startOrdinal) || ordinal(left?.endOrdinal) - ordinal(right?.endOrdinal);

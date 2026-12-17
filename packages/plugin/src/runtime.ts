@@ -8,8 +8,10 @@ import { sharedPastPacket, withMemoryGuidance } from "@rcm/shared";
 import { estimateTokens, type TurnPrepareResponse } from "@rcm/shared";
 import { cachedSourceReceipt, ServerClient, UpgradeBlockedError, type UpgradeLock, type PrepareClientTimings } from "./api-client.js";
 import { hasRecentPocketSlot, confirmPocketSlotSource, requestPocketSlot, hasUnroutedPocketSlot, maintainPocketSlot, missingPocketSlotReason, pocketSlotEnabled, resolvePocketSlot, stripDisabledPocketSlot } from "./pocket-memory-slot.js";
-import { MEMORY_MARKER, assertHostSelection, confirmCurrentChatScope, injectMemory, inspectMemoryPrompt, makePrepareRequest, protectedPromptSourceMessageIds, readContextMetadata, readCurrentChatScope, readCurrentContext, readHostSelection, readMessageSourceInputs, resolvedSetupProjection, sameMessageSourceInputs, sha256, stripRcmPromptContent, observeCurrentHostGeneration, messageRole } from "./context.js";
-import { resolveChatSetting, CACHE_KEY, addLog, isChatMemoryEnabled, loadSettings, loadStoredJson, saveSettings, saveStoredJson } from "./settings.js";
+import { sha256 } from "./sha256.js";
+import { MEMORY_MARKER, assertHostSelection, confirmCurrentChatScope, injectMemory, inspectMemoryPrompt, makePrepareRequest, protectedPromptSourceMessageIds, readContextMetadata, readCurrentChatScope, readCurrentContext, readHostSelection, readMessageSourceInputs, resolvedSetupProjection, sameMessageSourceInputs, stripRcmPromptContent, observeCurrentHostGeneration, messageRole } from "./context.js";
+import { cutHistory } from "./history-cut.js";
+import { resolveChatSetting, CACHE_KEY, HISTORY_CUT_KEY, addLog, isChatMemoryEnabled, loadSettings, loadStoredJson, saveSettings, saveStoredJson } from "./settings.js";
 import type { AutomaticInjectionTimings, ChatScopeTiming, CachedChatState, RuntimeState } from "./types.js";
 import { beginMainGeneration, clearMainGeneration, endMainGeneration, isInternalModelRequest, scheduleWorker } from "./worker.js";
 import { stageLineageSettings } from "./lineage-settings.js";
@@ -64,6 +66,30 @@ export function clampPacket(text: string, budget: number): string {
     accepted.push(section);
   }
   return accepted.join("\n");
+}
+
+/**
+ * Whole-request token limit: the user's value, never above Risu's input limit.
+ * Risu fits the prompt to maxContext minus the reserved response, so a limit
+ * above that never triggers and Risu keeps sliding the chat. Zero disables the cut.
+ */
+async function historyCutThreshold(state: RuntimeState): Promise<number> {
+  state.historyCutAnchors ??= await loadStoredJson<Record<string, string>>(HISTORY_CUT_KEY) ?? {};
+  const database = await risuai.getDatabase(["maxContext", "maxResponse"]);
+  const maxContext = Number(database?.maxContext);
+  const maxResponse = Math.max(0, Number(database?.maxResponse) || 0);
+  if (!Number.isFinite(maxContext)) return 0;
+  const inputLimit = maxContext - maxResponse;
+  if (inputLimit <= 0) return 0;
+  return Math.min(state.settings.historyCutTokens ?? inputLimit, inputLimit);
+}
+
+async function persistHistoryCutAnchors(state: RuntimeState): Promise<void> {
+  try {
+    await saveStoredJson(HISTORY_CUT_KEY, state.historyCutAnchors ?? {});
+  } catch {
+    addLog(state.logs, "warn", "History cut anchor was not persisted: [오류 원문 제외]", "HISTORY_CUT_SAVE_FAILED");
+  }
 }
 
 async function persistCache(state: RuntimeState): Promise<void> {
@@ -922,6 +948,8 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
             : undefined;
           await syncMemoryTools();
         }
+        // Read before the final ownership check: the publish section below stays synchronous.
+        const historyCutTokens = state.settings.historyCutEnabled ? await historyCutThreshold(state).catch(() => 0) : undefined;
         await assertCurrentRequest("before_apply");
         // Recheck synchronous ownership in this continuation before publishing
         // anything. A newer request can cancel while the host RPC settles.
@@ -935,6 +963,19 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
         const injected = injectMemory(messages, packet, effectiveAutoBudget, Math.floor(effectiveAutoBudget * 115 / 100));
         packetApplyMs = performance.now() - packetStartedAt;
         injectionTimings.packetApplyMs = packetApplyMs;
+        // Keep the chat prefix stable across turns so provider prompt caches keep hitting.
+        const historyCut = historyCutTokens === undefined ? undefined : cutHistory({
+          messages: injected.messages,
+          anchorId: state.historyCutAnchors?.[context.chatId],
+          messageVisibility: context.messageVisibility,
+          thresholdTokens: historyCutTokens,
+          processedThroughId: response?.assembly?.processedThroughMessageId ?? undefined,
+          protectedTurns: sourceProtectionTurns,
+        });
+        if (historyCut) {
+          injected.messages = historyCut.messages;
+          injected.removedTokens = historyCut.removedTokens;
+        }
         const manifest = injected.omitted
           ? emptyInjectionManifest("empty")
           : fallback
@@ -987,6 +1028,7 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
           preparedTokens: packet ? estimateTokens(packet) : 0,
           injectedTokens: blocked ? 0 : injected.injectedTokens,
           removedTokens: injected.removedTokens,
+          historyCut: historyCut && { thresholdTokens: historyCutTokens ?? 0, estimatedTokens: historyCut.estimatedTokens, removedMessages: historyCut.removedMessages, moved: historyCut.moved },
           reused,
           prepareElapsedMs,
           prepareRequestId,
@@ -1018,6 +1060,10 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
           at: Date.now(),
         };
         injectionTimingOutcome = blocked ? "failed" : reused ? "reused" : "succeeded";
+        if (!blocked && historyCut?.moved && historyCut.anchorId) {
+          state.historyCutAnchors = { ...state.historyCutAnchors, [context.chatId]: historyCut.anchorId };
+          void persistHistoryCutAnchors(state);
+        }
         if (!blocked && !sentWithoutMemory) {
           state.cache[context.chatId] = {
             ...(state.cache[context.chatId] ?? { stableAnchors: response?.stableAnchors ?? "", lastPacket: packet, lastRevision: response?.chatRevision ?? 0, lastPreparedAt: Date.now() }),

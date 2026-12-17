@@ -1,3 +1,15 @@
+import { normalizeName } from "@rcm/shared";
+
+/** Only project structured names for display. Keys, prose and spoken names stay intact. */
+export function personLabels(entities: readonly { name?: string; internalName?: string; displayName?: string }[]) {
+  const labels = new Map<string, string>();
+  for (const entity of entities) {
+    const internal = entity.internalName || entity.name;
+    if (internal && entity.displayName && internal !== entity.displayName) labels.set(normalizeName(internal), entity.displayName);
+  }
+  return (name: string) => labels.size ? labels.get(normalizeName(name)) ?? name : name;
+}
+
 const escapeHtml = (value: unknown): string => String(value ?? "").replace(/[&<>"']/g, (character) => ({
   "&": "&amp;",
   "<": "&lt;",

@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { estimateTokens, type EpisodeRangeAction, type RpProfile } from "@rcm/shared";
 import type { RcmDatabase } from "./db.js";
-import { now } from "./db.js";
 import { deactivateDerivedMemories } from "./host-visibility.js";
 import { stripThoughtBlocks } from "./source-text.js";
 import { sourceFingerprint } from "./source-fingerprint.js";
@@ -74,7 +73,7 @@ function cancelOverlappingQueuedJobs(db: RcmDatabase, chatId: string, sourceIds:
     db.prepare("DELETE FROM jobs WHERE id=?").run(job.id);
     for (const id of ids) {
       db.prepare(`UPDATE messages SET extraction_state=CASE WHEN ? THEN 'held' ELSE 'pending' END,updated_at=? WHERE chat_id=? AND message_id=? AND host_visibility IN ('active','all_before') AND lifecycle='committed'`)
-        .run(sourceIds.has(id) ? 1 : 0, now(), chatId, id);
+        .run(sourceIds.has(id) ? 1 : 0, Date.now(), chatId, id);
     }
   }
 }
@@ -97,12 +96,12 @@ export function syncEpisodeMembership(db: RcmDatabase, chatId: string): void {
     }
     if (ids.size > 0) {
       const placeholders = [...ids].map(() => "?").join(",");
-      db.prepare(`UPDATE messages SET extraction_state='held',updated_at=? WHERE chat_id=? AND message_id IN (${placeholders})`).run(now(), chatId, ...ids);
+      db.prepare(`UPDATE messages SET extraction_state='held',updated_at=? WHERE chat_id=? AND message_id IN (${placeholders})`).run(Date.now(), chatId, ...ids);
     }
     cancelOverlappingQueuedJobs(db, chatId, ids);
     const sourceTokens = turns.reduce((sum, turn) => sum + turn.tokens, 0);
     const endOrdinal = turns.at(-1)?.endOrdinal ?? null;
-    db.prepare("UPDATE episodes SET end_ordinal=?,source_tokens=?,updated_at=? WHERE id=?").run(endOrdinal, sourceTokens, now(), episode.id);
+    db.prepare("UPDATE episodes SET end_ordinal=?,source_tokens=?,updated_at=? WHERE id=?").run(endOrdinal, sourceTokens, Date.now(), episode.id);
   })();
 }
 
@@ -132,7 +131,7 @@ export function staleTranscriptBlocks(db: RcmDatabase, chatId: string, messageId
     let blockIds: string[] = [];
     try { blockIds = JSON.parse(block.message_ids_json) as string[]; } catch { continue; }
     if (!blockIds.some((id) => selected.has(id))) continue;
-    db.prepare("UPDATE embedding_blocks SET status='stale',updated_at=? WHERE id=?").run(now(), block.id);
+    db.prepare("UPDATE embedding_blocks SET status='stale',updated_at=? WHERE id=?").run(Date.now(), block.id);
     db.prepare("DELETE FROM embedding_items WHERE block_id=?").run(block.id);
   }
 }
@@ -191,7 +190,7 @@ export function startEpisodeHold(db: RcmDatabase, chatId: string, startMessageId
   if (!chat) throw Object.assign(new Error("Chat not found"), { code: "CHAT_NOT_FOUND" });
   const preview = previewEpisodeStart(db, chatId, startMessageId) as { startOrdinal: number };
   const id = randomUUID();
-  const timestamp = now();
+  const timestamp = Date.now();
   db.prepare(`
     INSERT INTO episodes(id,chat_id,title,summary,start_revision,end_revision,status,start_ordinal,end_ordinal,source_tokens,resolution,memory_id,last_error,created_at,updated_at)
     VALUES(?,?, '', '', ?,NULL,'holding',?,NULL,0,NULL,NULL,NULL,?,?)
@@ -206,9 +205,9 @@ export function changeEpisodeStart(db: RcmDatabase, chatId: string, episodeId: s
   const oldIds = (db.prepare("SELECT message_id FROM episode_messages WHERE episode_id=?").all(episodeId) as Array<{ message_id: string }>).map((row) => row.message_id);
   const preview = previewEpisodeStart(db, chatId, startMessageId) as { startOrdinal: number };
   db.transaction(() => {
-    db.prepare("UPDATE episodes SET start_ordinal=?,updated_at=? WHERE id=?").run(preview.startOrdinal, now(), episodeId);
+    db.prepare("UPDATE episodes SET start_ordinal=?,updated_at=? WHERE id=?").run(preview.startOrdinal, Date.now(), episodeId);
     db.prepare("DELETE FROM episode_messages WHERE episode_id=?").run(episodeId);
-    for (const id of oldIds) db.prepare("UPDATE messages SET extraction_state='pending',updated_at=? WHERE chat_id=? AND message_id=? AND extraction_state='held'").run(now(), chatId, id);
+    for (const id of oldIds) db.prepare("UPDATE messages SET extraction_state='pending',updated_at=? WHERE chat_id=? AND message_id=? AND extraction_state='held'").run(Date.now(), chatId, id);
   })();
   syncEpisodeMembership(db, chatId);
 }
@@ -217,8 +216,8 @@ function queueEpisodeJob(db: RcmDatabase, chatId: string, episodeId: string): vo
   const sourceMessageIds = (db.prepare("SELECT message_id FROM episode_messages WHERE episode_id=? ORDER BY ordinal").all(episodeId) as Array<{ message_id: string }>).map((row) => row.message_id);
   if (sourceMessageIds.length === 0) throw Object.assign(new Error("정리할 완료 턴이 없어요."), { code: "EPISODE_EMPTY" });
   db.prepare("INSERT INTO jobs(id,chat_id,type,status,payload_json,attempts,created_at,updated_at) VALUES(?,?,'episode','queued',?,0,?,?)")
-    .run(randomUUID(), chatId, JSON.stringify({ episodeId, sourceMessageIds, sourceFingerprint: sourceFingerprint(db, chatId, sourceMessageIds) }), now(), now());
-  db.prepare("UPDATE episodes SET status='queued',resolution='capsule',last_error=NULL,updated_at=? WHERE id=?").run(now(), episodeId);
+    .run(randomUUID(), chatId, JSON.stringify({ episodeId, sourceMessageIds, sourceFingerprint: sourceFingerprint(db, chatId, sourceMessageIds) }), Date.now(), Date.now());
+  db.prepare("UPDATE episodes SET status='queued',resolution='capsule',last_error=NULL,updated_at=? WHERE id=?").run(Date.now(), episodeId);
 }
 
 export function closeEpisodeHold(db: RcmDatabase, chatId: string, episodeId: string, action: EpisodeRangeAction): void {
@@ -234,13 +233,13 @@ export function closeEpisodeHold(db: RcmDatabase, chatId: string, episodeId: str
   const affected = affectedMemoryCounts(db, chatId, sourceIds);
   db.transaction(() => {
     const state = action === "normal" ? "pending" : "excluded_episode";
-    for (const id of sourceIds) db.prepare("UPDATE messages SET extraction_state=?,updated_at=? WHERE chat_id=? AND message_id=?").run(state, now(), chatId, id);
+    for (const id of sourceIds) db.prepare("UPDATE messages SET extraction_state=?,updated_at=? WHERE chat_id=? AND message_id=?").run(state, Date.now(), chatId, id);
     if (action === "exclude") {
       deactivateDerivedMemories(db, chatId, affected.containedIds, chat.revision + 1);
       staleTranscriptBlocks(db, chatId, sourceIds);
     }
     db.prepare("UPDATE episodes SET status=?,resolution=?,end_revision=?,updated_at=? WHERE id=?")
-      .run(action === "normal" ? "normal" : "excluded", action, chat.revision, now(), episodeId);
+      .run(action === "normal" ? "normal" : "excluded", action, chat.revision, Date.now(), episodeId);
   })();
 }
 
@@ -260,12 +259,12 @@ export function releaseManualEpisode(db: RcmDatabase, chatId: string, episodeId:
   const jobs = db.prepare("SELECT id,payload_json FROM jobs WHERE chat_id=? AND type='episode' AND json_extract(payload_json,'$.episodeId')=?").all(chatId, episodeId) as Array<{ id: string; payload_json: string }>;
   if (jobs.some((job) => JSON.parse(job.payload_json).batchId)) throw new Error('자동 초장문 처리 작업은 수동 보류가 아니야');
   db.transaction(() => {
-    for (const job of jobs) db.prepare("UPDATE jobs SET status='superseded',lease_owner=NULL,leased_until=NULL,updated_at=? WHERE id=?").run(now(), job.id);
+    for (const job of jobs) db.prepare("UPDATE jobs SET status='superseded',lease_owner=NULL,leased_until=NULL,updated_at=? WHERE id=?").run(Date.now(), job.id);
     db.prepare(`UPDATE messages SET extraction_state=CASE WHEN EXISTS(
       SELECT 1 FROM extraction_batches b,json_each(b.source_message_ids_json) source
       WHERE b.chat_id=messages.chat_id AND b.generation_id='active' AND b.status='applied' AND source.value=messages.message_id)
       THEN 'done' ELSE 'pending' END,updated_at=?
-      WHERE chat_id=? AND extraction_state='held' AND message_id IN (SELECT message_id FROM episode_messages WHERE episode_id=?)`).run(now(), chatId, episodeId);
-    db.prepare("UPDATE episodes SET status='normal',resolution='normal',updated_at=? WHERE id=?").run(now(), episodeId);
+      WHERE chat_id=? AND extraction_state='held' AND message_id IN (SELECT message_id FROM episode_messages WHERE episode_id=?)`).run(Date.now(), chatId, episodeId);
+    db.prepare("UPDATE episodes SET status='normal',resolution='normal',updated_at=? WHERE id=?").run(Date.now(), episodeId);
   })();
 }

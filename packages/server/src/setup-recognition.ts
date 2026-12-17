@@ -1,6 +1,6 @@
 import { deletedMemoryKeys } from './user-deletions.js';
 import { availableMemoryKey } from './extraction-memory-keys.js';
-import { memoryHasLineCorrectionSql } from './memory-detail-edits.js';
+import { memoryHasLineCorrectionSql } from './user-correction-sql.js';
 import { syncManualCognition } from "./social-knowledge.js";
 import { randomUUID } from "node:crypto";
 import { CALIBRATION_PERSON_LINK_FIELDS, INITIAL_CALIBRATION_MEMORY_KEY_PREFIX, type InitialCalibrationResult } from "@rcm/shared";

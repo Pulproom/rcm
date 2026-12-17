@@ -3,13 +3,12 @@ import { stateCandidateValue } from './now-delivery.js';
 import { finishReviewedBatches, coverageRetryFamilies } from './source-coverage.js';
 import { stateDetailSupport } from "@rcm/shared";
 import { type StateItemDrop } from "@rcm/shared";
-import { appendJobStateDrops } from "./jobs.js";
-import { ModelContentValidationError } from "@rcm/shared";
+import { appendJobStateDrops } from "./job-progress.js";
 import { ROLEPLAY_ARCHIVE_FRAMING } from "@rcm/shared";
 import { parseSocialRelation, sameSocialRelationScope, resolveSocialRelation, resolveStateDetailLinks, UNSUPPORTED_SOCIAL_RELATION } from "./social-relations.js";
 import { remapStateMemoryKeys, scopeMemoryKey } from './extraction-memory-keys.js';
 import { transitionEvidenceJson, compatibleIndependentAssertion, canAutomaticallyChange, committedEditOrdinal, USER_CORRECTION_GUIDANCE } from "./user-corrections.js";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
   estimateTokens, measureAuxiliaryPrompt,
   STORY_TIME_GUIDANCE, STATE_CLASSIFICATION_GUIDANCE,
@@ -24,14 +23,10 @@ import {
   type StateObservation,
 } from "@rcm/shared";
 import type { RcmDatabase } from "./db.js";
+import { recordAutomatic, recordReconciliationReview, UNSUPPLIED_STATE_REVIEW_REASON, type Candidate, type CandidateEntry, type ObservationKind } from "./reconciliation-items.js";
 import { ingestExtraction, preserveLinkedAssertionAccess } from "./ingest.js";
 import { normalizeLedgerPredicate, normalizeLedgerText } from "./normalization.js";
 import { buildEntityIdentityResolver, type ResolvedEntityIdentity } from "./entities.js";
-
-type ObservationKind = StateObservation["kind"];
-interface Candidate { id: string; kind: ObservationKind; value: Record<string, unknown>; immutable?: boolean }
-export interface CandidateEntry { itemRef: string; observation: StateObservation; candidates: Candidate[]; reviewReason?: string }
-export const UNSUPPLIED_STATE_REVIEW_REASON = 'Same-property prior candidates were not supplied to the state model; review before creating concurrent state';
 
 export const normalizePredicate = normalizeLedgerPredicate;
 export const normalizeText = normalizeLedgerText;
@@ -264,27 +259,6 @@ function addObservation(result: ExtractionResult, observation: StateObservation,
   }
 }
 
-export function recordReconciliationReview(db: RcmDatabase, chatId: string, jobId: string, sourceIds: string[], entry: CandidateEntry, decision: unknown, error: string): void {
-  const revision = (db.prepare("SELECT revision FROM chats WHERE id=?").get(chatId) as { revision: number }).revision;
-  db.prepare(`INSERT INTO reconciliation_items(id,chat_id,job_id,item_ref,item_kind,incoming_json,candidates_json,model_decision_json,model_error,source_message_ids_json,status,created_revision,created_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,'pending',?,?)`).run(randomUUID(), chatId, jobId, entry.itemRef, entry.observation.kind, JSON.stringify({ item: entry.observation }), JSON.stringify(entry.candidates), decision ? JSON.stringify(decision) : null, error, JSON.stringify(sourceIds), revision, Date.now());
-  if(error===UNSUPPLIED_STATE_REVIEW_REASON) db.prepare("UPDATE jobs SET payload_json=json_set(payload_json,'$.stateInput.reviewCount',COALESCE(json_extract(payload_json,'$.stateInput.reviewCount'),0)+1) WHERE id=? AND json_type(payload_json,'$.stateInput')='object'").run(jobId);
-}
-
-/** Completion shares the storage mapping, including reserved/deleted-key suffixes.
- * Model decisions contain ledger IDs, not memory keys; do not rewrite their text. */
-export function remapReconciliationReviews(db: RcmDatabase, chatId: string, jobId: string, keys: ReadonlyMap<string,string>): void {
-  const rows = db.prepare("SELECT id,incoming_json,resolution_json FROM reconciliation_items WHERE chat_id=? AND job_id=? AND status='pending'")
-    .all(chatId,jobId) as Array<{id:string;incoming_json:string;resolution_json:string|null}>;
-  for (const row of rows) {
-    const incoming=JSON.parse(row.incoming_json);
-    const resolution=row.resolution_json ? JSON.parse(row.resolution_json) : null;
-    if (resolution?.editedItem) resolution.editedItem=remapStateMemoryKeys(resolution.editedItem,keys);
-    db.prepare('UPDATE reconciliation_items SET incoming_json=?,resolution_json=? WHERE id=?')
-      .run(JSON.stringify({...incoming,item:remapStateMemoryKeys(incoming.item,keys)}),resolution ? JSON.stringify(resolution) : null,row.id);
-  }
-}
-
 const missingReviewEvidence = () => Object.assign(new Error('근거 기억을 찾지 못해 적용하지 못했어요. 확인할 기록은 대기 상태로 남겨 두었어요.'),
   {code:'RECONCILIATION_EVIDENCE_UNAVAILABLE'});
 
@@ -365,13 +339,6 @@ export function additiveReconciliationResult(draft: ExtractionDraftResult, submi
     if (decision?.action !== 'ignore') addObservation(result, observation, decision?.action ?? 'create', [], undefined, decision?.compatibleWithIds);
   }
   return ExtractionResultSchema.parse(result);
-}
-
-function recordAutomatic(db: RcmDatabase, chatId: string, jobId: string, sourceIds: string[], entry: CandidateEntry, decision: unknown, status: string): void {
-  const revision = (db.prepare("SELECT revision FROM chats WHERE id=?").get(chatId) as { revision: number }).revision;
-  const timestamp = Date.now();
-  db.prepare(`INSERT INTO reconciliation_items(id,chat_id,job_id,item_ref,item_kind,incoming_json,candidates_json,model_decision_json,source_message_ids_json,status,resolution_json,created_revision,created_at,resolved_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(randomUUID(), chatId, jobId, entry.itemRef, entry.observation.kind, JSON.stringify({ item: entry.observation }), JSON.stringify(entry.candidates), JSON.stringify(decision), JSON.stringify(sourceIds), status, JSON.stringify({ automatic: true }), revision, timestamp, timestamp);
 }
 
 export function applyReconciliation(db: RcmDatabase, chatId: string, jobId: string, sourceIds: string[], draft: ExtractionDraftResult, submission?: ReconciliationSubmission, validationBudget?: number, reviewItemRefs: ReadonlySet<string> = new Set()): { result: ExtractionResult; pending: number; autoResolved: number } {

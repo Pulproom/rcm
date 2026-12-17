@@ -89,6 +89,9 @@ export interface PluginSettings {
   pairProgress: Record<string, boolean>;
   sourceProtectionTurns: number;
   editProtectionTurns: number;
+  historyCutEnabled: boolean;
+  /** Whole-request token limit for the history cut; undefined follows Risu maxContext minus maxResponse. */
+  historyCutTokens?: number;
   canonicalizationPolicy: CanonicalizationPolicy;
   extractionGroupTurns: Record<string, number>;
   memoryLanguages: Record<string, MemoryLanguage>;
@@ -204,6 +207,8 @@ export interface RuntimeState {
   quizSupported?: boolean;
   quizSynced?: { chatId: string; enabled: boolean };
   cache: Record<string, CachedChatState>;
+  /** First kept chat message ID per chat for the cache-friendly history cut. */
+  historyCutAnchors?: Record<string, string>;
   logs: RuntimeLog[];
   prepareFailures?: import("./prepare-diagnostics.js").PrepareFailure[];
   prepareFailuresStorageError?: boolean;
@@ -246,6 +251,7 @@ export interface RuntimeState {
     preparedTokens: number;
     injectedTokens: number;
     removedTokens: number;
+    historyCut?: { thresholdTokens: number; estimatedTokens: number; removedMessages: number; moved: boolean };
     reused: boolean;
     prepareElapsedMs?: number;
     prepareTimeoutMs?: number;

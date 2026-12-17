@@ -1,4 +1,4 @@
-import { compareParsedStoryTimes, parseStoryTime } from "./index.js";
+import { compareParsedStoryTimes, parseStoryTime } from "./story-time.js";
 import type { DashboardModel as DashboardData } from "./dashboard-model.js";
 import { buildPairs, entityForName, entityProminence, normalizeName } from "./dashboard-pairs.js";
 

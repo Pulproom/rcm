@@ -8,7 +8,6 @@ import {
 } from "@rcm/shared";
 import { markChatEngaged } from "./chat-engagement.js";
 import type { RcmDatabase } from "./db.js";
-import { now } from "./db.js";
 import { renewMemoryEpoch } from "./derived-state.js";
 import { assertChatUnlocked } from "./upgrade-lock.js";
 
@@ -59,7 +58,7 @@ export function createCalendarEvent(db: RcmDatabase, chatId: string, rawInput: u
     if (existing.length >= MAX_CALENDAR_EVENTS_PER_CHAT) {
       throw calendarError(`한 채팅에 최대 ${MAX_CALENDAR_EVENTS_PER_CHAT}개 일정까지 저장할 수 있어요.`, "CALENDAR_EVENT_LIMIT", 400);
     }
-    const timestamp = now();
+    const timestamp = Date.now();
     const maxOrd = (db.prepare("SELECT MAX(ordinal) AS ord FROM messages WHERE chat_id=?").get(chatId) as { ord: number | null } | undefined)?.ord;
     const item: CalendarEvent = {
       id: randomUUID(),
@@ -88,7 +87,7 @@ export function cloneCalendarEventsForLineage(
   const fullCopy = parentEndOrdinal == null || forkOrdinal >= parentEndOrdinal;
   const eligible = parentEvents.filter((ev) => (ev.createdAtOrdinal != null ? ev.createdAtOrdinal <= forkOrdinal : fullCopy));
   if (!eligible.length) return 0;
-  const timestamp = now();
+  const timestamp = Date.now();
   const cloned: CalendarEvent[] = eligible.map((ev) => ({
     ...ev,
     id: randomUUID(),
@@ -123,7 +122,7 @@ export function updateCalendarEvent(db: RcmDatabase, chatId: string, eventId: st
     if (!mergedInput.success) {
       throw calendarError(mergedInput.error.issues[0]?.message ?? "일정 수정값을 확인해 주세요.", "INVALID_CALENDAR_EVENT", 400);
     }
-    const timestamp = now();
+    const timestamp = Date.now();
     const updated: CalendarEvent = {
       ...current,
       ...mergedInput.data,
@@ -145,7 +144,7 @@ export function deleteCalendarEvent(db: RcmDatabase, chatId: string, eventId: st
     const existing = readCalendarEvents(db, chatId);
     const next = existing.filter((item) => item.id !== eventId);
     if (next.length === existing.length) return false;
-    const timestamp = now();
+    const timestamp = Date.now();
     writeCalendarEvents(db, chatId, next);
     markChatEngaged(db, chatId);
     db.prepare("UPDATE chats SET revision=revision+1,updated_at=? WHERE id=?").run(timestamp, chatId);

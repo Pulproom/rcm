@@ -1,10 +1,10 @@
 import { validateCanonicalTranslation, SceneMergeSynthesisSchema, type SceneMergeSynthesis } from '@rcm/shared';
 import { inspectCanonicalProse, normalizeAuxiliaryResponse } from "@rcm/shared";
-import { recordJobShapeNormalizations } from "./jobs.js";
+import { jobStateRecovery, recordJobShapeNormalizations, recordJobStateRecovery, recordJobLlmCall, repairBudgetSpent, stateRepairBudgetSpent, settleJobLlmCall, stageJobModelOutput } from "./job-progress.js";
 import { expandEventWritingFormat, extractionDraftSchema } from "@rcm/shared";
 import { recoverStateResponse, stateWritingContext, normalizeStateEnvelope, sanitizeStateResponseForStaging, type StateRecoveryReport } from "@rcm/shared";
 import { validateRelationshipProjection, validateExactItemSet, validateReconciliationResult, validateAuxiliarySourceIds, applyExtractionAuditPatchToDraft, validateQuizResult } from "@rcm/shared";
-import { SETTINGS_FAILURE_GUIDANCE, settingsFailureCode, settingsFailureMessage, auxiliaryRepairTooLargeError } from "@rcm/shared";
+import { settingsFailureCode, settingsFailureMessage, auxiliaryRepairTooLargeError } from "@rcm/shared";
 import { isStructuredOutputTruncated, MODEL_OUTPUT_TRUNCATED_MESSAGE } from "@rcm/shared";
 import { optionalSourceSelectorsOnly } from "@rcm/shared";
 import { parseExtractionAuditResponse } from "@rcm/shared";
@@ -39,7 +39,6 @@ import {
   InitialCalibrationResultSchema,
   mergeInitialCalibrationResults,
   LedgerConsistencyResultSchema,
-  ReconciliationResultSchema,
   RelationshipProjectionResultSchema,
   StorySpineConsolidationResultSchema,
   measureAuxiliaryPrompt,
@@ -63,7 +62,6 @@ import {
 import type { RcmDatabase } from "./db.js";
 import { saveSecret } from "./admin.js";
 import { normalizeAndValidateSetupEvidence } from "./initial-calibration.js";
-import { recordJobStateRecovery, recordJobLlmCall, repairBudgetSpent, stateRepairBudgetSpent, settleJobLlmCall, stageJobModelOutput } from "./jobs.js";
 import { cachedAuxiliaryPage, storeValidatedAuxiliaryPage, type CachedAuxiliaryPurpose } from "./auxiliary-page-cache.js";
 
 import {sourcePdfUnavailable, type SourceTransport} from '@rcm/shared';
@@ -295,7 +293,7 @@ export class ServerLlmStore {
   }
   recordCanonicalLanguage(jobId: string, diagnostic: import('@rcm/shared').CanonicalLanguageDiagnostic): void {
     const row = this.db.prepare('SELECT payload_json FROM jobs WHERE id=?').get(jobId) as {payload_json:string}|undefined;
-    const report = JSON.parse(row?.payload_json ?? '{}').stateRecovery ?? {localFixes:[],fieldRepairCalls:0,correctedFields:0,drops:[],wholeRepair:false,regenerated:false};
+    const report = jobStateRecovery(row?.payload_json ?? '{}');
     report.canonicalLanguage = [...(report.canonicalLanguage ?? []), diagnostic];
     this.db.prepare("UPDATE jobs SET payload_json=json_set(payload_json,'$.stateRecovery',json(?)) WHERE id=? AND status='leased'").run(JSON.stringify(report),jobId);
   }

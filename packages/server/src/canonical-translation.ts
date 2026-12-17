@@ -5,8 +5,7 @@ import { canonicalProseEntries, canonicalForeignScriptCount, maskCanonicalProseS
 import type { RcmDatabase } from './db.js';
 import type { EmbeddingService } from './embedding.js';
 import { assertChatUnlocked, assertUpgradeJobWritable } from './upgrade-lock.js';
-import { refreshMemoryFts } from './memory-search-document.js';
-import { refreshDetailFts } from './memory-detail-edits.js';
+import { refreshMemoryFts, refreshDetailFts } from './memory-search-document.js';
 import { rebuildPromiseContent, PROMISE_REWRITE_EVENT, promiseContributionState } from './item-access.js';
 import { renewMemoryEpoch } from './derived-state.js';
 

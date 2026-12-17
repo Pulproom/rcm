@@ -3,6 +3,7 @@ import type { PluginSettings, RuntimeLog } from "./types.js";
 
 export const SETTINGS_KEY = "rcm.settings.v1";
 export const CACHE_KEY = "rcm.cache.v1";
+export const HISTORY_CUT_KEY = "rcm.historyCut.v1";
 const TOKEN_ARGUMENT = "hidden_server_token";
 const diagnosticSecrets = new Set<string>();
 export function rememberDiagnosticSecrets(values: readonly string[]): void {
@@ -40,6 +41,7 @@ export const defaults: PluginSettings = {
   pairProgress: {},
   sourceProtectionTurns: 10,
   editProtectionTurns: 2,
+  historyCutEnabled: false,
   canonicalizationPolicy: defaultCanonicalizationPolicy(),
   extractionGroupTurns: {},
   memoryLanguages: {},
@@ -71,6 +73,12 @@ export const defaults: PluginSettings = {
   memoryToolsEnabled: true,
   storyOverviewBackups: {},
 };
+
+/** A whole number of at least 1,000 tokens; anything else means automatic. */
+export function normalizeHistoryCutTokens(value: unknown): number | undefined {
+  const tokens = typeof value === "string" && !value.trim() ? NaN : Number(value);
+  return Number.isInteger(tokens) && tokens >= 1_000 ? tokens : undefined;
+}
 
 function parseStored<T>(value: unknown): T | undefined {
   if (value && typeof value === "object") return value as T;
@@ -126,6 +134,8 @@ export function normalizeCommonSettings(stored: Partial<PluginSettings>): Partia
   const legacy = Object.values(scopedSettings).filter(key => !["defaultChatEnabled", "defaultProfile", "defaultMemoryBudget"].includes(key));
   const upgrade = legacy.every(key => !Object.hasOwn(stored, key));
   const result = { ...stored, dashboardSkin: defaults.dashboardSkin };
+  result.historyCutEnabled = stored.historyCutEnabled === true;
+  result.historyCutTokens = normalizeHistoryCutTokens(stored.historyCutTokens);
   const lineage = stored.lineageSettingsFrom;
   result.lineageSettingsFrom = lineage && typeof lineage === "object" && !Array.isArray(lineage)
     ? Object.fromEntries(Object.entries(lineage).filter(([, parent]) => typeof parent === "string")) : {};
@@ -188,6 +198,8 @@ export async function loadSettings(): Promise<PluginSettings> {
     pairProgress: normalizeMemoryOnlyInjection(stored?.pairProgress),
     sourceProtectionTurns: Math.min(20, Math.max(1, Math.round(Number(stored?.sourceProtectionTurns ?? defaults.sourceProtectionTurns)))),
     editProtectionTurns: Math.min(5, Math.max(1, Math.round(Number(stored?.editProtectionTurns ?? defaults.editProtectionTurns)))),
+    historyCutEnabled: stored?.historyCutEnabled ?? defaults.historyCutEnabled,
+    historyCutTokens: stored?.historyCutTokens,
     canonicalizationPolicy,
     extractionGroupTurns: stored?.extractionGroupTurns ?? {},
     memoryLanguages: stored?.memoryLanguages ?? {},
@@ -288,6 +300,8 @@ function sameSettings(left: PluginSettings | undefined, right: PluginSettings): 
     && JSON.stringify(left.memoryOnlyInjection) === JSON.stringify(right.memoryOnlyInjection)
     && left.sourceProtectionTurns === right.sourceProtectionTurns
     && left.editProtectionTurns === right.editProtectionTurns
+    && left.historyCutEnabled === right.historyCutEnabled
+    && left.historyCutTokens === right.historyCutTokens
     && JSON.stringify(left.canonicalizationPolicy) === JSON.stringify(right.canonicalizationPolicy)
     && JSON.stringify(left.extractionGroupTurns) === JSON.stringify(right.extractionGroupTurns)
     && JSON.stringify(left.memoryLanguages) === JSON.stringify(right.memoryLanguages)

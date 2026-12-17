@@ -18,7 +18,6 @@ export function deletionSuppressesEvidence(watermark: number | null, deleted: bo
 export type Deletion = { kind: "entity" | "memory" | "assertion" | "belief" | "promise"; identities: string[]; messageIds: string[]; sourceBatchId?: string; entityId?: string };
 export const userDeletionsKey = (chatId: string): string => `user_deletions:${chatId}`;
 export const ledgerEditOriginsKey = (chatId: string): string => `ledger_edit_origins:${chatId}`;
-export const removedAliasesKey = (chatId: string): string => `removed_aliases:${chatId}`;
 
 /** Deletion intent belongs to copied source, not to the parent's UUIDs. */
 export function inheritUserDeletions(db:RcmDatabase,parent:string,child:string,messageMap:Map<string,string>,batchMap:Map<string,string>,entityMap:Map<string,string>,ledgerMap:Map<string,string>,fork:number):void {
@@ -39,43 +38,6 @@ export function inheritUserDeletions(db:RcmDatabase,parent:string,child:string,m
   const origins=Object.fromEntries(Object.entries(JSON.parse(stored?.value ?? '{}') as Record<string,Deletion>)
     .flatMap(([id,entry])=>ledgerMap.has(id) ? rewrite(entry).map(value=>[ledgerMap.get(id)!,value]) : []));
   if(Object.keys(origins).length) db.prepare('INSERT OR REPLACE INTO server_meta(key,value) VALUES(?,?)').run(ledgerEditOriginsKey(child),JSON.stringify(origins));
-}
-export type RemovedAliases = Record<string, string[]>;
-
-export function readRemovedAliases(db: RcmDatabase, chatId: string): RemovedAliases {
-  const row = db.prepare("SELECT value FROM server_meta WHERE key=?").get(removedAliasesKey(chatId)) as { value: string } | undefined;
-  return row ? JSON.parse(row.value) as RemovedAliases : {};
-}
-
-function writeRemovedAliases(db: RcmDatabase, chatId: string, entries: RemovedAliases): void {
-  for (const id of Object.keys(entries)) if (!entries[id]?.length) delete entries[id];
-  if (!Object.keys(entries).length) db.prepare("DELETE FROM server_meta WHERE key=?").run(removedAliasesKey(chatId));
-  else db.prepare("INSERT INTO server_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
-    .run(removedAliasesKey(chatId), JSON.stringify(entries));
-}
-
-/** Explicit aliases and the user's current display name lift alias removals. */
-export function rememberAliasReplacement(db: RcmDatabase, chatId: string, entityId: string, aliases: string[]): void {
-  const entries = readRemovedAliases(db, chatId);
-  const next = new Set(aliases.map(normalizeEntityName));
-  const entity = db.prepare("SELECT display_name,name FROM entities WHERE id=? AND chat_id=?").get(entityId, chatId) as { display_name: string; name: string };
-  next.add(normalizeEntityName(entity.display_name || entity.name));
-  const previous = (db.prepare("SELECT alias FROM aliases WHERE entity_id=?").all(entityId) as Array<{ alias: string }>).map(row => normalizeEntityName(row.alias));
-  entries[entityId] = [...new Set([...(entries[entityId] ?? []), ...previous])].filter(alias => !next.has(alias));
-  writeRemovedAliases(db, chatId, entries);
-}
-
-export function aliasRemovalGuard(db: RcmDatabase, chatId: string): (entityId: string, alias: string) => boolean {
-  const removed = new Map(Object.entries(readRemovedAliases(db, chatId)).map(([id, terms]) => [id, new Set(terms)]));
-  return (id, alias) => removed.get(id)?.has(normalizeEntityName(alias)) ?? false;
-}
-
-/** A user identity merge transfers removals; it is not an explicit alias re-add. */
-export function mergeAliasRemovals(db: RcmDatabase, chatId: string, sourceId: string, targetId: string): void {
-  const entries = readRemovedAliases(db, chatId);
-  entries[targetId] = [...new Set([...(entries[targetId] ?? []), ...(entries[sourceId] ?? [])])];
-  delete entries[sourceId];
-  writeRemovedAliases(db, chatId, entries);
 }
 
 function ledgerLineage(db: RcmDatabase, chatId: string, row: Record<string, any>): { messageIds: string[]; sourceBatchId?: string } {

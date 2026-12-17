@@ -5,18 +5,13 @@ import { resolveChatSetting, addLog, isChatMemoryEnabled, serverScopeKey } from 
 import { resolveUserPersonaName } from "./persona.js";
 import { cachedSourceReceipt, ServerRequestError, type ServerClient } from './api-client.js';
 import { messageDisplay, resolveMessageSource, resolveSourceInput, yumiSourceRecord, yumiSourceRecordId, type ResolvedMessageSource } from "./message-source.js";
-
+import { sha256 } from "./sha256.js";
+import { promptTurns } from "./history-cut.js";
 import { hasRecentPocketSlot, pocketSlotEnabled, slotWriteConfirmed, storyChat, updatePocketSlot, withPocketSlotWrite } from "./pocket-memory-slot.js";
 
-const encoder = new TextEncoder();
 export const MEMORY_MARKER = "[[RCM]]";
 export { composeQuerySignals, RISU_CONTINUATION_MARKER } from "@rcm/shared";
 export { resolveMessageContent } from "./message-source.js";
-
-export async function sha256(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(value));
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
 
 export function messageRole(message: any): "user" | "assistant" | "system" {
   if (message?.role === "user") return "user";
@@ -910,23 +905,7 @@ export async function resolvedSetupProjection(messages: OpenAIChat[]): Promise<R
 
 /** Memo IDs visible in the configured recent source-turn window. */
 export function protectedPromptSourceMessageIds(messages: OpenAIChat[], sourceProtectionTurns = 10): string[] {
-  const turns: Array<{ indices: number[]; completed: boolean }> = [];
-  let current: number[] = [];
-  let hasAssistant = false;
-  const finishTurn = () => {
-    if (current.length > 0) turns.push({ indices: current, completed: hasAssistant });
-    current = [];
-    hasAssistant = false;
-  };
-  messages.forEach((message, index) => {
-    if (message.role === "system") return;
-    if (message.role === "function") return;
-    if (message.role === "user" && current.length > 0 && hasAssistant) finishTurn();
-    current.push(index);
-    if (message.role === "assistant") hasAssistant = true;
-  });
-  finishTurn();
-
+  const turns = promptTurns(messages);
   const selectedIndices = [
     ...turns.filter((turn) => turn.completed).slice(-Math.max(1, sourceProtectionTurns)),
     ...turns.filter((turn) => !turn.completed),

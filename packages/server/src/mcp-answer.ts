@@ -1,4 +1,4 @@
-import { buildEmissionPlan, omitStateLinkedDetails, buildManifest, emittedMemoryItems, factReasonsFor, memoryFactReasons, planMemoryCard, type EmissionPlan, type FactSelectedMemory } from "./emission-plan.js";
+import { buildEmissionPlan, omitStateLinkedDetails, buildManifest, emittedMemoryItems, factReasonsFor, selectFactReasons, memoryFactReasons, planMemoryCard, type EmissionPlan, type FactSelectedMemory } from "./emission-plan.js";
 import { chatPacketPricing, chargedSectionTokens, chargedPacketTokens } from "./charged-cost.js";
 import { plotBundleDetailIds } from "./automatic-packet.js";
 import { storedNarrationViewpoint } from "./perspectives.js";
@@ -6,7 +6,7 @@ import { appendMcpSourceContext, prepareMcpSourcePresentation } from "./mcp-sour
 import { evidenceRanker, memoryDetailEvidence, memoryPlotEvidence, rankMcpRecords } from "./mcp-evidence.js";
 import { segmentSentences, emitsMemoryPlot, estimateTokens, isAuthorCard, renderMcpAnswer, unrepeatedMcpEvidence, mcpSourcePresentation, type McpEvidence, type McpQuestionAnswer, type McpSourceRange, type MemoryContextItem } from "@rcm/shared";
 import type { RcmDatabase } from "./db.js";
-import { selectFactReasons, type retrieve, type RetrievalAudience } from "./retrieval.js";
+import type { retrieve, RetrievalAudience } from "./retrieval.js";
 import type { SemanticSearchResult } from "./embedding.js";
 import { memoryAtomKeys, memoryDetailAtomKey, memoryDialogueAtomKey, memorySummaryAtomKey } from "./memory-atoms.js";
 import { retrieveSourceEvidence, sourceEvidenceAtomKey, type SourceEvidenceItem } from "./source-evidence.js";
@@ -196,10 +196,15 @@ export async function finalizeMcpAnswer(db: RcmDatabase, chatId: string, result:
   }
   const retained = answers.map(answer => ({ ...answer, evidence: [] as typeof answer.evidence,
     alreadyProvidedEvidence: [] as McpEvidence[] }));
+  // Only visible state rows can suppress a detail. Resolve the ledger once,
+  // then consult the selected keys on each budget trial.
+  const linkedDetails = new Map(stateEvidence.flatMap(item => item.linkedDetailIds?.length
+    ? [[stateMcpEvidence(item).atomKey, item.linkedDetailIds] as const] : []));
   const planFor = (entries: McpQuestionAnswer[]): EmissionPlan => {
     const evidence=entries.flatMap(answer=>answer.evidence);
     const keys=new Set(evidence.map(entry=>entry.atomKey));
-    const selected = result.eligibleCandidates.filter(item=>evidence.some(entry=>entry.memoryId===item.id)).map((item):FactSelectedMemory=>{
+    const memoryIds = new Set(evidence.map(entry => entry.memoryId));
+    const selected = candidates.filter(item=>memoryIds.has(item.id)).map((item):FactSelectedMemory=>{
       const reasons = new Map(factReasonsFor(item));
       // Fitting selects explicit atom keys, including unfocused ref expansion.
       // Merely loading a sibling into the candidate pool grants no reason.
@@ -212,13 +217,12 @@ export async function finalizeMcpAnswer(db: RcmDatabase, chatId: string, result:
       {promptSourceMessageIds:options.promptIds,excludedAtomKeys:supplied,excludeLineAtoms:false});
     for(const card of plan.cards){
       if(!keys.has(memorySummaryAtomKey(card.item)??""))card.plot="omit";
-      card.detailIds=evidence.flatMap(entry=>card.item.details.filter(detail=>memoryDetailAtomKey(detail)===entry.atomKey).map(detail=>detail.id));
-      card.detailIds=[...new Set(card.detailIds)];
+      const details = new Map(card.item.details.map(detail => [memoryDetailAtomKey(detail), detail.id]));
+      card.detailIds = [...keys].flatMap(key => details.get(key) ?? []);
       card.dialogueIds=card.item.keyDialogues.filter(dialogue=>keys.has(memoryDialogueAtomKey(card.memoryId,dialogue)))
         .map(dialogue=>dialogue.id??memoryDialogueAtomKey(card.memoryId,dialogue));
     }
-    const stateKeys=new Set(evidence.map(entry=>entry.atomKey));
-    omitStateLinkedDetails(plan,new Set(stateEvidence.filter(item=>stateKeys.has(stateMcpEvidence(item).atomKey)).flatMap(item=>item.linkedDetailIds ?? [])));
+    omitStateLinkedDetails(plan, new Set([...keys].flatMap(key => linkedDetails.get(key) ?? [])));
     return plan;
   };
   const viewpointStarted = performance.now();
@@ -227,9 +231,10 @@ export async function finalizeMcpAnswer(db: RcmDatabase, chatId: string, result:
   // Compare the stable single-row presentation (including access/qualifiers),
   // preserving deduplication identity across belief wording changes.
   const storedText = (item: typeof stateEvidence[number]) => (item.dedupeText ?? item.displayText ?? "").trim().replace(/[.!?。！？]$/u, "").trimEnd();
+  const stateById = new Map(stateEvidence.map(item => [item.id, item]));
   const historyReplacements = new Map(stateEvidence.flatMap(item=>{
     if (!item.currentItemId) return [];
-    const current = stateEvidence.find(entry=>entry.id===item.currentItemId);
+    const current = stateById.get(item.currentItemId);
     if (!current) return [];
     const render = (evidence: McpEvidence) => renderMcpAnswer([{question:"",evidence:[evidence],alreadyPresent:false}]);
     const presentation = (entry:typeof item) => render(stateMcpEvidence({...entry,current:current.current,historyLabel:undefined,
@@ -247,7 +252,7 @@ export async function finalizeMcpAnswer(db: RcmDatabase, chatId: string, result:
   // Collection has already validated lifecycle, evidence and access. A linked
   // successor need not rank for this query to be required context for history.
   const historySuccessors = new Map(stateEvidence.flatMap(item=>{
-    const current = item.currentItemId && stateEvidence.find(entry=>entry.id===item.currentItemId);
+    const current = item.currentItemId && stateById.get(item.currentItemId);
     return current && current.current && current.automatic?.scope !== null
       ? [[stateMcpEvidence(item).atomKey,stateMcpEvidence(current)] as const] : [];
   }));
@@ -258,9 +263,8 @@ export async function finalizeMcpAnswer(db: RcmDatabase, chatId: string, result:
       return !replacement || !(keys.has(replacement.key) || replacement.contained && supplied.has(replacement.key));
     })}));
   };
-  const fittedTokens = () => {
+  const fittedTokens = (visible = withoutRepeatedHistory(retained)) => {
     timings.budgetFitPasses++;
-    const visible = withoutRepeatedHistory(retained);
     if(!options.archiveView)return estimateTokens(renderMcpAnswer(visible,()=>"m0000000000000000"));
     const plan=planFor(visible);
     const packet=renderAuthorMcpAnswer(visible,plan,result.eligibleCandidates,()=>"m0000000000000000",undefined,supplied);
@@ -285,7 +289,11 @@ export async function finalizeMcpAnswer(db: RcmDatabase, chatId: string, result:
       .filter(detail => card.shape === 1 ? card.minimumUnitIds.includes(detail.id) : detail.role === "core").map(memoryDetailAtomKey)];
   }));
   const budgetOmittedPlots = new Set<string>();
-  const plotFor = (evidence: McpEvidence) => candidates.find(item => item.id === evidence.memoryId && emitsMemoryPlot(item) && !suppliedPlots.has(memorySummaryAtomKey(item)!));
+  const candidateById = new Map(candidates.map(item => [item.id, item]));
+  const plotFor = (evidence: McpEvidence) => {
+    const item = evidence.memoryId && candidateById.get(evidence.memoryId);
+    return item && emitsMemoryPlot(item) && !suppliedPlots.has(memorySummaryAtomKey(item)!) ? item : undefined;
+  };
   const admitPlot = (question:number,evidence:McpEvidence,budget:number) => {
     if (!options.archiveView || supplied.has(evidence.atomKey)) return;
     const target=retained[question]!.evidence;
@@ -306,7 +314,8 @@ export async function finalizeMcpAnswer(db: RcmDatabase, chatId: string, result:
     const target=provided?retained[question]!.alreadyProvidedEvidence!:retained[question]!.evidence;
     // Delivery history affects final author emission, never record ranking.
     if (options.archiveView && supplied.has(evidence.atomKey)) return true;
-    admitPlot(question,evidence,budget);
+    // Archive recall admits the whole group's plots before trying optional evidence.
+    if (options.seedMemoryId) admitPlot(question,evidence,budget);
     const plot=plotFor(evidence);
     if (options.archiveView && plot && isAuthorCard(plot) && budgetOmittedPlots.has(plot.id)) return false;
     if (options.archiveView && plot && evidence.atomKey===memorySummaryAtomKey(plot) && budgetOmittedPlots.has(plot.id)) return true;
@@ -321,7 +330,8 @@ export async function finalizeMcpAnswer(db: RcmDatabase, chatId: string, result:
       if (evidence.sourceRange && quotes.some(item => item.sourceRange?.messageId === evidence.sourceRange!.messageId
         && item.sourceRange.start <= evidence.sourceRange!.start && item.sourceRange.end >= evidence.sourceRange!.end)) return true;
     }
-    const core = (!options.archiveView || candidates.some(item=>item.id===evidence.memoryId && !isAuthorCard(item))) && evidence.memoryId && !coreKeys.has(evidence.atomKey)
+    const candidate = evidence.memoryId && candidateById.get(evidence.memoryId);
+    const core = (!options.archiveView || candidate && !isAuthorCard(candidate)) && evidence.memoryId && !coreKeys.has(evidence.atomKey)
       && !target.some(entry => entry.memoryId === evidence.memoryId && coreKeys.has(entry.atomKey))
       ? answers[question]!.evidence.filter(entry => entry.memoryId === evidence.memoryId && coreKeys.has(entry.atomKey))
         .sort((a,b) => rank(b.text)-rank(a.text))[0] : undefined;
@@ -337,9 +347,10 @@ export async function finalizeMcpAnswer(db: RcmDatabase, chatId: string, result:
       .filter(entry=>!options.archiveView || !supplied.has(entry.atomKey))
       .filter(entry=>!target.some(old=>old.atomKey===entry.atomKey)).map(entry=>[entry.atomKey,entry])).values()];
     target.push(...additions);
-    const stateTokens = withoutRepeatedHistory(retained).flatMap(answer=>answer.evidence)
-      .filter(item=>item.atomKey.startsWith("state:")).reduce((sum,item)=>sum+estimateTokens(item.text),0);
-    if ((!evidence.atomKey.startsWith("state:") || stateTokens <= Math.floor(budget * .3)) && fittedTokens()<=budget) return true;
+    const visible = withoutRepeatedHistory(retained);
+    const withinStateBudget = !evidence.atomKey.startsWith("state:") || visible.flatMap(answer=>answer.evidence)
+      .filter(item=>item.atomKey.startsWith("state:")).reduce((sum,item)=>sum+estimateTokens(item.text),0) <= Math.floor(budget * .3);
+    if (withinStateBudget && fittedTokens(visible)<=budget) return true;
     target.splice(target.length-additions.length); return false;
   };
   // Candidate discovery and final delivery are separate budgets. In archive

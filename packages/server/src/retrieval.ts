@@ -5,7 +5,7 @@ import { backfillLegacyParticipantAccess } from "./access-migration.js";
 import { standaloneViewpoint } from "./standalone-lanes.js";
 import { chatPacketPricing, type PacketPricing, chargedCardTokens, chargedMemorySectionTokens, chargedPacketTokens, chargedSectionTokens } from "./charged-cost.js";
 import { fitAutomaticCard, plotBundleDetailIds } from "./automatic-packet.js";
-import { foldMemoryCard, isFoldedMemory, buildEmissionPlan, buildManifest, emittedMemoryItems, emittedMemoryRecords, memoryCardHasContent, memoryFactReasons, prependAlwaysCards, renderEmissionCards, type EmissionPlan, type FactReason } from "./emission-plan.js";
+import { foldMemoryCard, isFoldedMemory, buildEmissionPlan, buildManifest, emittedMemoryItems, emittedMemoryRecords, memoryCardHasContent, memoryFactReasons, selectFactReasons, prependAlwaysCards, renderEmissionCards, type EmissionPlan, type FactReason } from "./emission-plan.js";
 import { clipLandmarkDisplayText } from "@rcm/shared";
 import { signatureSimilarity, type SimilaritySignature } from "./similarity.js";
 import { StateOutcomeCapture } from "./state-outcomes.js";
@@ -15,8 +15,7 @@ import { loadKnownByLabels } from "./item-access.js";
 import { selectStateEvidence, stateMcpEvidence, type StateEvidence } from "./state-evidence.js";
 import { stateEvidenceReader } from "./state-search-index.js";
 import { renderStateLine, sharedStateBudget } from "./automatic-state.js";
-import { parseSocialRelation, socialRelationKnowledge } from "./social-relations.js";
-import { emitsMemoryPlot, includesPerson, isAuthorCard, isException, scopeOf, scopeRelation, standaloneScopeText, formatTagNames, type KnowledgeScope, projectMemoryScene, renderMemoryScene } from "@rcm/shared";
+import { emitsMemoryPlot, includesPerson, isAuthorCard, isException, scopeOf, scopeRelation, standaloneScopeText, type KnowledgeScope, projectMemoryScene, renderMemoryScene } from "@rcm/shared";
 import { AUTHOR_ACTIVATION_KEY, loadResidualActivations, type AutomaticActivationObservation } from "./recall-activation.js";
 import { orderEventContext, type EventConnection } from "./event-context.js";
 import { proposeAtomPathRoots } from "./atom-path-roots.js";
@@ -32,8 +31,6 @@ import {
   estimateTokens,
   MemoryContextItemSchema,
   memoryGuidanceBlock,
-  memoryEvidenceKind,
-  joinDialogueSpans,
   landmarkAlwaysInjected,
   normalizeSearchTokens,
   queryViewAuthority,
@@ -46,15 +43,12 @@ import {
   type SearchQuerySignal,
 } from "@rcm/shared";
 import type { RcmDatabase } from "./db.js";
-import { now } from "./db.js";
 import { modelEntityContext, normalizeEntityName, type EntityItem } from "./entities.js";
-import { listSocialKnowledge } from "./social-knowledge.js";
-import { listRelationshipProjections } from "./relationship-projections.js";
 import type { SemanticMemoryHit } from "./embedding.js";
 import { discriminativeSearchTokenWeights, documentSearchTokens } from "./retrieval-planner.js";
 import { loadItemAccess, resolveItemAccess, visibleTo, type ItemAccessScope } from "./item-access.js";
 import { intimacyMilestonePacketType } from "./intimacy-milestones.js";
-import { memoryAtomKey, filterMemoryAtoms, hasRenderableMemoryAtom, memoryAtomKeys, memoryDetailAtomKey, memoryDialogueAtomKey, physicalDetailAtomKey, physicalOccurrenceAtomKey, relationshipLandmarkAtomKey } from "./memory-atoms.js";
+import { filterMemoryAtoms, hasRenderableMemoryAtom, memoryDetailAtomKey, memoryDialogueAtomKey, physicalDetailAtomKey, physicalOccurrenceAtomKey, relationshipLandmarkAtomKey } from "./memory-atoms.js";
 import { memoryContextSignature, parseLandmarkKinds as parseStoredLandmarkKinds, RELATIONSHIP_LANDMARK_KINDS } from "./memory-search-document.js";
 
 interface MemoryRow {
@@ -105,17 +99,6 @@ interface Ranked extends MemoryContextItem {
   baseDirect: number;
   cognitiveBonus: number;
   viewAuthority: number;
-}
-
-/** The sole fact-hit decision: retention, role and spare budget confer no reason.
- * Later seed/MCP selections use this same decision with their explicit typed ID. */
-export function selectFactReasons(selection: { directRelevance?: number; openSeed?: boolean; atomPath?: boolean; mcpAtomRef?: boolean }): FactReason[] {
-  return [
-    ...(selection.directRelevance && selection.directRelevance > 0 ? ["direct" as const] : []),
-    ...(selection.openSeed ? ["open_seed" as const] : []),
-    ...(selection.atomPath ? ["atom_path" as const] : []),
-    ...(selection.mcpAtomRef ? ["mcp_atom_ref" as const] : []),
-  ];
 }
 
 export type RetrievalCandidateClass = "core" | "associative" | "continuity" | "unclassified";
@@ -670,11 +653,6 @@ function contentSimilarity(left: Ranked, right: Ranked, signatures: Map<string, 
   return signatureSimilarity(leftTokens, rightTokens);
 }
 
-
-function mmrOrder(items: Ranked[], signatures: Map<string, SimilaritySignature>, limit = 64): Ranked[] {
-  return mmrOrderWithSeed(items, signatures, [], limit);
-}
-
 function mmrOrderWithSeed(items: Ranked[], signatures: Map<string, SimilaritySignature>, seed: Ranked[], limit = 64): Ranked[] {
   const remaining = items.map(item => ({item,
     redundancy:seed.reduce((highest, selected) => Math.max(highest, contentSimilarity(item, selected, signatures)), 0)}));
@@ -783,25 +761,9 @@ function detailFor(row: MemoryRow, completedTurns: number, trace?: { strength: n
   return { detail: "unrecalled", effective };
 }
 
-function joinAccessScopedDialogues(items: KeyDialogue[]): KeyDialogue[] {
-  return items.map(item => ({...item,knownBy:[...item.knownBy]}));
-}
-
 /** One semantic vocabulary for automatic context and archive results. Access is resolved before rendering. */
-function renderMemoryContent(item: MemoryContextItem, _archive: boolean): string {
-  return renderMemoryScene(projectMemoryScene(item), { plot: emitsMemoryPlot(item) ? "emit" : "omit", clarity: item.clarity });
-}
-
 export function renderMemoryItem(item: MemoryContextItem, _intent: RecallIntent = "recall"): string {
-  return renderMemoryContent(item, false);
-}
-
-function renderArchiveMemoryItem(item: MemoryContextItem, _intent: RecallIntent = "recall"): string {
-  return renderMemoryContent(item, true);
-}
-
-function renderRecentContinuityItem(item: MemoryContextItem): string {
-  return renderMemoryItem(item);
+  return renderMemoryScene(projectMemoryScene(item), { plot: emitsMemoryPlot(item) ? "emit" : "omit", clarity: item.clarity });
 }
 
 export function mergeMemoryContextItems(left: MemoryContextItem, right: MemoryContextItem): MemoryContextItem {
@@ -942,7 +904,6 @@ function renderRelationshipLandmarks(
   if (tokenBudget <= 0) return { xml: "", atomKeys: [], ids: [] };
   const rows = db.prepare(`SELECT * FROM memories WHERE chat_id=? AND active=1 AND landmark_kinds_json<>'[]' AND ${searchableMemoryParentSql()} ORDER BY created_revision DESC LIMIT 80`).all(chatId) as MemoryRow[];
   const plotHolders = loadPlotKnowers(db, chatId, rows);
-  const knowers = (row: MemoryRow) => plotHolders.get(row.id) ?? parseList(row.known_by_json);
   const peerNames = new Set(peers.map(normalizeEntityName));
   const hits: StateEvidenceHit[] = [];
   const events = rows.flatMap((row) => {
@@ -1328,12 +1289,13 @@ function renderRelevantNameHints(db: RcmDatabase, chatId: string, memories: Memo
 }
 
 /** Processing positions are diagnostics, not story dates or character knowledge. */
-export function processedHistoryCoverage(db: RcmDatabase, chatId: string): { processedThrough: number | null; latestProcessed: number | null } {
-  const processing = db.prepare("SELECT ordinal,extraction_state FROM messages WHERE chat_id=? AND lifecycle='committed' AND memory_excluded=0 ORDER BY ordinal").all(chatId) as Array<{ ordinal: number; extraction_state: string }>;
+export function processedHistoryCoverage(db: RcmDatabase, chatId: string): { processedThrough: number | null; processedThroughMessageId: string | null; latestProcessed: number | null } {
+  const processing = db.prepare("SELECT ordinal,message_id,extraction_state FROM messages WHERE chat_id=? AND lifecycle='committed' AND memory_excluded=0 ORDER BY ordinal").all(chatId) as Array<{ ordinal: number; message_id: string; extraction_state: string }>;
   const complete = new Set(["done", "encapsulated", "skipped_policy"]);
   let processedThrough: number | null = null;
-  for (const row of processing) { if (!complete.has(row.extraction_state)) break; processedThrough = row.ordinal; }
-  return { processedThrough, latestProcessed: processing.filter(row => complete.has(row.extraction_state)).at(-1)?.ordinal ?? null };
+  let processedThroughMessageId: string | null = null;
+  for (const row of processing) { if (!complete.has(row.extraction_state)) break; processedThrough = row.ordinal; processedThroughMessageId = row.message_id; }
+  return { processedThrough, processedThroughMessageId, latestProcessed: processing.filter(row => complete.has(row.extraction_state)).at(-1)?.ordinal ?? null };
 }
 
 export function consolidateMemoryPacket(
@@ -1369,7 +1331,7 @@ export function consolidateMemoryPacket(
   const plan = historyPlan ?? buildEmissionPlan(allRecalled);
   if (mode === "deep_recall") {
     const nameHints = renderRelevantNameHints(db, chatId, emittedMemoryItems(emissionPlan ?? plan));
-    const recalled = emittedMemoryItems(plan).filter(item => requestedIds.has(item.id)).map((item) => renderArchiveMemoryItem(item, intent)).filter(Boolean).join("\n");
+    const recalled = emittedMemoryItems(plan).filter(item => requestedIds.has(item.id)).map((item) => renderMemoryItem(item, intent)).filter(Boolean).join("\n");
     const directState = perspectives.map((item) => item.data.trim()).filter(Boolean).join("\n");
     const body = [
       `<archive lang="${escapeXml(language)}">`,
@@ -2145,9 +2107,6 @@ export function retrieve(db: RcmDatabase, options: RetrieveOptions): {
   const historicalDetail = [...eligible].filter((item) => (mcpAnswerMode ? item.detailSignal : item.directDetailSignal) >= 0.08)
     .sort((left, right) => (mcpAnswerMode ? right.detailSignal - left.detailSignal : right.directDetailSignal - left.directDetailSignal)
       || (left.raw.source_ordinal ?? left.raw.created_revision) - (right.raw.source_ordinal ?? right.raw.created_revision)).slice(0, 2);
-  const intentMemoryTypes = !mcpAnswerMode && intent === "relationship" ? new Set(["relationship"])
-    : !mcpAnswerMode && intent === "world_state" ? new Set(["world_state", "belief", "secret"])
-        : undefined;
   const directHits = [...eligible]
     .filter((item) => mcpAnswerMode
       ? item.retrievalSignal >= 0.12 || item.raw.pinned || item.id === options.seedMemoryId
@@ -2383,18 +2342,14 @@ export function retrieve(db: RcmDatabase, options: RetrieveOptions): {
     const bundleIds = author && !mcpAnswerMode ? plotBundleDetailIds(atomFilteredItem) : new Set<string>();
     const limitedDetails = atomFilteredItem.details.slice(0, Math.max(0, detailLimit - detailUsed));
     let acceptedItem: Ranked = { ...atomFilteredItem, details: atomFilteredItem.details.filter(detail => limitedDetails.includes(detail) || bundleIds.has(detail.id)) };
-    const withoutDialogues = renderMemoryItem({ ...atomFilteredItem, keyDialogues: [] }, intent);
-    let rendered = renderMemoryItem(acceptedItem, intent);
-    const withoutDialogueCharge = author && !mcpAnswerMode ? itemCharge({...acceptedItem,keyDialogues:[]}) : estimateTokens(withoutDialogues);
+    const withoutDialogueCharge = author && !mcpAnswerMode ? itemCharge({...acceptedItem,keyDialogues:[]}) : estimateTokens(renderMemoryItem({ ...atomFilteredItem, keyDialogues: [] }, intent));
     let dialogueCost = Math.max(0, itemCharge(acceptedItem) - withoutDialogueCharge);
     if (dialogueUsed + dialogueCost > dialogueBudget && item.keyDialogues.length > 0) {
       acceptedItem = { ...acceptedItem, keyDialogues: acceptedItem.keyDialogues.slice(0, mcpAnswerMode ? 3 : 1) };
-      rendered = renderMemoryItem(acceptedItem, intent);
       dialogueCost = Math.max(0, itemCharge(acceptedItem) - withoutDialogueCharge);
     }
     if (dialogueUsed + dialogueCost > dialogueBudget) {
       acceptedItem = { ...acceptedItem, keyDialogues: [] };
-      rendered = withoutDialogues;
       dialogueCost = 0;
     }
     let cost = itemCharge(acceptedItem);
@@ -2407,7 +2362,6 @@ export function retrieve(db: RcmDatabase, options: RetrieveOptions): {
         details: directDetails.length > 0 ? directDetails : acceptedItem.details.slice(0, 1),
         keyDialogues: acceptedItem.keyDialogues.slice(0, 1),
       };
-      rendered = renderMemoryItem(acceptedItem, intent);
       dialogueCost = Math.max(0, itemCharge(acceptedItem) - itemCharge({ ...acceptedItem, keyDialogues: [] }));
       cost = itemCharge(acceptedItem);
     }
@@ -2522,12 +2476,12 @@ export function retrieve(db: RcmDatabase, options: RetrieveOptions): {
           - Math.max(leftRanked?.directSignal ?? 0, leftRanked?.directDetailSignal ?? 0);
       }).slice(0, 1).map((item) => item.id);
     db.transaction(() => {
-      for (const id of reinforcedIds) reinforce.run(chat.revision, now(), id);
+      for (const id of reinforcedIds) reinforce.run(chat.revision, Date.now(), id);
     })();
   }
   if (selected.length > 0 && !options.deferReinforcement) db.prepare("INSERT INTO recall_logs(id,chat_id,query,perspective,selected_json,elapsed_ms,created_at) VALUES(?,?,?,?,?,?,?)").run(
     randomUUID(), options.chatId, options.query, perspective, JSON.stringify(selected.map((item) => item.id)),
-    Math.round(performance.now() - started), now(),
+    Math.round(performance.now() - started), Date.now(),
   );
   const selectedIdSet = new Set(selected.map((item) => item.id));
   const selectedCandidateClasses = Object.fromEntries([...selectedIdSet].flatMap((id) => {

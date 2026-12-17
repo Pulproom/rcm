@@ -12,11 +12,10 @@ import {
   type InitialCalibrationOrigin, type InitialCalibrationResult, type InitialCalibrationStatus, type ResolvedSetupProjection,
 } from "@rcm/shared";
 import type { RcmDatabase } from "./db.js";
-import { now } from "./db.js";
-import { buildEntityIdentityResolver, normalizeEntityName } from "./entities.js";
+import { buildEntityIdentityResolver, normalizeEntityName, aliasRemovalGuard, rememberAliasReplacement } from "./entities.js";
 import { RELATIONSHIP_AXES } from "./relationship-scale.js";
 import { storeSetupRecognition, updateSetupRecognition } from "./setup-recognition.js";
-import { aliasRemovalGuard, deletionGuard, rememberAliasReplacement, rememberUserDeletion } from "./user-deletions.js";
+import { deletionGuard, rememberUserDeletion } from "./user-deletions.js";
 import { addressTermAliasGuard } from "./social-knowledge.js";
 
 export interface InitialCalibrationView {
@@ -53,11 +52,10 @@ export function initialCalibrationLedger(db: RcmDatabase, chatId: string, calibr
     FROM entities WHERE chat_id=? AND (origin IN ('setup','manual') OR user_managed=1)
     ORDER BY CASE setup_prominence WHEN 'primary' THEN 0 WHEN 'supporting' THEN 1 ELSE 2 END,display_name`).all(chatId) as Array<Record<string, any>>)
     .map((row) => ({ ...row, birthday: row.birthday ? JSON.parse(row.birthday) : undefined, aliases: (db.prepare("SELECT alias FROM aliases WHERE entity_id=? ORDER BY alias").all(row.id) as Array<{ alias: string }>).map((item) => item.alias), evidence: JSON.parse(row.evidence || "[]"), userManaged: row.userManaged === 1 }));
-  const displayNames = new Map(entities.map((entity) => [String((entity as Record<string, unknown>).internalName), String((entity as Record<string, unknown>).displayName)]));
   const relationships = (db.prepare(`SELECT id,from_entity AS "from",to_entity AS "to",projection_axes_json AS axes,
     initial_summary AS summary,source_quote AS sourceQuote,evidence_json AS evidence,active,user_managed AS userManaged
     FROM relationship_baselines WHERE chat_id=? AND source='setup' ORDER BY from_entity,to_entity`).all(chatId) as Array<Record<string, any>>)
-    .map((row) => ({ ...row, from: displayNames.get(row.from) ?? row.from, to: displayNames.get(row.to) ?? row.to,
+    .map((row) => ({ ...row,
       axes: JSON.parse(row.axes || "{}"), evidence: JSON.parse(row.evidence || "[]"), active: row.active === 1, userManaged: row.userManaged === 1 }));
   const socialKnowledge = db.prepare(`SELECT s.holder,s.subject,s.level,m.content AS description
     FROM social_knowledge_events s JOIN memories m ON m.id=s.source_memory_id
@@ -74,7 +72,7 @@ export function upsertInitialEntity(
   if (!displayName) throw new Error("Display name is required");
   const birthday = input.birthday == null ? input.birthday : EntityBirthdaySchema.parse(input.birthday);
   return db.transaction(() => {
-    const timestamp = now();
+    const timestamp = Date.now();
     const existing = input.id ? db.prepare("SELECT id,name,display_name,type FROM entities WHERE id=? AND chat_id=?").get(input.id, chatId) as { id: string; name: string; display_name: string; type:string } | undefined : undefined;
     if (input.id && !existing) throw new Error("Entity not found");
     const id = existing?.id ?? randomUUID();
@@ -139,7 +137,7 @@ export function updateInitialRelationship(
   db.prepare(`UPDATE relationship_projections SET axes_json=?,summary=?,updated_revision=?,updated_at=?
     WHERE chat_id=? AND from_entity=(SELECT from_entity FROM relationship_baselines WHERE id=?)
       AND to_entity=(SELECT to_entity FROM relationship_baselines WHERE id=?) AND projection_origin='setup'`)
-    .run(JSON.stringify(projectionAxes(axes)), summary, revision, now(), chatId, id, id);
+    .run(JSON.stringify(projectionAxes(axes)), summary, revision, Date.now(), chatId, id, id);
 }
 
 const projectionAxes = (axes: Record<string, string>): Record<string, { level: string; trend: "unclear" }> =>
@@ -161,7 +159,7 @@ export function materializeInitialRelationshipProjections(db: RcmDatabase, chatI
     const current=db.prepare("SELECT * FROM relationship_projections WHERE chat_id=? AND from_entity=? AND to_entity=?").get(chatId,row.from_entity,row.to_entity) as Record<string,any>|undefined;
     if(current && !canAutomaticallyChange(db,chatId,current,[])) return count;
     return count + insert.run(
-      chatId, row.from_entity, row.to_entity, JSON.stringify(projectionAxes(JSON.parse(row.projection_axes_json))), row.initial_summary, revision, now(),
+      chatId, row.from_entity, row.to_entity, JSON.stringify(projectionAxes(JSON.parse(row.projection_axes_json))), row.initial_summary, revision, Date.now(),
     ).changes;
   }, 0))();
 }
@@ -171,7 +169,10 @@ export function resolveInitialCalibrationConfirmation(db: RcmDatabase, chatId: s
   const row = db.prepare(`SELECT status,pending_force_backfill AS forceBackfill,pending_extraction_review AS extractionReview
     FROM initial_calibrations WHERE chat_id=?`).get(chatId) as { status: string; forceBackfill: number; extractionReview: number | null } | undefined;
   if (!row) throw new Error("Initial calibration not found");
-  if (row.status === (action === "confirm" ? "ready" : "skipped")) return { forceBackfill: false, alreadyResolved: true };
+  // An old picker may still submit skip after the target inherited a finished ledger.
+  if (row.status === (action === "confirm" ? "ready" : "skipped") || (action === "skip" && row.status === "inherited")) {
+    return { forceBackfill: false, alreadyResolved: true };
+  }
   if (action === "confirm" && row.status !== "awaiting_confirmation") throw new Error("Initial calibration is not awaiting confirmation");
   db.transaction(() => {
     if (action === "skip") {
@@ -189,7 +190,7 @@ export function resolveInitialCalibrationConfirmation(db: RcmDatabase, chatId: s
       updateSetupRecognition(db, chatId, "activate");
     }
     db.prepare("UPDATE initial_calibrations SET status=?,confirmed_at=?,setup_json=NULL,last_error=NULL,updated_at=? WHERE chat_id=?")
-      .run(action === "confirm" ? "ready" : "skipped", now(), now(), chatId);
+      .run(action === "confirm" ? "ready" : "skipped", Date.now(), Date.now(), chatId);
   })();
   const latestJob = db.prepare("SELECT payload_json FROM jobs WHERE chat_id=? AND type='initial_calibration' ORDER BY created_at DESC,rowid DESC LIMIT 1").get(chatId) as { payload_json: string } | undefined;
   let backfillRunId: string | undefined;
@@ -235,7 +236,7 @@ export function beginInitialCalibration(
   assertSetupLineageResolved(db, chatId);
   const existing = initialCalibrationView(db, chatId);
   if (!["unseeded", "awaiting_setup", "failed"].includes(existing.status)) return existing;
-  const timestamp = now();
+  const timestamp = Date.now();
   const status = projection ? "unseeded" : "awaiting_setup";
   db.prepare(`INSERT INTO initial_calibrations(chat_id,status,origin,setup_fingerprint,confirmation_required,setup_json,pending_force_backfill,pending_extraction_review,created_at,updated_at)
     VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(chat_id) DO UPDATE SET
@@ -278,7 +279,7 @@ export function completeInitialCalibrationJob(
   assertUpgradeJobSource(db,job.chat_id,payload);
   if (!payload.resolvedSetup) throw new Error("Resolved setup unavailable");
   const validatedResult = normalizeAndValidateSetupEvidence(payload.resolvedSetup, result, payload.identityHints);
-  const timestamp = now();
+  const timestamp = Date.now();
   const entities = [...validatedResult.entities];
   const addAnchor = (key: string, displayName: string | undefined, role: "character" | "persona"): void => {
     const name = displayName?.trim();
@@ -374,10 +375,10 @@ export function completeInitialCalibrationJob(
 }
 
 export function markInitialCalibrationFailed(db: RcmDatabase, chatId: string, error: string): void {
-  db.prepare("UPDATE initial_calibrations SET status='failed',last_error=?,updated_at=? WHERE chat_id=?").run(error.slice(0, 4_000), now(), chatId);
+  db.prepare("UPDATE initial_calibrations SET status='failed',last_error=?,updated_at=? WHERE chat_id=?").run(error.slice(0, 4_000), Date.now(), chatId);
 }
 
 export function lockInitialCalibration(db: RcmDatabase, chatId: string): void {
   db.prepare("UPDATE initial_calibrations SET locked_at=COALESCE(locked_at,?),updated_at=? WHERE chat_id=? AND status IN ('ready','inherited')")
-    .run(now(), now(), chatId);
+    .run(Date.now(), Date.now(), chatId);
 }

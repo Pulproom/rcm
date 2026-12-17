@@ -9,14 +9,15 @@ import { clearAuxiliaryInputs } from './auxiliary-input-cache.js';
 import { retiredBatchSourceSql } from './source-processing.js';
 import { episodeMemoryKeys, protectedLegacyEpisodeKeys } from "./regeneration-items.js";
 import { remapExtractionMemoryKeys } from './extraction-memory-keys.js';
-import { discardRegeneratedTextEdits, refreshDetailFts, memoryHasLineCorrectionSql } from './memory-detail-edits.js';
+import { discardRegeneratedTextEdits } from './memory-detail-edits.js';
+import { refreshDetailFts, refreshMemoryFts } from './memory-search-document.js';
+import { memoryHasLineCorrectionSql } from './user-correction-sql.js';
 import { memoryPreferencesKey } from './memory-bookmarks.js';
 import { diffRegenerationItems, regenerationItemsFingerprint, snapshotRegenerationItems } from './regeneration-items.js';
 import { prepareRegenerationKeep, restoreRegenerationKeep } from './regeneration-keep.js';
 import { applySeedResolutions } from './story-seeds.js';
-import { refreshMemoryFts } from './memory-search-document.js';
 import { syncManualCognition } from "./social-knowledge.js";
-import { removedAliasesKey } from "./user-deletions.js";
+import { removedAliasesKey } from "./entities.js";
 import { lineageRevisionKey } from './lineage-revisions.js';
 import { preserveRegenerationQuizzes, snapshotRegenerationQuizzes } from "./quiz.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -24,7 +25,6 @@ import { estimateTokens, ExtractionResultSchema, type ResolvedSetupProjection, t
 import { estimateStoryRebuild } from './story-spine.js';
 import { estimateRelationshipCalls } from './cost-estimates.js';
 import type { RcmDatabase } from "./db.js";
-import { now } from "./db.js";
 import { rewindAutomaticSuccessorsToCorrections } from "./user-corrections.js";
 import { ingestExtraction, normalizeGeneratedCardShapes, snapshotOwnerOnlyState } from "./ingest.js";
 import { fingerprintMatches, parseSourceFingerprintJson, sourceFingerprint } from "./source-fingerprint.js";
@@ -255,7 +255,7 @@ export function startEpisodeRegeneration(db: RcmDatabase, chatId: string, batchI
   const chat = db.prepare("SELECT memory_language,include_user_messages,extraction_group_turns FROM chats WHERE id=?").get(chatId) as { memory_language: string; include_user_messages: number; extraction_group_turns: number };
   const runId = randomUUID();
   const jobId = randomUUID();
-  const timestamp = now();
+  const timestamp = Date.now();
   db.transaction(() => {
     db.prepare(`INSERT INTO jobs(id,chat_id,type,status,payload_json,attempts,created_at,updated_at)
       VALUES(?,?,'extract','queued',?,0,?,?)`).run(jobId, chatId, JSON.stringify({
@@ -297,7 +297,7 @@ function validateRegenerationTarget(db: RcmDatabase, chatId: string, runId: stri
   if (!Array.isArray(guard.targetBatchIds) || guard.targetFingerprint !== rangeTargetFingerprint(db, chatId, guard.targetBatchIds)
     || (guard.canonicalStateFingerprint !== undefined && guard.canonicalStateFingerprint !== canonicalStateFingerprint(db, chatId))
     || (guard.itemTargetFingerprint !== undefined && guard.itemTargetFingerprint !== regenerationItemsFingerprint(db, chatId))) {
-    db.prepare("UPDATE regeneration_runs SET status='stale',error='Target memories or access changed',updated_at=? WHERE id=?").run(now(), runId);
+    db.prepare("UPDATE regeneration_runs SET status='stale',error='Target memories or access changed',updated_at=? WHERE id=?").run(Date.now(), runId);
     throw Object.assign(new Error("대상 기억이나 접근 권한이 바뀌어 이 후보를 적용할 수 없어"), { code: "TARGET_CHANGED" });
   }
   selectSourceRanges(db, chatId, guard.targetBatchIds);
@@ -354,7 +354,7 @@ export function startCanonicalRegeneration(db: RcmDatabase, chatId: string, batc
   const fingerprint = sourceFingerprint(db, chatId, ids);
   const runId = randomUUID();
   const shadowChatId = `__rcm_regen__${runId}`;
-  const timestamp = now();
+  const timestamp = Date.now();
   let queuedJobs = 0;
   db.transaction(() => {
     db.prepare(`INSERT INTO regeneration_runs(id,chat_id,mode,batch_id,shadow_chat_id,source_fingerprint_json,post_extraction_review,status,created_at,updated_at)
@@ -367,7 +367,7 @@ export function startCanonicalRegeneration(db: RcmDatabase, chatId: string, batc
     }), runId);
   })();
   if (!queuedJobs) {
-    db.prepare("UPDATE regeneration_runs SET status='failed',error='No extraction jobs were created',updated_at=? WHERE id=?").run(now(), runId);
+    db.prepare("UPDATE regeneration_runs SET status='failed',error='No extraction jobs were created',updated_at=? WHERE id=?").run(Date.now(), runId);
     throw Object.assign(new Error("No extraction jobs were created"), { code: "NO_REGENERATION_WORK" });
   }
   return { runId, shadowChatId, queuedJobs };
@@ -408,27 +408,27 @@ function refreshCanonicalRegeneration(db: RcmDatabase, chatId: string, runId: st
   const states = db.prepare("SELECT status,count(*) count FROM jobs WHERE chat_id=? GROUP BY status").all(run.shadow_chat_id) as Array<{ status: string; count: number }>;
   const counts = new Map(states.map((row) => [row.status, row.count]));
   if ((counts.get("failed") ?? 0) > 0) {
-    db.prepare("UPDATE regeneration_runs SET status='failed',error='One or more shadow extraction jobs failed',updated_at=? WHERE id=?").run(now(), runId);
+    db.prepare("UPDATE regeneration_runs SET status='failed',error='One or more shadow extraction jobs failed',updated_at=? WHERE id=?").run(Date.now(), runId);
     return;
   }
   if ((counts.get("queued") ?? 0) + (counts.get("leased") ?? 0) > 0) return;
   const unfinished = db.prepare("SELECT 1 FROM extraction_batches WHERE chat_id=? AND generation_id=? AND status NOT IN ('applied','superseded') LIMIT 1").get(run.shadow_chat_id, runId);
   const pendingState = db.prepare("SELECT 1 FROM reconciliation_items WHERE chat_id=? AND status='pending' LIMIT 1").get(run.shadow_chat_id);
   if (unfinished || pendingState) {
-    db.prepare("UPDATE regeneration_runs SET status='failed',error='필수 근거 또는 상태 검수가 남아 있어 후보를 적용할 수 없어요',updated_at=? WHERE id=?").run(now(), runId);
+    db.prepare("UPDATE regeneration_runs SET status='failed',error='필수 근거 또는 상태 검수가 남아 있어 후보를 적용할 수 없어요',updated_at=? WHERE id=?").run(Date.now(), runId);
     return;
   }
   const cut = batch(db, chatId, run.batch_id).start_ordinal;
   const before = (db.prepare(`SELECT b.final_json FROM extraction_batches b WHERE b.chat_id=? AND b.generation_id='active' AND b.start_ordinal>=? AND b.status='applied' AND NOT (${retiredBatchSourceSql}) ORDER BY b.start_ordinal`).all(chatId, cut) as Array<{ final_json: string }>).map((row) => ExtractionResultSchema.parse(JSON.parse(row.final_json ?? '{}')));
   const after = (db.prepare("SELECT final_json FROM extraction_batches WHERE chat_id=? AND generation_id=? AND status='applied' ORDER BY start_ordinal").all(run.shadow_chat_id, runId) as Array<{ final_json: string }>).map((row) => ExtractionResultSchema.parse(JSON.parse(row.final_json ?? '{}')));
   if (!after.length) {
-    db.prepare("UPDATE regeneration_runs SET status='failed',error='Shadow extraction produced no applied batches',updated_at=? WHERE id=?").run(now(), runId);
+    db.prepare("UPDATE regeneration_runs SET status='failed',error='Shadow extraction produced no applied batches',updated_at=? WHERE id=?").run(Date.now(), runId);
     return;
   }
   const guard = JSON.parse((db.prepare("SELECT preview_json FROM regeneration_runs WHERE id=?").get(runId) as { preview_json: string }).preview_json);
   // Compare the same canonical items the owner started with, including access and progress.
   if (guard.itemTargetFingerprint && guard.itemTargetFingerprint !== regenerationItemsFingerprint(db, chatId)) {
-    db.prepare("UPDATE regeneration_runs SET status='stale',error='Target memories or access changed',updated_at=? WHERE id=?").run(now(), runId);
+    db.prepare("UPDATE regeneration_runs SET status='stale',error='Target memories or access changed',updated_at=? WHERE id=?").run(Date.now(), runId);
     return;
   }
   db.prepare("UPDATE regeneration_runs SET status='ready',preview_json=?,error=NULL,updated_at=? WHERE id=?").run(JSON.stringify({
@@ -450,7 +450,7 @@ function refreshCanonicalRegeneration(db: RcmDatabase, chatId: string, runId: st
       before: before.flatMap((item) => item.memories.map((memory) => memory.title)).slice(0, 16),
       after: after.flatMap((item) => item.memories.map((memory) => memory.title)).slice(0, 16),
     },
-  }), now(), runId);
+  }), Date.now(), runId);
 }
 
 /** Missing or unreadable accepted material must stop before work or deletion. */
@@ -506,7 +506,7 @@ function acceptedBatchResult(db:RcmDatabase,chatId:string,row:{id:string;final_j
       storedAmendment:matches[0]!.amendment_text,...(matches[0]!.amendment_text!=null ? {scheduledFor:matches[0]!.scheduled_for_delta ?? undefined} : {}),
       ...restorePromiseEventKind(matches[0]!.event_kind)}];
     db.prepare("INSERT INTO conflicts(id,chat_id,kind,existing_json,incoming_json,created_revision,created_at) VALUES(?,?,?,?,?,?,?)").run(randomUUID(),reportChatId,"promise_replay_correspondence",JSON.stringify(snapshots),JSON.stringify({point:"promise_replay_correspondence",batchId:row.id,evidenceIdentity:signature??null,candidate:promise,reason:matches.length ? "ambiguous accepted occurrence" : "no matching accepted occurrence"}),
-      (db.prepare("SELECT revision FROM chats WHERE id=?").get(reportChatId) as {revision:number}).revision,now());
+      (db.prepare("SELECT revision FROM chats WHERE id=?").get(reportChatId) as {revision:number}).revision,Date.now());
     return [];
   });
   return result;
@@ -522,7 +522,7 @@ export function applyCanonicalRegeneration(db: RcmDatabase, chatId: string, runI
   validateRegenerationTarget(db, chatId, runId);
   const fingerprint = parseSourceFingerprintJson(run.source_fingerprint_json);
   if (!fingerprint || !fingerprintMatches(db, chatId, fingerprint)) {
-    db.prepare("UPDATE regeneration_runs SET status='stale',error='Source fingerprint changed',updated_at=? WHERE id=?").run(now(), runId);
+    db.prepare("UPDATE regeneration_runs SET status='stale',error='Source fingerprint changed',updated_at=? WHERE id=?").run(Date.now(), runId);
     throw Object.assign(new Error("Source messages changed; staged canonical state was not applied"), { code: "SOURCE_CHANGED" });
   }
   const cut = batch(db, chatId, run.batch_id).start_ordinal;
@@ -599,7 +599,7 @@ export function applyCanonicalRegeneration(db: RcmDatabase, chatId: string, runI
     // audit history, this avoids deleting the selected batch while the
     // regeneration run still refers to it. Retired branches are not valid prefix.
     db.prepare(`UPDATE extraction_batches AS b SET status='superseded',updated_at=?
-      WHERE b.chat_id=? AND b.generation_id='active' AND (b.start_ordinal>=? OR ${retiredBatchSourceSql})`).run(now(), chatId, cut);
+      WHERE b.chat_id=? AND b.generation_id='active' AND (b.start_ordinal>=? OR ${retiredBatchSourceSql})`).run(Date.now(), chatId, cut);
     for (const row of prefix) {
       const result = acceptedPrefix.get(row.id)!;
       relationWarnings.push(...ingestExtraction(db, chatId, { ...result, atomRelations: [], memories: result.memories.filter((memory) => !protectedKeys.has(memory.key)) },
@@ -609,7 +609,7 @@ export function applyCanonicalRegeneration(db: RcmDatabase, chatId: string, runI
       const id = randomUUID();
       const result = acceptedSuffix.get(row.id)!;
       db.prepare(`INSERT INTO extraction_batches(id,chat_id,generation_id,kind,source_message_ids_json,source_fingerprint_json,start_ordinal,end_ordinal,status,final_json,producer_event_contract,producer_state_contract,created_at,updated_at)
-        VALUES(?,?,'active',?,?,?,?,?,'applied',?,?,?,?,?)`).run(id, chatId, row.kind, row.source_message_ids_json, row.source_fingerprint_json, row.start_ordinal, row.end_ordinal, JSON.stringify(result), row.producer_event_contract, row.producer_state_contract, now(), now());
+        VALUES(?,?,'active',?,?,?,?,?,'applied',?,?,?,?,?)`).run(id, chatId, row.kind, row.source_message_ids_json, row.source_fingerprint_json, row.start_ordinal, row.end_ordinal, JSON.stringify(result), row.producer_event_contract, row.producer_state_contract, Date.now(), Date.now());
       relationWarnings.push(...ingestExtraction(db, chatId, { ...result, atomRelations: [], memories: result.memories.filter((memory) => !protectedKeys.has(memory.key)) },
         `replay:${runId}:${id}`, id, undefined, 'replay', {preserveStoredCardShapes:true,storedOwnerOnlyState:suffixOwnerOnlyState}));
       replayBatchMap.set(row.id, id);
@@ -635,7 +635,7 @@ export function applyCanonicalRegeneration(db: RcmDatabase, chatId: string, runI
     }
     syncManualCognition(db,chatId);
     db.prepare("UPDATE regeneration_runs SET status='applied',preview_json=?,updated_at=? WHERE id=?")
-      .run(appendRelationWarnings(keep.ids.length ? JSON.stringify({ ...JSON.parse(run.preview_json!), keptItemIds: keep.ids }) : run.preview_json, relationWarnings), now(), runId);
+      .run(appendRelationWarnings(keep.ids.length ? JSON.stringify({ ...JSON.parse(run.preview_json!), keptItemIds: keep.ids }) : run.preview_json, relationWarnings), Date.now(), runId);
   })();
   flushRelationshipProjectionQueue(db, chatId);
   maybeEnqueueStorySpine(db, chatId, undefined, 'regeneration');
@@ -691,7 +691,7 @@ function applyWholeChatReplacement(db:RcmDatabase,chatId:string,runId:string) {
       AND lifecycle IN ('committed','client_pruned') AND host_visibility IN ('active','all_before')
       AND NOT EXISTS (SELECT 1 FROM messages s WHERE s.chat_id=? AND s.message_id=messages.message_id)`)
       .run(chatId,run.shadow_chat_id);
-    db.prepare("UPDATE regeneration_runs SET status='finishing',phase=2,error=NULL,updated_at=? WHERE id=?").run(now(),runId);
+    db.prepare("UPDATE regeneration_runs SET status='finishing',phase=2,error=NULL,updated_at=? WHERE id=?").run(Date.now(),runId);
     db.prepare('DELETE FROM server_meta WHERE key IN (?,?,?,?)').run(chatPacketBudgetKey(run.shadow_chat_id),removedAliasesKey(run.shadow_chat_id),lineageRevisionKey(run.shadow_chat_id),`source_coverage_retry:${run.shadow_chat_id}`);
     db.prepare('DELETE FROM chats WHERE id=? AND is_internal=1').run(run.shadow_chat_id);
     const batches = (db.prepare("SELECT count(*) n FROM extraction_batches WHERE chat_id=? AND status='applied'").get(chatId) as {n:number}).n;
@@ -701,9 +701,9 @@ function applyWholeChatReplacement(db:RcmDatabase,chatId:string,runId:string) {
 
 export function discardRegeneration(db: RcmDatabase, chatId: string, runId: string): void {
   const run = db.prepare("SELECT shadow_chat_id FROM regeneration_runs WHERE id=? AND chat_id=?").get(runId, chatId) as { shadow_chat_id: string | null } | undefined;
-  const changed = db.prepare("UPDATE regeneration_runs SET status='discarded',updated_at=? WHERE id=? AND chat_id=? AND status IN ('queued','processing','ready','failed','stale')").run(now(), runId, chatId);
+  const changed = db.prepare("UPDATE regeneration_runs SET status='discarded',updated_at=? WHERE id=? AND chat_id=? AND status IN ('queued','processing','ready','failed','stale')").run(Date.now(), runId, chatId);
   if (!changed.changes) throw Object.assign(new Error("Regeneration run cannot be discarded"), { code: "RUN_NOT_DISCARDABLE" });
-  db.prepare("UPDATE jobs SET status='superseded',lease_owner=NULL,leased_until=NULL,updated_at=? WHERE id=(SELECT job_id FROM regeneration_runs WHERE id=?) AND status IN ('queued','leased','failed')").run(now(), runId);
+  db.prepare("UPDATE jobs SET status='superseded',lease_owner=NULL,leased_until=NULL,updated_at=? WHERE id=(SELECT job_id FROM regeneration_runs WHERE id=?) AND status IN ('queued','leased','failed')").run(Date.now(), runId);
   if (run?.shadow_chat_id) {
     deleteRegenerationShadow(db, run.shadow_chat_id);
   }
@@ -750,7 +750,7 @@ export function applyEpisodeRegeneration(db: RcmDatabase, chatId: string, runId:
   if (!run || run.status !== "ready" || !run.preview_json) throw Object.assign(new Error("Episode regeneration is not ready"), { code: "RUN_NOT_READY" });
   const fingerprint = parseSourceFingerprintJson(run.source_fingerprint_json);
   if (!fingerprint || !fingerprintMatches(db, chatId, fingerprint)) {
-    db.prepare("UPDATE regeneration_runs SET status='stale',error='Source fingerprint changed',updated_at=? WHERE id=?").run(now(), runId);
+    db.prepare("UPDATE regeneration_runs SET status='stale',error='Source fingerprint changed',updated_at=? WHERE id=?").run(Date.now(), runId);
     throw Object.assign(new Error("Source messages changed; staged result was not applied"), { code: "SOURCE_CHANGED" });
   }
   const preview = JSON.parse(run.preview_json) as { after: unknown; beforeCurrentMemories: Array<{ id: string; key: string }> };
@@ -788,7 +788,7 @@ export function applyEpisodeRegeneration(db: RcmDatabase, chatId: string, runId:
     db.prepare("UPDATE source_passages SET active=0 WHERE chat_id=? AND source_batch_id=?").run(chatId, run.batch_id);
     for (const item of old.slice(mappedMemories.length)) {
       if (protectedLegacy.has(item.key)) continue;
-      db.prepare("UPDATE memories SET active=0,updated_at=? WHERE id=?").run(now(), item.id);
+      db.prepare("UPDATE memories SET active=0,updated_at=? WHERE id=?").run(Date.now(), item.id);
       db.prepare("DELETE FROM memory_fts WHERE memory_id=?").run(item.id);
       db.prepare("DELETE FROM embedding_items WHERE kind='memory' AND source_id=?").run(item.id);
     }
@@ -811,11 +811,11 @@ export function applyEpisodeRegeneration(db: RcmDatabase, chatId: string, runId:
     const full = original ? ExtractionResultSchema.parse(JSON.parse(original)) : applied;
     // Memory-only replacement leaves state untouched; retained old memories also retain event provenance.
     db.prepare("UPDATE extraction_batches SET final_json=?,status='applied',producer_event_contract=CASE WHEN ? THEN producer_event_contract ELSE ? END,updated_at=? WHERE id=?")
-      .run(original===null ? null : JSON.stringify({ ...full, memories: [...applied.memories, ...full.memories.filter(memory => preservedKeys.includes(memory.key))], atomRelations: applied.atomRelations }), Number(preservedKeys.length > 0), producer.promptContract ?? null, now(), run.batch_id);
+      .run(original===null ? null : JSON.stringify({ ...full, memories: [...applied.memories, ...full.memories.filter(memory => preservedKeys.includes(memory.key))], atomRelations: applied.atomRelations }), Number(preservedKeys.length > 0), producer.promptContract ?? null, Date.now(), run.batch_id);
     restoreRegenerationKeep(db,chatId,keep);
     markStoryRangesInvalid(db, chatId, sourceMessageIds);
     db.prepare("UPDATE regeneration_runs SET status='applied',preview_json=?,updated_at=? WHERE id=?")
-      .run(appendRelationWarnings(run.preview_json, relationWarnings), now(), runId);
+      .run(appendRelationWarnings(run.preview_json, relationWarnings), Date.now(), runId);
   })();
   maybeEnqueueStorySpine(db, chatId, undefined, 'regeneration');
   return { memories: memoryCount, relationWarnings };

@@ -15,8 +15,6 @@ function assertionPredecessors(db: RcmDatabase, chatId: string, id: string): Arr
 /** A correction is provenance; only the explicit switch freezes automatic state. */
 export const isAutoLocked = (row: UserCorrection): boolean => row.auto_locked === 1;
 export const isUserCorrected = (row: UserCorrection): boolean => row.user_edit_ordinal != null;
-/** Source cleanup/rollback never revokes a user's correction, regardless of lock. */
-export const UNCORRECTED_SQL = "user_edit_ordinal IS NULL AND auto_locked=0";
 export const USER_CORRECTION_GUIDANCE = `User edits are baselines, not permanent locks. auto_locked=1 prohibits automatic replacement, closure or contradiction. An unlocked user_edit_ordinal baseline may change only with direct source evidence after that ordinal; old-source replay or silence cannot undo it. Preserve prior values as history. For coexistence of genuinely compatible, independent beliefs, return action=coexist and compatibleWithIds listing all protected prior belief IDs with the same normalized predicate in that holder/subject scope. For a genuinely independent new assertion or promise, return action=create and compatibleWithIds listing the protected prior candidate IDs with the same normalized predicate/key. Unrelated protected properties do not block create or coexist, which cannot target existing rows; a changed property/key never authorizes replacing or ending a protected row. This typed declaration means the new belief does not replace, end or contradict those beliefs. Different wording or a changed key alone does not establish independence. Never use coexistence to evade a protected target.`;
 
 /** Typed independence permits insertion only; it never authorizes touching a protected row. */

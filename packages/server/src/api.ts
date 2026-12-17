@@ -4,7 +4,7 @@ import { sourceTurnMembership } from "./turn-clock.js";
 import { DashboardServerTiming } from "./dashboard-timing.js";
 import * as DashboardReadModel from "@rcm/shared";
 import {timelineRowSearchText} from "@rcm/shared";
-import { buildDashboardHomeView, buildMonthCalendarModel, buildUpcomingCalendarEntries, resolveCalendarAnchor, storyGroups, storyActPlaces, storyScenes, sceneNumbers, timelineMemoryView, orderStoryMemories, isScene, memoryHasCanonicalScriptIssue, type DashboardModel } from '@rcm/shared';
+import { buildDashboardHomeView, buildMonthCalendarModel, resolveCalendarAnchor, storyGroups, storyActPlaces, storyScenes, sceneNumbers, timelineMemoryView, orderStoryMemories, isScene, memoryHasCanonicalScriptIssue, type DashboardModel } from '@rcm/shared';
 import { dashboardJobStatus } from './dashboard-job-status.js';
 import { previewCanonicalTranslation, startCanonicalTranslation, completeCanonicalTranslationJob } from './canonical-translation.js';
 import { jobListMetadata } from './job-list-metadata.js';
@@ -22,7 +22,7 @@ import { assertChatUnlocked, assertUpgradeJobWritable, upgradeLockSql, chatUpgra
 import { configureUpgradePhase2, activeUpgradeRun, previewUpgrade, startUpgrade, cancelUpgrade, resumeUpgrade, retryUpgradePhase2 } from './upgrade-run.js';
 import { legacyMemorySummary } from './legacy-memory.js';
 import { AuxiliaryShapeDiagnosticSchema } from "@rcm/shared";
-import { recordJobShapeNormalizations } from "./jobs.js";
+import { recordJobShapeNormalizations, stageJobModelOutput, recordJobStateRecovery, setJobPipelineStage, type JobPipelineStage } from "./job-progress.js";
 import { projectMemoryScene, extractionDraftSchema } from "@rcm/shared";
 import { chatPacketPricing, chargedCardTokens, chargedPacketTokens, chargedSectionTokens } from "./charged-cost.js";
 import { availableMemoryKey, scopeMemoryKey } from './extraction-memory-keys.js';
@@ -30,7 +30,7 @@ import { emitsMemoryPlot, narrationLine } from "@rcm/shared";
 import { buildEmissionPlan, factReasonsFor, omitStateLinkedDetails, buildManifest, emittedMemoryItems, emittedMemoryRecords, memoryCardHasContent, prependAlwaysCards, traceEmissionPlan, type EmissionPlan } from "./emission-plan.js";
 import { markChatEngaged, recordOpenChat, deleteUnengagedChats, recentChatCleanup } from "./chat-engagement.js";
 import { sourceSnapshotSummary, sourceSnapshotStatus, withSourceSnapshot, assertSourceSnapshotAccepted } from './source-snapshot.js';
-import { SETTINGS_FAILURE_GUIDANCE, settingsFailureCode, settingsFailureMessage } from "@rcm/shared";
+import { settingsFailureCode, settingsFailureMessage } from "@rcm/shared";
 import { initialMemoryGuidanceBlock, memoryGuidanceBlock, sharedPastPacket, withMemoryGuidance, clipLandmarkDisplayText } from "@rcm/shared";
 import { editPairProgress, listPairProgress, pairProgressResponse, renderPairProgress } from "./pair-progress.js";
 import { prepareOccasions, renderOccasions, selectOccasions } from "./occasions.js";
@@ -46,7 +46,7 @@ import { withAuxiliaryStoryFraming } from "@rcm/shared";
 import { isProviderAuthenticationError, projectRisuAuxiliaryCallDiagnostic, RISU_AUXILIARY_FAILURE_CODES } from "@rcm/shared";
 import { StateOutcomeCapture } from "./state-outcomes.js";
 import { automaticStateSources, automaticStateCandidates, renderAutomaticState, selectAutomaticState, trimAutomaticStateNote, sharedStateBudget } from "./automatic-state.js";
-import { planTranslation, splitTranslationBatch, translationParts, translationItemCost, translationReferenceCost, TranslationRequestSchema, TranslationBatchSchema, TRANSLATION_DEFAULT_OUTPUT, untranslatedParts, type TranslationBatch, translationSystemPrompt, validateTranslation, translationTimeoutMs, TranslationError, sanitizeDiagnosticText } from "@rcm/shared";
+import { planTranslation, splitTranslationBatch, translationParts, translationItemCost, translationReferenceCost, TranslationRequestSchema, TranslationBatchSchema, TRANSLATION_DEFAULT_OUTPUT, untranslatedParts, type TranslationBatch, translationSystemPrompt, validateTranslation, translationTimeoutMs, TranslationError } from "@rcm/shared";
 import { requestStructuredProvider } from "./server-llm.js";
 import { connectionFailureReason, type ConnectionFailureCode } from "@rcm/shared";
 import { readStorySeed, storySeedCounts, editStorySeed, editStorySeeds, dashboardStorySeeds, recordSeedDelivery } from "./story-seeds.js";
@@ -67,11 +67,11 @@ import { timeout } from "hono/timeout";
 import { MemoryReferences } from "./memory-references.js";
 import { finalizeMcpAnswer, mcpRecognitionIds, renderAuthorMcpAnswer } from "./mcp-answer.js";
 import { AUTHOR_ACTIVATION_KEY, longtermFloorActive, automaticDeliveryHistory, recordAutomaticDelivery, persistAutomaticActivationObservations, deliveredActivationObservation, type AutomaticActivationObservation } from "./recall-activation.js";
-import { jobListPayloadSql, projectJobListPayload, stageJobModelOutput, manualRetryPayload } from "./jobs.js";
-import { inspectDraftEvidence, rescueDraftDialogues, describeEvidenceReview, countBlockingExtractionAudits, describeWithheldRecognitions, evidenceReviewIsBlocking } from "./evidence-review.js";
+import { jobListPayloadSql, projectJobListPayload, manualRetryPayload, attachAuxiliaryPlan, cancelExtractionJobs, enqueueExtractionJobs, enqueueInitialCalibration, enqueueSocialKnowledgeBackfill, failJob, leaseJob, previewSocialKnowledgeBackfill, renewJobLease, requeueCancelledMessages, resplitFailedExtractionJob } from "./jobs.js";
+import { inspectDraftEvidence, rescueDraftDialogues, describeEvidenceReview, countBlockingExtractionAudits, evidenceReviewIsBlocking } from "./evidence-review.js";
 import { emptyPacketManifest, mergePacketManifests, type PacketManifest } from "./packet-manifest.js";
 import { queueSourceRecovery, retrieveSourceEvidence, renderSourceEvidence, sourceEvidenceAtomKey } from "./source-evidence.js";
-import { fitAutomaticCard, automaticAtoms, planAutomaticAtoms, selectCueAnchor, selectAutomaticPortfolio, AUTOMATIC_ROLE_SHARES, type AutomaticPortfolioCandidate, type AutomaticAtomPriority } from "./automatic-packet.js";
+import { fitAutomaticCard, planAutomaticAtoms, selectCueAnchor, selectAutomaticPortfolio, AUTOMATIC_ROLE_SHARES, type AutomaticPortfolioCandidate, type AutomaticAtomPriority } from "./automatic-packet.js";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -86,8 +86,6 @@ import {
   CompleteJobRequestSchema,
   ExtractionAggregateSchema,
   EpisodeCapsuleResultSchema,
-  EpisodeCloseRequestSchema,
-  EpisodeStartRequestSchema,
   estimateTokens,
   normalizeSearchTokens,
   FailJobRequestSchema,
@@ -115,8 +113,6 @@ import {
   type MemoryLanguage,
   RpProfileSchema,
   normalizeStoryTime,
-  measureAuxiliaryPrompt,
-  splitAuxiliarySource,
   RCM_API_REVISION, ItemAccessBasisSchema,
   STATE_KIND_VALUES,
   renderMcpAnswer,
@@ -128,12 +124,11 @@ import { BackupValidationError, exportCompleteArchive, exportChatArchive, restor
 import { deleteChats, listAdminChats, reprocessChat, resetDerivedChat, saveSecret, saveVoyageKey } from "./admin.js";
 import { recanonicalizeSourceLedger } from "./lifecycle.js";
 import { EmbeddingRequestError, type EmbeddingService } from "./embedding.js";
-import { attachAuxiliaryPlan, cancelExtractionJobs, enqueueExtractionJobs, enqueueInitialCalibration, enqueueSocialKnowledgeBackfill, failedExtractionSources, failJob, leaseJob, previewSocialKnowledgeBackfill, renewJobLease, requeueCancelledMessages, resplitFailedExtractionJob, recordJobStateRecovery, setJobPipelineStage, type JobPipelineStage } from "./jobs.js";
 import { completeExtractionJob, ExtractionValidationError, type DialogueRecoveryCandidate } from "./extraction-completion.js";
 import { completeEpisodeJob } from "./episode-completion.js";
 import { hardDeleteMessage, hasDerivedState, purgeExpiredContent, syncSnapshot, syncChatTitle } from "./lifecycle.js";
 import { nowAlwaysInjectCount, deliverablePromiseSql, inheritNowDelivery } from './now-delivery.js';
-import { alwaysInjectEstimate, prepareAlwaysInject, prependAlwaysInject, automaticHardMemoryLimit, automaticHardTokenCeiling, automaticMemoryLimit, consolidateMemoryPacket, renderAlwaysInjectPlan, processedHistoryCoverage, lexicalCandidates, retrieve, mcpRetrievalAudience, type RetrievalCandidateClass, type RetrievalDiagnostics, type RetrievalSelectionRole } from "./retrieval.js";
+import { alwaysInjectEstimate, prepareAlwaysInject, prependAlwaysInject, automaticHardTokenCeiling, consolidateMemoryPacket, renderAlwaysInjectPlan, processedHistoryCoverage, lexicalCandidates, retrieve, mcpRetrievalAudience, type RetrievalCandidateClass, type RetrievalDiagnostics, type RetrievalSelectionRole } from "./retrieval.js";
 import { ServerLlmStore, ProviderRequestError, synthesizeMergedSceneWithServerLlm } from "./server-llm.js";
 import { MemoryCompressionExecuteRequestSchema, MemoryCompressionPreviewRequestSchema, MemoryCompressionSynthesisSchema } from "@rcm/shared";
 import { applyCompressedGroup, appendFoldedScenes, foldedChildren, listCompressedMemories, prepareCompression, previewMemoryCompression, unpackCompressedMemory } from "./memory-compression.js";
@@ -141,15 +136,17 @@ import { applySceneMerge, prepareSceneMerge } from "./scene-merge.js";
 import { SceneMergeRequestSchema } from "@rcm/shared";
 declare const __RCM_DISTRIBUTION__: boolean | undefined;
 import { ServerExtractionWorker } from "./server-worker.js";
-import { detachRetryStorySupports, chatPacketBudgetKey, compileStorySpine, createStorySpineCompiler, completeStoryConsolidationById, expandArcForMemory, expandArcHits, invalidateStorySpine, invalidateStorySupports, storyMemoryCascadeSupportIds, storyMemorySupportIds, listStorySpine, maybeEnqueueStorySpine, storyBudgetLimit, storyOverviewRenderBudgetLimit, updateStorySpineGroup } from "./story-spine.js";
-import { buildEntityIdentityResolver, deleteEntity, listEntities, modelEntityContext, mergeEntities, previewEntityDelete, previewEntityMerge, refreshMemoryParticipantCounts } from "./entities.js";
+import { detachRetryStorySupports, chatPacketBudgetKey, compileStorySpine, createStorySpineCompiler, expandArcHits, invalidateStorySpine, invalidateStorySupports, storyMemoryCascadeSupportIds, storyMemorySupportIds, listStorySpine, maybeEnqueueStorySpine, storyBudgetLimit, storyOverviewRenderBudgetLimit, updateStorySpineGroup, estimateStoryRebuild } from "./story-spine.js";
+import { completeStoryConsolidationById, completeRelationshipProjectionJob } from "./projection-completion.js";
+import { buildEntityIdentityResolver, listEntities, modelEntityContext } from "./entities.js";
+import { deleteEntity, mergeEntities, previewEntityDelete, previewEntityMerge, refreshMemoryParticipantCounts } from "./entity-edits.js";
 import { EVERYONE_HOLDER, NARRATOR_ARCHIVE_HOLDER, PENDING_ACCESS_HOLDER, linkedDetailKnowledge, promiseLinkedSupport, snapshotKnowledgeGrants, correctedPromiseDetailIds, publicKnowledgeScope, publicMemoryContext, publicMcpAnswers, loadDashboardItemAccess, memoryDetailAccess, readDetailAccessEdits, writeDetailAccessEdits, pruneDetailAccessEdits, syncDetailKnownBy, projectPromiseRow, promiseContributionState } from "./item-access.js";
 import { normalizeUnitScore } from "./scores.js";
 import { listReconciliationReviews, prepareReconciliation, resolveReconciliationReview } from "./reconciliation.js";
 import { recordProgressSent, prepareStateExtraction, usesStateExtraction } from "./state-extraction.js";
 import { memoryAdditionStopsAfterEvents } from "@rcm/shared";
 import { applyExtractionAuditPatch } from "./extraction-audit.js";
-import { changeEpisodeStart, closeEpisodeHold, episodeOverview, episodeActivity, previewEpisodeStart, retryEpisode, releaseManualEpisode, startEpisodeHold, syncEpisodeMembership } from "./episodes.js";
+import { episodeOverview, episodeActivity, retryEpisode, releaseManualEpisode, syncEpisodeMembership } from "./episodes.js";
 import { resolveSceneCharacters, resolveNarrationViewpoint, narrationViewpointKey, storedNarrationViewpoint } from "./perspectives.js";
 import { hasBufferedSource, ingestionSummary, ingestionSourceCounts } from "./ingestion-state.js";
 import { listDashboardConflicts, resolveConflict, type ConflictResolution } from "./conflicts.js";
@@ -158,7 +155,7 @@ import { InvalidViewPreferencesPatchError, readViewPreferences, ViewPreferencesS
 import { acknowledgeChatLineage, applyManualLineage, applyProbedLineage, chooseChatLineage, declineChatLineage, ensureChatLineage, hasPendingLineageDiscovery, getChatLineage, previewManualLineage, probeChatLineage, revertChatLineage } from "./lineage.js";
 import { appendSceneNames, mentionedCharacters, renderSceneNames, listSocialKnowledge, retractSocialKnowledge, setManualSocialKnowledge } from "./social-knowledge.js";
 import { fingerprintMatches, parseSourceFingerprintJson } from "./source-fingerprint.js";
-import { completeRelationshipProjectionJob, flushRelationshipProjectionQueue, listRelationshipProjections, setRelationshipProjectionOverride } from "./relationship-projections.js";
+import { flushRelationshipProjectionQueue, listRelationshipProjections, setRelationshipProjectionOverride } from "./relationship-projections.js";
 import { intimacyMilestoneKeys } from "./intimacy-milestones.js";
 import { replaceItemAccess } from "./ingest.js";
 import { buildRetrievalQuerySignals, sourceQuerySignals } from "./retrieval-planner.js";
@@ -168,12 +165,11 @@ import { previewRegeneration, applyCanonicalRegeneration, applyEpisodeRegenerati
 import { listSourceRanges, rangeMessages, setMemoryExclusion } from "./source-ranges.js";
 import { additionSources, additionMessageReason, previewMemoryAddition, startMemoryAddition, listMemoryAdditions, applyMemoryAddition, discardMemoryAddition, startGapRecovery, listGapRecovery } from './memory-addition.js';
 import { estimateFailedJobCalls } from './cost-estimates.js';
-import { estimateStoryRebuild } from './story-spine.js';
 import { applyMemoryGroup, completeMemoryGroupJob, discardMemoryGroup, invalidateChangedMemoryGroups, listMemoryGroups, previewMemoryGroup, startMemoryGroup, ungroupMemories } from "./memory-grouping.js";
 import { RetrievalTraceWriter, type RetrievalTraceEvent } from "./retrieval-trace.js";
-import { memoryAtomKeys, memoryDetailAtomKey, memoryDialogueAtomKey, memorySummaryAtomKey, physicalOccurrenceAtomKey, relationshipLandmarkAtomKey } from "./memory-atoms.js";
+import { memoryAtomKeys, memoryDetailAtomKey, memoryDialogueAtomKey, memorySummaryAtomKey } from "./memory-atoms.js";
 import { accessibleArchiveExists, memoryToolReadiness } from "./memory-tool-readiness.js";
-import { parseLandmarkKinds, refreshMemoryFts, RELATIONSHIP_LANDMARK_KINDS } from "./memory-search-document.js";
+import { refreshMemoryFts } from "./memory-search-document.js";
 import { recognitionDetailSql, recognitionOnlyMemorySql } from "./memory-group-search.js";
 import { invalidateTranslations, lookupTranslations, translationCacheStats, upsertTranslations } from "./translation-cache.js";
 import { buildLedgerConsistencyJob, completeLedgerConsistencyJob, finalizeLedgerConsistencyRun } from "./ledger-consistency.js";
@@ -200,10 +196,6 @@ const equalToken = (actual: string, expected: string): boolean => {
   const right = Buffer.from(expected);
   return left.length === right.length && timingSafeEqual(left, right);
 };
-
-const xmlText = (value: unknown): string => String(value ?? "")
-  .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
-  .replaceAll('"', "&quot;");
 
 function ledgerConflictResponse(conflict: NonNullable<ReturnType<typeof findSocialRelationConflict>>) {
   return { error: conflict.code === "REVERSE_RELATION_EXISTS"
@@ -883,10 +875,7 @@ export function createApp(dependencies: Dependencies): Hono {
     const entities = value("entities", {
       items: []
     }).items;
-    const personaName = query.persona?.normalize("NFKC").trim().toLocaleLowerCase();
-    const persona = prefs.personaEntity ?? entities.find((entity: any) =>
-      [entity.name, ...(entity.aliases ?? [])].some(name =>
-        String(name).normalize("NFKC").trim().toLocaleLowerCase() === personaName))?.name ?? null;
+    const persona = DashboardReadModel.matchPersonaEntity(query.persona, entities, prefs.personaEntity);
     const model: DashboardModel = {
       ...world,
       storyNow: readStoryNowQuery(query.storyNow),
@@ -1100,7 +1089,8 @@ export function createApp(dependencies: Dependencies): Hono {
       sceneNumber: numbers.get(item.id)
     });
     const items = page.map(light);
-    const reader = !query.parent && !query.cursor && query.reader === "true" ? dashboardMemoryReader(chatId, query.selected || page[0]?.id || "", view) : undefined;
+    const readerId = query.selected || page[0]?.id;
+    const reader = !query.parent && !query.cursor && query.reader === "true" && readerId ? dashboardMemoryReader(chatId, readerId, view) : undefined;
     if (reader) {
       const index = items.findIndex(item => item.id === reader.memory.id);
       if (index < 0)
@@ -1780,7 +1770,7 @@ export function createApp(dependencies: Dependencies): Hono {
       }
       return renderStory(excluded);
     };
-    let finalStory = compileStoryForSelection();
+    let finalStory: ReturnType<typeof compileStoryForSelection>;
     const sourceEvidence = retrieveSourceEvidence(db, parsed.chatId, retrievalSignals.filter((signal) => signal.kind !== "scene").map((signal) => signal.text).join("\n"),
       activeTurnPerspectives, parsed.tokenBudget, trustedPromptSourceMessageIds, semantic.sourceHits?.filter((hit) => hit.score >= 0.72 && (hit.viewIndex === undefined || retrievalSignals[hit.viewIndex]?.kind !== "scene")), [], [], undefined, undefined, { kind: "author", sceneCharacters });
     let deliveredSources = sourceEvidence.items;
@@ -1861,7 +1851,6 @@ export function createApp(dependencies: Dependencies): Hono {
       return finish(body ? withAutomaticGuidance(body) : emptyPacket);
     };
     const packetCharge = (value: string) => chargedPacketTokens(value, emissionPlan, pricing);
-    let packet = rebuildPacket();
     const focusLeaderIdSet = new Set(focusLeaderIds);
     const continuityBridgeIdSet = new Set(continuityBridgeIds);
     const cueAnchorKeys = new Set<string>();
@@ -1901,7 +1890,9 @@ export function createApp(dependencies: Dependencies): Hono {
     };
     // Delivered state is fixed before its source scenes compete for card space.
     const portfolio = selectPortfolio(automaticStateSources(selectedState,stateSources));
-    finalStory = compileStoryForSelection(); packet = rebuildPacket();
+    // Rendering reserves short addresses. Never render the entire unselected pool.
+    finalStory = compileStoryForSelection();
+    let packet = rebuildPacket();
     const removeAt = (index: number): void => {
       const removed = selectedItems.splice(index, 1)[0];
       for (const decision of atomDecisions) if (decision.memoryId === removed?.id && decision.outcome === "retained") decision.outcome = "memory_removed";
@@ -4037,14 +4028,13 @@ export function createApp(dependencies: Dependencies): Hono {
     if(view==='rows')return context.json({items:all.items.filter(item=>!context.req.query('parent') || item.capsule_parent_id===context.req.query('parent')).map(project)});
     if(view==='story'){
       const screen=DashboardReadModel.buildStoryScreen(all.items,listStorySpine(db,chatId),context.req.query());
-      const entities=readDashboardEntities(chatId).items,prefs=readViewPreferences(db,chatId),hint=context.req.query('persona')?.normalize('NFKC').trim().toLocaleLowerCase();
-      const persona=prefs.personaEntity ?? entities.find((entity:any)=>[entity.name,...(entity.aliases ?? [])].some(name=>String(name).normalize('NFKC').trim().toLocaleLowerCase()===hint))?.name ?? null;
+      const entities=readDashboardEntities(chatId).items,prefs=readViewPreferences(db,chatId);
+      const persona = DashboardReadModel.matchPersonaEntity(context.req.query('persona'), entities, prefs.personaEntity);
       const cast=DashboardReadModel.buildCast({...readDashboardWorld(chatId,{},false),entities,memories:all.items,relationships:readDashboardRelationships(chatId).items,relationshipEvents:[],physicalIntimacy:[],personaEntity:persona,viewPreferences:prefs} as DashboardModel,persona);
       return context.json({items:all.items.filter(item=>screen.ids.has(item.id)).map(project),storyView:screen.summary,dashboardCast:cast});
     }
     const entities=readDashboardEntities(chatId).items,preferences=readViewPreferences(db,chatId),relations=readDashboardRelationships(chatId),world=readDashboardWorld(chatId,{includeHistory:'true'},view==='world' && context.req.query('calendar')!=='true');
-    const hint=context.req.query('persona')?.normalize('NFKC').trim().toLocaleLowerCase();
-    const persona=preferences.personaEntity ?? entities.find((entity:any)=>[entity.name,...(entity.aliases ?? [])].some(name=>String(name).normalize('NFKC').trim().toLocaleLowerCase()===hint))?.name ?? null;
+    const persona = DashboardReadModel.matchPersonaEntity(context.req.query('persona'), entities, preferences.personaEntity);
     const model:DashboardModel={...world,storyNow:readStoryNowQuery(context.req.query("storyNow")),entities,memories:all.items,relationships:relations.items,relationshipEvents:relations.events,physicalIntimacy:readDashboardPhysicalIntimacy(chatId).items,
       viewPreferences:preferences,personaEntity:persona,initialCalibration:initialCalibrationLedger(db,chatId)} as DashboardModel;
     const pairs=DashboardReadModel.buildPairs(model,persona);
@@ -4535,8 +4525,8 @@ export function createApp(dependencies: Dependencies): Hono {
     });
   });
   function dashboardPersonScope(chatId:string,selectedId?:string,hint?:string) {
-    const entities=readDashboardEntities(chatId).items,preferences=readViewPreferences(db,chatId),normalize=(value:unknown)=>String(value ?? '').normalize('NFKC').trim().toLocaleLowerCase();
-    const persona=preferences.personaEntity ?? entities.find((entity:any)=>[entity.name,...(entity.aliases ?? [])].some(name=>normalize(name)===normalize(hint)))?.name ?? null;
+    const entities=readDashboardEntities(chatId).items,preferences=readViewPreferences(db,chatId);
+    const persona = DashboardReadModel.matchPersonaEntity(hint, entities, preferences.personaEntity);
     return DashboardReadModel.dashboardPersonNames({entities,initialCalibration:initialCalibrationLedger(db,chatId),personaEntity:persona} as unknown as DashboardModel,selectedId);
   }
   function readDashboardRelationships(chatId: string):{items:any[];events:any[]} {
@@ -5148,7 +5138,6 @@ export function createApp(dependencies: Dependencies): Hono {
       if (body.stateKind !== undefined && !STATE_KIND_VALUES.includes(body.stateKind as typeof STATE_KIND_VALUES[number])) return context.json({ error: "unsupported state kind" }, 400);
       if (body.knownBy !== undefined && (!Array.isArray(body.knownBy) || body.knownBy.some(name => typeof name !== "string" || !name.trim()))) return context.json({ error: "knownBy must be character names" }, 400);
       if (body.knownByEveryone !== undefined && typeof body.knownByEveryone !== "boolean") return context.json({ error: "knownByEveryone must be boolean" }, 400);
-      const manualSocial = parsedSocial?.success ? JSON.stringify({ ...parsedSocial.data, detailIds: [], manual: true, knownBy: body.knownBy ?? [], knownByEveryone: body.knownByEveryone ?? false }) : null;
       if (!body.kind || !body.id) return context.json({ error: "kind and id are required" }, 400);
       for (const key of ["subject", "predicate", "holder", "promisor", "promisee", "value", "content"] as const) {
         if (body[key] !== undefined && !body[key]?.trim()) return context.json({ error: `${key} must not be empty` }, 400);
