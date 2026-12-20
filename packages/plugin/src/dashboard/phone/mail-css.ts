@@ -1,5 +1,31 @@
 import { mailIconUrl } from "./mail-icon.js";
 
+export const LETTER_PAPER_CSS = `
+.letter-paper {
+  --paper:#fcf7ee; --ink:#49382d; --red:#c8423b; --green:#3f6b4d; --hand:"Kyobo25","Nanum Pen Script","Gowun Batang",serif;
+  --lh:28px; --gutter:24px; color:var(--ink);
+  position:relative; flex:none; box-sizing:border-box; width:min(100%,540px); margin:auto; overflow-wrap:anywhere;
+  padding:45px var(--gutter) 30px; background:var(--paper); border-radius:12px;
+  box-shadow:0 0 0 1px #6e503414,0 1px 2px #281c1224,0 22px 48px -16px #281c126b;
+}
+.letter-paper::before {
+  content:""; position:absolute; inset:0 0 auto; height:7px; border-radius:12px 12px 0 0;
+  background:repeating-linear-gradient(-45deg,var(--red) 0 6px,var(--paper) 6px 9px,var(--green) 9px 15px,var(--paper) 15px 18px);
+}
+.letter-paper::after { content:""; position:absolute; inset:15px 8px 8px; border:1px solid #c8423b26; border-radius:7px; pointer-events:none; }
+.letter-bow { position:absolute; top:-13px; left:50%; translate:-50% 0; width:58px; height:auto; filter:drop-shadow(0 1px 1px #3c141038); }
+.letter-to, .letter-from { font:400 19px/1.4 var(--hand); }
+.letter-to { color:#8e2f2a; margin:0 0 12px 2px; }
+.letter-from { color:var(--green); text-align:right; margin:0 2px 0 25%; }
+.letter-paper p {
+  margin:0; padding:0 2px; font:400 16px/var(--lh) var(--hand); user-select:text; -webkit-user-select:text;
+  white-space:pre-wrap; word-break:keep-all; overflow-wrap:anywhere;
+  background:linear-gradient(transparent calc(var(--lh) - 1px),#b08c6838 0) 0 0 / 100% var(--lh);
+}
+.letter-sprig { display:block; width:112px; height:auto; margin:20px auto 8px; }
+@media (min-width:600px) { .letter-paper { --gutter:44px; padding-top:56px; } }
+`;
+
 export const MAIL_CSS = `
 .lock .lock-post { position:absolute; z-index:2; right:10px; top:18px; width:54px; aspect-ratio:1; }
 .lock-post::before, .postbox-empty::before { content:""; display:block; width:100%; aspect-ratio:1; background:center / contain no-repeat url("${mailIconUrl}"); }
@@ -48,8 +74,6 @@ dialog.postbox { margin:auto 0 0 auto; width:min(100%,440px); max-width:100%; he
 @media(min-width: 600px) { dialog.postbox { margin:auto 18px auto auto; border-radius:24px; height:min(92dvh,900px); } }
 /* The sheet is only the scroll surface. The paper is the entire visible reader. */
 dialog.postbox.postbox-reading {
-  --paper:#fcf7ee; --ink:#49382d; --red:#c8423b; --green:#3f6b4d; --hand:"Kyobo25","Nanum Pen Script","Gowun Batang",serif;
-  --lh:28px; --gutter:24px;
   position:fixed; inset:0; width:100%; height:100dvh; max-width:none; max-height:none; box-sizing:border-box;
   margin:0; border-radius:0; box-shadow:none; background:transparent;
   padding:max(26px,env(safe-area-inset-top)) 14px max(28px,env(safe-area-inset-bottom));
@@ -57,37 +81,20 @@ dialog.postbox.postbox-reading {
 }
 dialog.postbox-reading[open] { display:flex; flex-direction:column; }
 dialog.postbox-reading::backdrop { background:rgba(28,20,14,.30); backdrop-filter:blur(5px); }
-.letter-paper {
-  position:relative; flex:none; box-sizing:border-box; width:min(100%,540px); margin:auto; overflow-wrap:anywhere;
-  padding:45px var(--gutter) 30px; background:var(--paper); border-radius:12px;
-  box-shadow:0 0 0 1px #6e503414,0 1px 2px #281c1224,0 22px 48px -16px #281c126b;
-}
-.letter-paper::before {
-  content:""; position:absolute; inset:0 0 auto; height:7px; border-radius:12px 12px 0 0;
-  background:repeating-linear-gradient(-45deg,var(--red) 0 6px,var(--paper) 6px 9px,var(--green) 9px 15px,var(--paper) 15px 18px);
-}
-.letter-paper::after { content:""; position:absolute; inset:15px 8px 8px; border:1px solid #c8423b26; border-radius:7px; pointer-events:none; }
-.letter-bow { position:absolute; top:-13px; left:50%; translate:-50% 0; width:58px; height:auto; filter:drop-shadow(0 1px 1px #3c141038); }
-.postbox .letter-close {
+${LETTER_PAPER_CSS}
+.postbox .letter-tool {
   position:absolute; top:15px; right:8px; width:44px; height:44px;
-  font:400 22px/1 system-ui,sans-serif; color:#786659;
+  display:grid; place-items:center; font:400 22px/1 system-ui,sans-serif; color:#786659;
 }
-.letter-to, .letter-from { font:400 19px/1.4 var(--hand); }
-.letter-to { color:#8e2f2a; margin:0 32px 12px 2px; }
-.letter-from { color:var(--green); text-align:right; margin:0 2px 0 25%; }
-.letter-paper p {
-  margin:0; padding:0 2px; font:400 16px/var(--lh) var(--hand); user-select:text; -webkit-user-select:text;
-  white-space:pre-wrap; word-break:keep-all; overflow-wrap:anywhere;
-  background:linear-gradient(transparent calc(var(--lh) - 1px),#b08c6838 0) 0 0 / 100% var(--lh);
-}
-.letter-sprig { display:block; width:112px; height:auto; margin:20px auto 8px; }
+.postbox .letter-download { right:52px; }
+.postbox .letter-download svg { width:19px; height:19px; }
+.postbox .letter-to { margin-right:72px; }
 .letter-actions { display:grid; gap:8px; margin-top:20px; text-align:center; }
 .letter-actions .postbox-primary { margin:0; }
-.letter-actions [role=alert], .postbox .letter-close:hover { color:#a12a28; }
+.letter-actions [role=alert], .postbox .letter-tool:hover { color:#a12a28; }
 .letter-paper button:focus-visible { outline:2px solid var(--green); outline-offset:-5px; }
 @media (min-width:600px) {
-  dialog.postbox.postbox-reading { --gutter:44px; padding-block:48px; }
-  .letter-paper { padding-top:56px; }
+  dialog.postbox.postbox-reading { padding-block:48px; }
 }
 @media (prefers-reduced-motion:no-preference) { .letter-paper { animation:letter-in .3s ease-out; } }
 @keyframes letter-in { from { opacity:0; transform:translateY(10px); } }

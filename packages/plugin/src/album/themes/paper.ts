@@ -1,8 +1,9 @@
 import { albumTogetherCss } from "./together.js";
 /** Theme D: approved rough-paper hand variant, scoped to the album scroller. */
 const B = ".alb-album.alb-theme--film";
+export const KYOBO_HANDWRITING_FACE = `@font-face { font-family: "Kyobo25"; font-display: swap; src: url("https://cdn.jsdelivr.net/gh/projectnoonnu/2604-1@1.1/KyoboHandwriting2025lyb.woff2") format("woff2"); }`;
 export const PAPER_ALBUM_CSS = String.raw`
-@font-face { font-family: "Kyobo25"; font-display: swap; src: url("https://cdn.jsdelivr.net/gh/projectnoonnu/2604-1@1.1/KyoboHandwriting2025lyb.woff2") format("woff2"); }
+${KYOBO_HANDWRITING_FACE}
 ${B} {
   --paper: #d5cbb3; --paper-2: #cfc5ae; --ink: #2a2620; --ink-2: #453f35; --ink-3: #5c5446; --rule: #2a262052; --rule-soft: #2a262030;
   --seal: #9d3527;

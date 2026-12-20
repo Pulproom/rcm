@@ -4,34 +4,14 @@ import type { ServerClient } from "../api-client.js";
 import { loadSetupPicker, readSetupHost, translatorLore } from "../setup-sources.js";
 import { resolveUserPersonaName } from "../persona.js";
 import { AuxiliaryModelTimeoutError } from "../worker.js";
-import { composeLetter, LETTER_TIMEOUT_MINUTES, letterLimit, recentLetterTurns, writeChristmasLetter } from "../christmas-letter.js";
+import { composeLetter, EmptyLetterError, LETTER_TIMEOUT_MINUTES, letterLimit, recentLetterTurns, writeChristmasLetter } from "../christmas-letter.js";
+import { triggerBackupDownload } from "./data-actions.js";
+import { letterHtmlFile, letterPaper } from "./letter-paper.js";
 import { escapeHtml as esc, icon } from "./film/ui.js";
 
 const path = "/v1/christmas-mail";
 const unsaved = new WeakMap<RuntimeState, { server: string; token: string; letter: ChristmasLetter }>();
 const deliveries = new WeakMap<RuntimeState, Promise<void>>();
-const bow = `<svg class="letter-bow" viewBox="0 0 48 30" aria-hidden="true">
-  <path d="M23 14c-2 5-5 10-9 14l4 .5 1.5-3.5c1.5-3 3.5-7 5-10z" fill="#a8332d"/>
-  <path d="M25 14c2 5 5 10 9 14l-4 .5-1.5-3.5c-1.5-3-3.5-7-5-10z" fill="#a8332d"/>
-  <path d="M24 13C18 4 6 2 5 9s9 8 19 4z" fill="#c8423b"/>
-  <path d="M24 13c6-9 18-11 19-4s-9 8-19 4z" fill="#c8423b"/>
-  <path d="M21 11.5C16 7 10 6.5 8.5 9" fill="none" stroke="#e8857c" stroke-width="1.2" stroke-linecap="round"/>
-  <path d="M27 11.5c5-4.5 11-5 12.5-2.5" fill="none" stroke="#e8857c" stroke-width="1.2" stroke-linecap="round"/>
-  <rect x="21.2" y="10" width="5.6" height="6.4" rx="2.2" fill="#b53a33"/>
-  <circle cx="24" cy="5" r="1.3" fill="#e9c46a"/>
-</svg>`;
-const holly = `<svg class="letter-sprig" viewBox="0 0 120 16" aria-hidden="true">
-  <g stroke="#cdb9a3" stroke-width="1.4" stroke-linecap="round" stroke-dasharray="0.1 5">
-    <path d="M8 8h32"/><path d="M80 8h32"/>
-  </g>
-  <path d="M60 8c-6-5-13-4-16 0 3 4 10 5 16 0z" fill="#4e7a5a"/>
-  <path d="M60 8c6-5 13-4 16 0-3 4-10 5-16 0z" fill="#5d8a68"/>
-  <path d="M59 8H47M61 8h12" stroke="#cfe0d2" stroke-width=".8" stroke-linecap="round"/>
-  <circle cx="57" cy="10" r="2.2" fill="#c8423b"/>
-  <circle cx="63" cy="10" r="2.2" fill="#c8423b"/>
-  <circle cx="60" cy="6.4" r="2.2" fill="#d9524a"/>
-  <circle cx="59.3" cy="5.7" r=".6" fill="#fcf7ee"/>
-</svg>`;
 const date = (letter: LetterHeader) => new Date(letter.createdAt).toLocaleDateString("ko-KR");
 const time = (letter: LetterHeader) => new Date(letter.createdAt).toLocaleTimeString("ko-KR",{hour:"2-digit",minute:"2-digit",hour12:false});
 const button = (action: string, label: string, style = "") =>
@@ -75,19 +55,26 @@ export function openChristmasMail(state: RuntimeState, client: ServerClient, cha
     footer.prepend(error);
   }
   function read(letter: ChristmasLetter, pending = false) {
+    const content = letterPaper(letter);
+    if (!content) return page("크리스마스 우체통", "이 편지에는 표시할 본문이 없어요.", "", backToInbox);
     dialog.classList.add("postbox-reading");
     dialog.setAttribute("aria-label",letter.sender+"의 크리스마스 편지");
     dialog.innerHTML = `<article class="letter-paper">
-      ${bow}<button type="button" class="letter-close" data-mail="inbox" aria-label="편지 목록으로 돌아가기">×</button>
-      <div class="letter-to">To. ${esc(letter.recipient)}</div>
-      <p>${esc(letter.body)}</p>
-      ${holly}<div class="letter-from">From. ${esc(letter.sender)}</div>
+      <button type="button" class="letter-tool letter-download" data-mail="download" title="HTML로 저장" aria-label="편지를 HTML로 저장">${icon("download")}</button>
+      <button type="button" class="letter-tool letter-close" data-mail="inbox" aria-label="편지 목록으로 돌아가기">×</button>
+      ${content}
       ${pending ? `<div class="letter-actions">${button("save","저장 다시 시도","postbox-primary")}</div>` : ""}
     </article>`;
     dialog.scrollTop = 0;
     dialog.querySelector<HTMLButtonElement>(".letter-close")?.focus({preventScroll:true});
     if (pending) notice("서버에 저장하지 못했어요. 다시 저장해도 모델을 호출하지 않아요.");
-    action = pending ? async id => { if (id === "save") await save(letter); } : undefined;
+    action = async id => {
+      if (id === "download") {
+        const {filename,html} = letterHtmlFile(letter);
+        triggerBackupDownload(new Blob([html], {type:"text/html;charset=utf-8"}), filename);
+      }
+      if (id === "save" && pending) await save(letter);
+    };
   }
   async function save(letter: ChristmasLetter) {
     unsaved.set(state,{server,token,letter});
@@ -270,6 +257,9 @@ export function openChristmasMail(state: RuntimeState, client: ServerClient, cha
     };
   }
   function failedDelivery(error: unknown) {
+    if (error instanceof EmptyLetterError) {
+      return page("새 편지 받기", "응답에 편지 본문이 없어 저장하지 않았어요. 다시 시도해 주세요.", "", backToInbox);
+    }
     page("새 편지 받기", error instanceof AuxiliaryModelTimeoutError
       ? `Risu 보조 모델이 ${LETTER_TIMEOUT_MINUTES}분 안에 편지를 완성하지 못했어요. 잠시 후 다시 시도해 주세요.`
       : "편지를 받지 못했어요. 진행 중인 대화와 Risu 보조 모델 설정을 확인해 주세요.","",backToInbox);

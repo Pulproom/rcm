@@ -118,13 +118,36 @@ export function composeLetter(input: {
 
 export const LETTER_TIMEOUT_MINUTES = 10;
 
+export class EmptyLetterError extends Error {}
+
+// Only the mailbox treats these four tags as hidden model output.
+export function visibleLetterBody(raw: string): string {
+  const tags = /<(\/?)(thoughts?|think(?:ing)?)(?:\s[^<>]*)?\/?>/gi;
+  const stack: string[] = [];
+  const visible: string[] = [];
+  let start = 0;
+  for (const tag of raw.matchAll(tags)) {
+    const name = tag[2]!.toLowerCase();
+    if (!stack.length) visible.push(raw.slice(start, tag.index));
+    if (tag[1]) {
+      if (stack.at(-1) === name) stack.pop();
+    } else if (!tag[0].endsWith("/>")) {
+      stack.push(name);
+    }
+    start = tag.index + tag[0].length;
+  }
+  // A truncated model response may end inside a thought.
+  if (!stack.length) visible.push(raw.slice(start));
+  return visible.join("").trim();
+}
+
 export async function writeChristmasLetter(state: RuntimeState, draft: ReturnType<typeof composeLetter>): Promise<string> {
   if (draft.tooLarge || state.writingLetter || mainGenerationOpen(state)) throw new Error("Letter request unavailable");
   state.writingLetter = true;
   try {
     const response = await runRisuModel(state, {messages:draft.messages, mode:"submodel",allowPlugins:true}, undefined, LETTER_TIMEOUT_MINUTES * 60_000);
-    const text = (await responseText(response)).trim();
-    if (!text) throw new Error("Empty letter");
+    const text = visibleLetterBody(await responseText(response));
+    if (!text) throw new EmptyLetterError("Empty letter");
     return text;
   } finally {
     state.writingLetter = false;
