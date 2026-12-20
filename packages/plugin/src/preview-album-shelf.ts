@@ -13,7 +13,7 @@ export async function showAlbumShelfPreview(params: URLSearchParams, state: Runt
     frame.style.cssText = "border:0;width:375px;max-width:100%;height:100dvh";
     document.body.replaceChildren(frame); return;
   }
-  const themes = ["book", "program", "lp", "film", "book", "program", "lp", "film"] as const;
+  const themes = ["book", "program", "lp", "film", "holiday", "program", "lp", "film"] as const;
   const names = [["하린", "도윤"], ["Mira", "Eli"], ["이솔", "나루"], ["하린", "도윤"], ["Rin", "Sera"], ["Mira", "Eli"], ["이솔", "나루"], ["하린", "도윤"]];
   const titles = ["우리의 여름", "Mira & Eli", "지도를 접어 두고 아직 이름 붙이지 않은 아주 먼 바다의 계절을 따라 걸었던 날들", "두 번째 겨울", "Harbor days", "Mira & Eli", "바다의 계절", "두 번째 겨울"];
   let albums: AlbumSummary[] = params.get("empty") === "1" ? [] : themes.map((theme, i) => ({

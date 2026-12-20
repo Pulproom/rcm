@@ -4,7 +4,7 @@ import { AlbumBondSchema } from "./album-bond.js";
 
 export const ALBUM_DOCUMENT_VERSION = 1;
 export const ALBUM_BLOCK_KINDS = ["cover", "intro", "firsts", "story", "quotes", "promises", "bond", "hearts", "progress", "nicknames", "gallery", "intimacy", "text", "photo", "divider", "together"] as const;
-export const ALBUM_THEMES = ["book", "program", "lp", "film"] as const;
+export const ALBUM_THEMES = ["book", "program", "lp", "film", "holiday"] as const;
 export type AlbumBlockKind = typeof ALBUM_BLOCK_KINDS[number];
 export type AlbumTheme = typeof ALBUM_THEMES[number];
 
@@ -16,17 +16,16 @@ export function defaultBlockEnabled(kind: AlbumBlockKind): boolean {
 }
 
 /** Implemented layouts only, default first. Stored layout strings remain untouched. */
-export const ALBUM_THEME_LAYOUTS: Record<AlbumTheme, Record<AlbumBlockKind, readonly string[]>> = {
-  book: { cover: ["title"], intro: ["people"], firsts: ["table"], story: ["records"], quotes: ["quote"], promises: ["list"], bond: ["flow"], hearts: ["letter"], progress: ["checklist"], nicknames: ["labels"], gallery: ["grid"], intimacy: ["list"], text: ["paragraph"], photo: ["group"], divider: ["decoration"], together: ["ledger"] },
-  program: { cover: ["title"], intro: ["people"], firsts: ["table"], story: ["records"], quotes: ["quote"], promises: ["list"], bond: ["flow"], hearts: ["letter"], progress: ["checklist"], nicknames: ["labels"], gallery: ["grid"], intimacy: ["list"], text: ["paragraph"], photo: ["group"], divider: ["decoration"], together: ["ledger"] },
-  lp: { cover: ["title"], intro: ["people"], firsts: ["table"], story: ["records"], quotes: ["quote"], promises: ["list"], bond: ["flow"], hearts: ["letter"], progress: ["checklist"], nicknames: ["labels"], gallery: ["grid"], intimacy: ["list"], text: ["paragraph"], photo: ["group"], divider: ["decoration"], together: ["ledger"] },
-  film: { cover: ["title"], intro: ["people"], firsts: ["table"], story: ["records"], quotes: ["quote"], promises: ["list"], bond: ["flow"], hearts: ["letter"], progress: ["checklist"], nicknames: ["labels"], gallery: ["grid"], intimacy: ["list"], text: ["paragraph"], photo: ["group"], divider: ["decoration"], together: ["ledger"] },
+const readingLayouts: Record<AlbumBlockKind, readonly string[]> = { cover: ["title"], intro: ["people"], firsts: ["table"], story: ["records"], quotes: ["quote"], promises: ["list"], bond: ["flow"], hearts: ["letter"], progress: ["checklist"], nicknames: ["labels"], gallery: ["grid"], intimacy: ["list"], text: ["paragraph"], photo: ["group"], divider: ["decoration"], together: ["ledger"] };
+export const ALBUM_THEME_LAYOUTS: Record<AlbumTheme, typeof readingLayouts> = {
+  book: readingLayouts, program: readingLayouts, lp: readingLayouts, film: readingLayouts, holiday: readingLayouts,
 };
 
 export const ALBUM_TINTS: Record<AlbumTheme, readonly string[]> = {
   book: ["plum", "ink", "pine", "navy", "brick"],
   program: ["primary", "sea", "dusk", "forest", "ink"],
   lp: ["mustard", "tomato", "sky", "pink", "black"], film: ["seal", "navy", "grass", "gray", "kraft"],
+  holiday: [],
 };
 export function resolveAlbumTint(theme: AlbumTheme, tint?: string): string | undefined {
   return tint && ALBUM_TINTS[theme].includes(tint) ? tint : ALBUM_TINTS[theme][0];

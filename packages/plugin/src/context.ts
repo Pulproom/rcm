@@ -1,11 +1,12 @@
 import { currentStatusClock, scheduleStatusClock } from "./status-clock.js";
-import { withMemoryGuidance, canonicalizeSourceText, defaultCanonicalizationPolicy, imageComparisonText, sourceComparisonText, estimateTokens, selectTailStart, selectGigaTransTranslation, type CanonicalizationPolicy, type LineageProbeRequest, type MessageHostVisibility, type ResolvedSetupProjection, type SearchQuerySignal, type TurnPrepareRequest } from "@rcm/shared";
+import { withMemoryGuidance, canonicalizeSourceText, defaultCanonicalizationPolicy, imageComparisonText, sourceComparisonText, prepareAuxiliaryText, estimateTokens, selectTailStart, selectGigaTransTranslation, type CanonicalizationPolicy, type LineageProbeRequest, type MessageHostVisibility, type ResolvedSetupProjection, type SearchQuerySignal, type TurnPrepareRequest } from "@rcm/shared";
 import type { ChatScopeTiming, ContextReadTimings, CurrentContext, DashboardContext, RuntimeState } from "./types.js";
 import { resolveChatSetting, addLog, isChatMemoryEnabled, serverScopeKey } from "./settings.js";
 import { resolveUserPersonaName } from "./persona.js";
 import { cachedSourceReceipt, ServerRequestError, type ServerClient } from './api-client.js';
 import { messageDisplay, resolveMessageSource, resolveSourceInput, yumiSourceRecord, yumiSourceRecordId, type ResolvedMessageSource } from "./message-source.js";
 import { sha256 } from "./sha256.js";
+import { parseSetupText, readTranslatorLore } from "./setup-sources.js";
 import { promptTurns } from "./history-cut.js";
 import { hasRecentPocketSlot, pocketSlotEnabled, slotWriteConfirmed, storyChat, updatePocketSlot, withPocketSlotWrite } from "./pocket-memory-slot.js";
 
@@ -163,26 +164,60 @@ export function selectYumiTranslation(message: any, recordId: string): string | 
   return marked?.[1] === recordId ? marked[2] : !display.includes('<!--') && message.__yumi_tr === recordId ? display : undefined;
 }
 
-/** One host read per run; resolve/decode only the requested messages. No host writes or cache probes. */
-export async function readCurrentChatReaderTranslations(chatId: string, messageIds: ReadonlySet<string>, policy: CanonicalizationPolicy = defaultCanonicalizationPolicy()): Promise<Map<string, { source: string; translation: string }>> {
-  const result = new Map<string, { source: string; translation: string }>();
-  if (!messageIds.size) return result;
+/** One host read. Never walk back through the archive looking for a matching quote. */
+export async function readerReferences(chatId: string, policy: CanonicalizationPolicy = defaultCanonicalizationPolicy(),
+  settings?: Pick<RuntimeState["settings"], "translationUseCardNote" | "translationUseLoreNote" | "translationLoreNoteName">): Promise<string[]> {
   try {
-    const identity = await readCurrentChatIdentity();
-    if (identity.chatId !== chatId || identity.chat._placeholder || !Array.isArray(identity.chat.message)) return result;
-    for (const [ordinal, message] of identity.chat.message.entries()) {
-      const messageId = String(message?.chatId ?? message?.id ?? `${chatId}:${ordinal}`);
-      if (!messageIds.has(messageId)) continue;
-      const resolved = await resolveMessageSource(identity.chat, message);
-      const display = String(message?.data ?? message?.content ?? "");
-      const id = resolved.sourceRecordId;
-      const translation = (id ? selectYumiTranslation(message, id) : undefined) ?? selectGigaTransTranslation(display);
-      // Typographic script check, not natural-language meaning inference.
-      if (!translation || !/\p{Script=Hangul}/u.test(translation)) continue;
-      result.set(messageId, { source: canonicalizeSourceText(resolved.content, policy), translation });
+    const host = await readCurrentChatIdentity();
+    const {chat,chatId:current} = host;
+    if (current !== chatId || chat._placeholder || !Array.isArray(chat.message)) return [];
+    const replies: any[] = [];
+    for (let i = chat.message.length - 1; i >= 0 && replies.length < 2; i--) {
+      const message = chat.message[i];
+      if (message?.disabled === "allBefore") break;
+      if (messageRole(message) === "assistant" && hostVisibility(chat.message,i,-1) === "active" && messageDisplay(message).trim()) replies.unshift(message);
     }
-  } catch { /* Missing or changing host selection simply supplies no reference. */ }
-  return result;
+    const samples = await Promise.all(replies.map(async message => {
+      const display = messageDisplay(message);
+      const id = yumiSourceRecordId(message,display);
+      let translation = (id ? selectYumiTranslation(message,id) : undefined) ?? selectGigaTransTranslation(display);
+      if (!translation) {
+        const resolved = await resolveMessageSource(chat,message);
+        translation = await readExactHostTranslation(message,resolved,canonicalizeSourceText(resolved.content,policy)).catch(() => undefined);
+      }
+      return translation ? prepareAuxiliaryText(canonicalizeSourceText(translation,policy)) : "";
+    }));
+    const notes = new Set<string>();
+    if (settings?.translationUseCardNote) notes.add(String(host.character?.translatorNote ?? "").trim());
+    if (settings?.translationUseLoreNote && settings.translationLoreNoteName) {
+      const item = await readTranslatorLore(settings.translationLoreNoteName,host).catch(() => undefined);
+      if (item && item !== "duplicate") {
+        const text = await parseSetupText(item.raw).catch(() => "");
+        await assertHostSelection(host.characterIndex,host.chatIndex);
+        notes.add(text.trim());
+      }
+    }
+    const instructions = [...notes].filter(Boolean).map(text => "[번역가의 노트]\n" + text);
+    return [...instructions,...new Set(samples.filter(text => /\p{Script=Hangul}/u.test(text)))];
+  } catch { return []; }
+}
+
+/** Embedded display or exact cache key only. A partial cache search scans the entire host store. */
+export async function readExactHostTranslation(message: any, resolved: ResolvedMessageSource, source: string): Promise<string | undefined> {
+  const display = messageDisplay(message);
+  if (resolved.sourceKind === "yumi_model" && resolved.sourceRecordId) {
+    const text = selectYumiTranslation(message, resolved.sourceRecordId);
+    if (text?.trim()) return text;
+  }
+  // GigaTrans stores the source inside its complete owned blocks and the
+  // already translated display outside them (the inverse of source selection).
+  const withoutGigaSource = display.replace(/<GigaTrans\b[^>]*>[\s\S]*?<\/GigaTrans\s*>/gi, "");
+  const gigaDisplay = withoutGigaSource.replace(/<GT-(?:CTRL\b[^>]*|SEP)\s*\/>/gi, "").trim();
+  if (withoutGigaSource !== display && gigaDisplay && !/<\/?GigaTrans\b/i.test(gigaDisplay)) return gigaDisplay;
+  for (const key of new Set([display, resolved.content, source].filter(Boolean))) {
+    const cached = await risuai.getTranslationCache?.(key);
+    if (cached?.trim()) return cached;
+  }
 }
 
 /** Read-only display translations. Never call a translator or mutate source text. */
@@ -201,28 +236,12 @@ export async function readHostSourceTranslations(chatId: string, sources: Array<
       const resolved = await resolveMessageSource(identity.chat, message);
       // An old server revision must never acquire a newer reply's translation.
       if (canonicalizeSourceText(resolved.content, policy) !== source.content) continue;
-      const display = String(message.data ?? message.content ?? '');
-      if (resolved.sourceKind === 'yumi_model') {
-        const id = resolved.sourceRecordId!;
-        const text = selectYumiTranslation(message, id);
-        if (text?.trim()) { translated.set(source.id, text); continue; }
-      }
-      // GigaTrans stores the source inside its complete owned blocks and the
-      // already translated display outside them (the inverse of source selection).
-      const withoutGigaSource = display.replace(/<GigaTrans\b[^>]*>[\s\S]*?<\/GigaTrans\s*>/gi, '');
-      const gigaDisplay = withoutGigaSource.replace(/<GT-(?:CTRL\b[^>]*|SEP)\s*\/>/gi, '').trim();
-      if (withoutGigaSource !== display && gigaDisplay && !/<\/?GigaTrans\b/i.test(gigaDisplay)) {
-        translated.set(source.id, gigaDisplay); continue;
-      }
-      const keys = [...new Set([display, resolved.content, source.content].filter(Boolean))];
       try {
-        for (const key of keys) {
-          const cached = await risuai.getTranslationCache?.(key);
-          if (cached?.trim()) { translated.set(source.id, cached); break; }
-        }
+        const text = await readExactHostTranslation(message, resolved, source.content);
+        if (text) { translated.set(source.id, text); continue; }
         // PocketRisu's cache may use formatted HTML as its key. Only accept a
         // unique full-body match; substring matches alone cannot identify a reply.
-        if (!translated.has(source.id) && risuai.searchTranslationCache && typeof DOMParser !== 'undefined') {
+        if (risuai.searchTranslationCache && typeof DOMParser !== 'undefined') {
           const plain = (value: string) => new DOMParser().parseFromString(value.replace(/<br\s*\/?\s*>|<\/(?:p|div|li|h[1-6])>/gi, '\n'), 'text/html').body.textContent?.replace(/\s+/g,' ').trim();
           const expected = source.content.replace(/\s+/g,' ').trim();
           const matches = (await risuai.searchTranslationCache(source.content))
@@ -920,6 +939,8 @@ export function protectedPromptSourceMessageIds(messages: OpenAIChat[], sourcePr
 
 export interface InjectionResult {
   messages: OpenAIChat[];
+  /** The preset supplies its own interpretation rules around this injection site. */
+  embeddedGuidance?: boolean;
   /** Exact rooted memory payload placed in the outgoing request. */
   packet: string;
   injectedTokens: number;
@@ -946,6 +967,20 @@ export function stripRcmPromptContent(messages: OpenAIChat[]): OpenAIChat[] {
   });
 }
 
+// Both a resolved host slot and a manual marker use the same position. Never
+// pair a tag in one message with a marker or closing tag in another.
+function hasEmbeddedGuidance(content: string, site: string): boolean {
+  const index = content.indexOf(site);
+  if (index < 0) return false;
+  const open = "<lived_history>";
+  const close = "</lived_history>";
+  if (content.lastIndexOf(open, index) <= content.lastIndexOf(close, index)) return false;
+  const after = index + site.length;
+  const end = content.indexOf(close, after);
+  const next = content.indexOf(open, after);
+  return end >= 0 && (next < 0 || end < next);
+}
+
 export function injectMemory(messages: OpenAIChat[], rawPacket: string, requestedBudget: number, hardCeiling = requestedBudget): InjectionResult {
   const source = messages.map((message) => ({ ...message }));
   const inspection = inspectMemoryPrompt(source);
@@ -958,6 +993,7 @@ export function injectMemory(messages: OpenAIChat[], rawPacket: string, requeste
     const packet = inspection.contexts.join("\n");
     return {
       messages: stripMarkers(source),
+      embeddedGuidance: inspection.contexts.length === 1 && source.some(row => hasEmbeddedGuidance(row.content, packet)),
       packet,
       injectedTokens: estimateTokens(packet),
       removedTokens: 0,
@@ -970,7 +1006,12 @@ export function injectMemory(messages: OpenAIChat[], rawPacket: string, requeste
   if (requestedBudget <= 0) {
     return { messages: stripMarkers(source), packet: "", injectedTokens: 0, removedTokens: 0, omitted: true, omissionReason: "empty_packet" };
   }
+  const embeddedGuidance = hasEmbeddedGuidance(source[markerIndex]!.content, MEMORY_MARKER);
   rawPacket = rawPacket.trim() ? withMemoryGuidance(rawPacket) : "";
+  if (embeddedGuidance) {
+    // Strip only the RCM header, keeping the root even on a guidance-only turn.
+    rawPacket = rawPacket.replace(/^(<rp_memory_context>)\s*<guidance>[\s\S]*?<\/guidance>\s*/, "$1");
+  }
   const boundedCeiling = Math.max(requestedBudget, hardCeiling);
   const packetTokens = rawPacket ? estimateTokens(rawPacket) : 0;
   if (packetTokens > boundedCeiling) {
@@ -1005,7 +1046,7 @@ export function injectMemory(messages: OpenAIChat[], rawPacket: string, requeste
       }
     }
   }
-  return { messages: output, packet: memoryMessage.content, injectedTokens, removedTokens: 0, omitted: false };
+  return { messages: output, packet: memoryMessage.content, embeddedGuidance, injectedTokens, removedTokens: 0, omitted: false };
 }
 
 const sourceRechecks = new WeakMap<RuntimeState, Promise<void>>();

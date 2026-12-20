@@ -14,7 +14,6 @@ export interface TranslationSource {
   };
   dialogue?: {
     speaker: string;
-    messageId?: string;
   };
 }
 export type TranslationRecord = Pick<TranslationSource, 'kind' | 'itemId' | 'text' | 'scene' | 'dialogue'>;

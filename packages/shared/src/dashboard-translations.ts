@@ -70,7 +70,7 @@ export function withSceneTranslationContext(records: TranslationRecord[], data: 
       if (record.kind === "evidence" && record.itemId.startsWith(`${memory.id}:evidence:`))
         byRecord.set(record.itemId, { scene });
     (memory.keyDialogues ?? []).forEach((line: any, index: number) => byRecord.set(`${memory.id}:dialogue:${index}`, {
-      scene, dialogue: { speaker: String(line.speaker ?? "").slice(0, TRANSLATION_CONTEXT_LIMITS.speaker), ...(line.messageId ? { messageId: String(line.messageId) } : {}) },
+      scene, dialogue: { speaker: String(line.speaker ?? "").slice(0, TRANSLATION_CONTEXT_LIMITS.speaker) },
     }));
   }
   return records.map(record => byRecord.has(record.itemId) ? { ...record, ...byRecord.get(record.itemId)! } : record);

@@ -1,8 +1,9 @@
-import { initialTranslationConnection, TranslationConnectionConfigSchema, SERVER_LLM_PROVIDER_OPTIONS,
+import { estimateTokens, initialTranslationConnection, TranslationConnectionConfigSchema, SERVER_LLM_PROVIDER_OPTIONS,
   defaultAuxiliaryModelConfig, SERVER_LLM_DEFAULT_MODELS, type TranslationConnectionConfig, type ServerLlmPublicConfig, type TranslationConnectionPublicConfig } from "@rcm/shared";
 import type { PluginSettings } from "./types.js";
 import { providerCapability, updateProviderFields } from "./provider-settings.js";
 import { secretInput, maskSecretInputs } from "./dashboard/film/ui.js";
+import { readTranslatorLore } from "./setup-sources.js";
 
 const escape=(value:unknown)=>String(value).replaceAll("&","&amp;").replaceAll('"',"&quot;").replaceAll("<","&lt;").replaceAll(">","&gt;");
 type TranslationSettingsContext = {
@@ -25,13 +26,14 @@ export function translationOutputSettingsChanged(previous: TranslationSettingsCo
   const output = (context: TranslationSettingsContext) => {
     const settings = context.settings;
     if (settings.translationProvider === "google") return ["google"];
-    if (settings.translationProvider === "risu") return ["risu", settings.translationSlot, settings.translationSlot === "static" ? settings.translationModel : ""];
+    const notes = [settings.translationUseCardNote, settings.translationUseLoreNote ? settings.translationLoreNoteName : ""];
+    if (settings.translationProvider === "risu") return ["risu", ...notes, settings.translationSlot, settings.translationSlot === "static" ? settings.translationModel : ""];
     const config = displayedTranslationConnection(context);
     const endpoint = config.endpoint.replace(/\/+$/, "");
     const extraction = context.extraction ?? defaultAuxiliaryModelConfig;
     const shared = config.credentialSource === "shared" && config.provider === extraction.provider && endpoint === extraction.endpoint.replace(/\/+$/, "");
     const model = config.model || (shared ? extraction.model : SERVER_LLM_DEFAULT_MODELS[config.provider]);
-    return ["server", config.provider, endpoint, config.credentialSource, model, config.temperature, config.thinking];
+    return ["server", ...notes, config.provider, endpoint, config.credentialSource, model, config.temperature, config.thinking];
   };
   return JSON.stringify(output(previous)) !== JSON.stringify(output(next));
 }
@@ -60,6 +62,41 @@ export function readTranslationConnectionSettings(form:FormData) {
     ...(form.get("translationServerCredentialSource")==="dedicated"&&String(form.get("translationServerApiKey")??"").trim()?{apiKey:String(form.get("translationServerApiKey")).trim()}:{}),
   });
 }
+export function translationNoteSettings(settings: PluginSettings): string {
+  const hidden = settings.translationProvider === "google" ? "hidden" : "";
+  return `<label class="field field--check" data-translation-llm ${hidden}><span><input form="settings-form" name="translationUseCardNote" type="checkbox" ${settings.translationUseCardNote ? "checked" : ""}> 봇 카드의 번역가의 노트 사용</span>
+    <small class="sub">선택한 노트는 대사 번역 모델에 말투·호칭 참고용으로 보내고, 우체통에서도 미리 선택해요.</small></label>
+    <label class="field field--check" data-translation-llm ${hidden}><span><input form="settings-form" name="translationUseLoreNote" type="checkbox" ${settings.translationUseLoreNote ? "checked" : ""}> 지정한 로어북 사용</span></label>
+    <label class="field" data-note-title ${hidden || !settings.translationUseLoreNote ? "hidden" : ""}><span>로어북 제목</span>
+      <input form="settings-form" name="translationLoreNoteName" value="${escape(settings.translationLoreNoteName)}" placeholder="예) 번역가의 노트2">
+      <small class="sub" role="status"></small></label>`;
+}
+
+export function updateNoteStatus(root: HTMLElement) {
+  const row = root.querySelector<HTMLElement>("[data-note-title]");
+  if (!row) return;
+  row.hidden = root.querySelector<HTMLSelectElement>('[name="translationProvider"]')?.value === "google"
+    || !root.querySelector<HTMLInputElement>('[name="translationUseLoreNote"]')?.checked;
+  const status = row.querySelector("small")!;
+  const input = row.querySelector("input")!;
+  const name = input.value.trim();
+  status.textContent = "현재 채팅에서 제목이 정확히 일치하는 항목 하나만 사용해요.";
+  if (row.hidden || !name || row.closest("[hidden]")) return;
+  const current = () => row.isConnected && !row.hidden && input.value.trim() === name;
+  window.setTimeout(async () => {
+    if (!current()) return;
+    try {
+      const item = await readTranslatorLore(name);
+      if (!current()) return;
+      status.textContent = item === "duplicate" ? "같은 제목이 여러 개라 자동으로 사용하지 않아요."
+        : item?.raw.trim() ? `현재 채팅에서 찾았어요 · 약 ${estimateTokens(item.raw).toLocaleString()}토큰`
+        : "현재 채팅에서는 사용할 노트를 찾지 못했어요.";
+    } catch {
+      if (current()) status.textContent = "현재 채팅의 로어북을 확인할 수 없어요.";
+    }
+  }, 250);
+}
+
 export function updateTranslationConnectionControls(root:HTMLElement,changed:string):void {
   maskSecretInputs(root);
   if(changed==="translationServerProvider")updateProviderFields(root,"translationServer");

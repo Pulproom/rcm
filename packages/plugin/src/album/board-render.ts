@@ -60,19 +60,21 @@ function board(doc: AlbumDocument, photos: AlbumPhoto[]): { html: string; photos
     const c = `<tr><td style="${cap.style}">${cap.html}</td></tr>`, e = `<tr><td style="height:${h}px;${cell}">${images}</td></tr>`;
     return `<table style="width:100%;border-collapse:collapse;border:0;margin:${margin};"><tbody>${capFirst ? c + e : e + c}</tbody></table>`;
   };
-function book() {
-  const P = { bg1: "#f8f8f6", bg2: "#f0efeb", ink: "#1c1c1a", mut: "#66665f", line: "#d6d5cf", acc: "#2e6a5d", soft: "rgba(46,106,93,0.09)", plate: "#e9e8e3", plate2: "#dfded8" };
+function book(holiday = false) {
+  const P = holiday
+    ? { bg1: "#fff5e5", bg2: "#f7ecda", ink: "#131313", mut: "#574339", line: "#131313", acc: "#bd1711", soft: "#ffdf16", plate: "#f9ddbb", plate2: "#fff5e5" }
+    : { bg1: "#f8f8f6", bg2: "#f0efeb", ink: "#1c1c1a", mut: "#66665f", line: "#d6d5cf", acc: "#2e6a5d", soft: "rgba(46,106,93,0.09)", plate: "#e9e8e3", plate2: "#dfded8" };
   let plate = 1;
-  const t = { ...P, font: SANS, hf: SERIF, mono: MONO } as unknown as Theme;
+  const t = { ...P, font: SANS, hf: holiday ? SANS : SERIF, mono: MONO } as unknown as Theme;
   t.open = () => `<div style="max-width:760px;margin:0 auto;padding:28px 22px 34px;background:${grad(P.bg1, P.bg2)};border:1px solid ${P.line};color:${P.ink};font-family:${SANS};font-size:15px;line-height:1.75;word-break:keep-all;">`;
   t.close = () => `</div>`;
   t.slot = (date, title, n, h = 190) => slotTable({ refs: n, h, cell: `background:${grad(P.plate, P.plate2)};border:1px solid ${P.line};`,
     cap: { style: `padding:7px 0 0;border:0;font-size:12px;color:${P.mut};`, html: `<span style="font-family:${MONO};color:${P.acc};">도판 ${String(plate++).padStart(2, "0")}</span>&nbsp; ${caption(date, title, n)}` } });
   t.cover = () => `
 <table style="width:100%;border-collapse:collapse;border:0;"><tbody><tr>
-<td style="padding:0;border:0;font-family:${MONO};font-size:11px;letter-spacing:2px;color:${P.acc};">RECORD</td>
+<td style="padding:0;border:0;font-family:${MONO};font-size:11px;letter-spacing:2px;color:${P.acc};">${holiday ? "HOLIDAY POP!" : "RECORD"}</td>
 <td style="padding:0;border:0;text-align:right;font-family:${MONO};font-size:12px;color:${P.mut};">${period()}</td></tr></tbody></table>
-<div style="font-family:${SERIF};font-size:32px;line-height:1.25;font-weight:700;letter-spacing:-0.5px;color:${P.ink};margin:14px 0 6px;">${esc(D.title)}</div>
+<div style="font-family:${t.hf};font-size:32px;line-height:1.25;font-weight:700;letter-spacing:-0.5px;color:${P.ink};margin:14px 0 6px;">${esc(D.title)}</div>
 <div style="font-size:15px;color:${P.mut};">${esc(D.subtitle)}</div>
 ${hr(`border-top:2px solid ${P.ink};margin:18px 0 0;`)}
 ${D.cover.length ? t.slot(D.period[0]!, "표지", D.cover, 240) : ""}
@@ -201,10 +203,10 @@ ${s.lines.map(l => `<div style="margin:12px 0 0;padding:10px 14px;background:${g
 
   const VOICE = { book: { firsts: "처음", story: "이야기", quotes: "남겨 둔 말", promises: "약속", bond: "관계", hearts: "서로에게", gallery: "사진", intro: "두 사람", nicknames: "부르는 말", text: "메모" },
     lp: { firsts: "처음", story: "수록곡", quotes: "가사", promises: "약속", bond: "관계", hearts: "서로에게", gallery: "사진", intro: "함께한 사람", nicknames: "부르는 말", text: "메모" },
-    film: { firsts: "처음", story: "이야기", quotes: "저장한 말", promises: "약속", bond: "관계", hearts: "서로에게", gallery: "사진", intro: "두 사람", nicknames: "부르는 말", text: "메모" } }[doc.style.theme === "program" ? "book" : doc.style.theme];
+    film: { firsts: "처음", story: "이야기", quotes: "저장한 말", promises: "약속", bond: "관계", hearts: "서로에게", gallery: "사진", intro: "두 사람", nicknames: "부르는 말", text: "메모" } }[doc.style.theme === "lp" || doc.style.theme === "film" ? doc.style.theme : "book"];
   // Board output retains the legacy LP palette and its red fallback independently of the reading skin.
   const tint = doc.style.theme === "lp" ? (["red", "blue", "green", "mustard", "black"].includes(doc.style.tint ?? "") ? doc.style.tint! : "red") : "";
-  const t = doc.style.theme === "lp" ? lp(tint) : doc.style.theme === "film" ? film() : book();
+  const t = doc.style.theme === "lp" ? lp(tint) : doc.style.theme === "film" ? film() : book(doc.style.theme === "holiday");
   const row = (l: string, r: string, sub = "") => `<tr><td style="width:84px;padding:10px 0;border:0;border-bottom:1px solid ${t.line};font-family:${t.mono};font-size:12px;color:${t.mut};vertical-align:top;">${l}</td><td style="padding:10px 0;border:0;border-bottom:1px solid ${t.line};color:${t.ink};"><strong style="font-weight:700;">${r}</strong>${sub ? `<div style="font-size:13px;color:${t.mut};">${sub}</div>` : ""}</td></tr>`;
   const table = (rows: string) => `<table style="width:100%;border-collapse:collapse;border:0;"><tbody>${rows}</tbody></table>`;
   const name = (v?: string) => v === "me" || v === "persona" ? D.me : v === "partner" || v === "character" ? D.partner : v ?? "";

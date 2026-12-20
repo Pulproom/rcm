@@ -1,5 +1,5 @@
 export function christmasSnowEnabled(now: Date, enabled: boolean, reducedMotion: boolean, preview = false): boolean {
-  return enabled && !reducedMotion && (preview || (now.getMonth() === 11 && [24, 25].includes(now.getDate())));
+  return enabled && !reducedMotion && (preview || (now.getMonth() === 11));
 }
 
 /** Own the home lifetime: leaving it releases the layer and every background subscription. */
@@ -23,10 +23,18 @@ function mountChristmasSnow(document: Document, enabled: () => boolean, preview 
   const layer = document.createElement("div");
   layer.className = "christmas-snow";
   layer.setAttribute("aria-hidden", "true");
-  // 34 flakes for wide screens; CSS keeps 18 on phones (film: 22 / 12) so density feels alike.
-  layer.innerHTML = Array.from({ length: 34 }, (_, i) => {
-    const depth = i % 3;
-    return `<span style="left:${(i * 37 + 7) % 100}%;--snow-size:${4 + (i * 3) % 8}px;--snow-blur:${.5 + depth}px;--snow-opacity:${.7 - depth * .17};--snow-drift:${(i * 17) % 45 - 22}px;--snow-duration:${8 + i % 9}s;--snow-delay:-${(i * 7) % 16}s"></span>`;
+  // Mix distant powder, a few crisp crystals and soft, out-of-focus flakes.
+  const pattern = [
+    ["dust", 3, 20], ["crystal", 15, 16], ["soft", 14, 10],
+    ["dust", 3, 22], ["flake", 6, 13], ["flake", 5, 15],
+  ] as const;
+  layer.innerHTML = Array.from({ length: 60 }, (_, i) => {
+    const [kind, size, seconds] = pattern[i % pattern.length]!;
+    const duration = seconds + i % 5;
+    // Stagger the starting height independently of the horizontal spacing.
+    const delay = -duration * ((i * 23 + 83) % 101) / 101;
+    const wind = (i % 4 < 2 ? 1 : -1) * (9 + i * 17 % 24);
+    return `<span class="snow-${kind}" style="left:${(i * 37 + 5) % 100}%;--size:${size + i % 5}px;--wind:${wind}px;--fall:${duration}s;--sway:${3 + i % 5}s;--delay:${delay.toFixed(2)}s"></span>`;
   }).join("");
   let visible = true;
   const update = () => {
@@ -57,21 +65,54 @@ function mountChristmasSnow(document: Document, enabled: () => boolean, preview 
   } };
 }
 
+// One small, reusable six-armed ice crystal. No icon font or per-flake SVG nodes.
+const arms = `<circle r="2.25"/>${Array.from({ length: 6 }, (_, i) => `<path transform="rotate(${i * 60})" d="M0-2.25V-11M-3-8l3 3 3-3M-1.7-10L0-8.4l1.7-1.6"/>`).join("")}`;
+const crystal = (light: boolean) => encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="-12 -12 24 24" fill="none" stroke="white" stroke-linecap="round" stroke-linejoin="round">
+  ${light ? `<g stroke="#5984a9" stroke-opacity=".56" stroke-width="2.85">${arms}</g>` : ""}
+  <g stroke-width="${light ? 1.7 : 1.45}">${arms}</g>
+</svg>`);
+const lightBackground = '[data-theme^="day"]';
+
 export const SNOW_CSS = `
-.christmas-snow { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 40; contain: strict; }
+.christmas-snow { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; contain: strict; }
 .christmas-snow[hidden] { display: none; }
-.christmas-snow span { position: absolute; top: -20px; width: calc(var(--snow-size) * 1.7); height: calc(var(--snow-size) * 1.7); border-radius: 50%; background: radial-gradient(circle, rgba(255,255,255,.95) 0%, rgba(255,255,255,.65) 25%, rgba(255,255,255,.18) 55%, transparent 75%); filter: blur(var(--snow-blur)); opacity: var(--snow-opacity); animation: christmas-snowfall var(--snow-duration) var(--snow-delay) linear infinite; }
-/* Film: same flakes, a touch larger and greyer, fewer and slower — calm, but still visible on the dark set. */
-:root[data-skin="film"] .christmas-snow span { background: radial-gradient(circle, rgba(236,234,228,.95) 0%, rgba(220,220,216,.6) 30%, rgba(200,204,210,.2) 55%, transparent 75%); opacity: calc(var(--snow-opacity) + .15); animation-duration: calc(var(--snow-duration) * .5 + 8s); }
-/* Day themes: white alone vanishes on pale backgrounds, so each flake carries a soft cool glow (drop-shadow follows the fading core, so no ring). */
-:root[data-theme^="day"] .christmas-snow span { background: radial-gradient(circle, #fff 0%, rgba(255,255,255,.92) 38%, rgba(255,255,255,0) 72%); filter: blur(calc(var(--snow-blur) * .45)) drop-shadow(0 0 3px rgba(130,150,210,.45)) drop-shadow(0 1px 4px rgba(120,140,200,.25)); opacity: calc(var(--snow-opacity) + .2); }
-:root[data-skin="film"][data-theme^="day"] .christmas-snow span { filter: blur(calc(var(--snow-blur) * .45)) drop-shadow(0 0 3px rgba(110,110,122,.42)) drop-shadow(0 1px 4px rgba(100,100,112,.22)); }
-:root[data-skin="film"] .christmas-snow span:nth-child(n+23) { display: none; }
+/* Leave the wallpaper visible through the glass, with all text above the snow. */
+body:has(> .christmas-snow:not([hidden])) .lock { z-index: 1; }
+.christmas-snow span {
+  position: absolute; top: -24px; width: var(--size); height: var(--size);
+  background: radial-gradient(circle, white 12%, #ffffffc9 32%, transparent 72%); opacity: .74;
+  animation: christmas-snowfall var(--fall) linear infinite, christmas-sway var(--sway) ease-in-out infinite alternate;
+  animation-delay: var(--delay);
+}
+.christmas-snow .snow-dust { opacity: .56; }
+.christmas-snow .snow-soft { opacity: .36; background: radial-gradient(circle, white, transparent 70%); }
+.christmas-snow .snow-crystal { background: center / contain no-repeat url("data:image/svg+xml,${crystal(false)}"); opacity: .85; }
+:root${lightBackground} .christmas-snow .snow-crystal {
+  background-image: url("data:image/svg+xml,${crystal(true)}"); opacity: 1; filter: drop-shadow(0 .6px .7px #31547770);
+}
+:root${lightBackground} .christmas-snow .snow-flake { opacity: .93; filter: drop-shadow(0 .5px 1px #436e99c0); }
+:root${lightBackground} .christmas-snow .snow-dust { opacity: .77; filter: drop-shadow(0 .5px .75px #436e99ab); }
+:root${lightBackground} .christmas-snow .snow-soft { filter: drop-shadow(0 1px 1.5px #3857858c); }
+:root:not(${lightBackground}) .christmas-snow span:nth-child(n+43) { display: none; }
 @media (max-width: 899px) {
-  .christmas-snow span:nth-child(n+19) { display: none; }
-  :root[data-skin="film"] .christmas-snow span:nth-child(n+13) { display: none; }
+  .christmas-snow span:nth-child(n+55) { display: none; }
+  .christmas-snow span {
+    top: -28px; width: calc(var(--size) * 1.5); height: calc(var(--size) * 1.5);
+    animation-duration: calc(var(--fall) * 1.15), var(--sway);
+    animation-delay: calc(var(--delay) * 1.15), var(--delay);
+  }
+  .christmas-snow .snow-crystal { width: calc(var(--size) * 1.25); height: calc(var(--size) * 1.25); }
+  .christmas-snow .snow-flake { background: radial-gradient(circle, white 21%, #ffffffce 38%, transparent 72%); }
+  .christmas-snow .snow-soft { opacity: .55; background: radial-gradient(circle, white 6%, #ffffffba 21%, transparent 70%); }
 }
 .christmas-snow[data-paused="true"] span, .christmas-snow[hidden] span { animation-play-state: paused; }
-@keyframes christmas-snowfall { 0% { transform: translate3d(0,-16px,0); } 50% { transform: translate3d(var(--snow-drift),50dvh,0); } 100% { transform: translate3d(calc(var(--snow-drift) * -.5),calc(100dvh + 32px),0); } }
+@keyframes christmas-snowfall {
+  from { transform: translateY(0) rotate(0); }
+  to { transform: translateY(calc(100dvh + 48px)) rotate(165deg); }
+}
+@keyframes christmas-sway {
+  from { translate: calc(var(--wind) * -.6) 0; }
+  to { translate: var(--wind) 0; }
+}
 @media (prefers-reduced-motion: reduce) { .christmas-snow { display: none; } .christmas-snow span { animation: none; } }
 `;

@@ -4,14 +4,14 @@ import { recordDashboardTranslationLookup, recordDashboardTranslationWork } from
 import { memoryLocationTranslationRecords, withSceneTranslationContext, prepareTranslationSources, shownAsWritten, type TranslationSource, type TranslationRecord } from "@rcm/shared";
 import { SETTINGS_FAILURE_GUIDANCE, settingsFailureCode, settingsFailureMessage, auxiliaryUsageMetadata } from "@rcm/shared";
 import { risuModelSlot, runRisuModel } from "./worker.js";
-import { withAuxiliaryStoryFraming, planTranslation, translationSystemPrompt, validateTranslation, translationTimeoutMs, TranslationError, sanitizeDiagnosticText, prepareAuxiliaryText } from "@rcm/shared";
+import { estimateTokens, splitAuxiliarySource, withAuxiliaryStoryFraming, planTranslation, translationSystemPrompt, validateTranslation, translationTimeoutMs, TranslationError, sanitizeDiagnosticText, prepareAuxiliaryText } from "@rcm/shared";
 import type { RuntimeState, TranslationDisplay, TranslationProvider } from "./types.js";
 import type { MemoryLanguage } from "@rcm/shared";
 import { ServerClient } from "./api-client.js";
 import { addLog, isChatMemoryEnabled } from "./settings.js";
 import { retryAfterMs } from "./server-errors.js";
 import { translationParts, splitTranslationBatch, untranslatedParts, TRANSLATION_CONTEXT_LIMITS, type TranslationBatch, type TranslationRequest } from "@rcm/shared";
-import { readCurrentChatReaderTranslations } from "./context.js";
+import { readerReferences } from "./context.js";
 
 const chatTranslationGeneration = new Map<string, number>();
 const responseEpochs = new WeakMap<RuntimeState, number>();
@@ -240,28 +240,6 @@ export function createTranslationTemplate(records: TranslationRecord[], translat
 export type { TranslationSource, TranslationRecord } from "@rcm/shared";
 export { memoryLocationTranslationRecords, withSceneTranslationContext } from "@rcm/shared";
 
-/** A position ratio in the source, never cross-language semantic matching. */
-function readerWindow(source: string, translation: string, quotes: string[]): string | undefined {
-  if (!source || !translation) return undefined;
-  const positions = quotes.map(quote => {
-    const exact = source.indexOf(quote);
-    const start = exact >= 0 ? exact : source.indexOf(quote.slice(0, 40));
-    return start >= 0 ? (start + quote.length / 2) / source.length : .5;
-  });
-  const low = Math.min(...positions) * translation.length;
-  const high = Math.max(...positions) * translation.length;
-  let start = Math.max(0, Math.floor(low - 350));
-  let end = Math.min(translation.length, Math.ceil(high + 350));
-  const snap = (position: number) => {
-    const before = translation.lastIndexOf("\n", position), after = translation.indexOf("\n", position);
-    const closest = before >= 0 && (after < 0 || position - before <= after - position) ? before + 1 : after;
-    return closest >= 0 && Math.abs(closest - position) <= 100 ? closest : position;
-  };
-  if (start) start = snap(start);
-  if (end < translation.length) end = snap(end);
-  const text = translation.slice(start, end).trim();
-  return text ? `${start ? "…" : ""}${text}${end < translation.length ? "…" : ""}` : undefined;
-}
 export interface TranslationResult extends TranslationSource { translated: string; cached: boolean; error?: string }
 interface Prepared { source: TranslationSource; sourceHash: string; key: string }
 
@@ -447,10 +425,6 @@ async function translateRisuBatch(state: RuntimeState, records: Array<Pick<Trans
       });
       state.settings.translationServerMaxOutput=config.maxOutputTokens;
     }
-    const messageIds = new Set(records.flatMap(record => record.kind === "dialogue" && record.chatId === state.current?.chatId && record.dialogue?.messageId
-      ? [record.dialogue.messageId] : []));
-    const reader = state.current?.chatId && messageIds.size
-      ? await readCurrentChatReaderTranslations(state.current.chatId, messageIds, state.current.canonicalizationPolicy) : new Map<string, { source: string; translation: string }>();
     const request: TranslationRequest = { scenes: [], other: [] };
     const scenes = new Map<string, TranslationRequest["scenes"][number]>();
     for (const [index, record] of records.entries()) {
@@ -461,28 +435,29 @@ async function translateRisuBatch(state: RuntimeState, records: Array<Pick<Trans
       if (!scene) {
         scene = { participants: record.scene.participants, relationships: record.scene.relationships, references: [], items: [] };
         scenes.set(key, scene); request.scenes.push(scene);
-        const messages = new Map<string, string[]>();
-        for (const line of records) if (line.chatId === state.current?.chatId && line.chatId === record.chatId && line.scene?.memoryId === record.scene.memoryId && line.dialogue?.messageId) {
-          const quotes = messages.get(line.dialogue.messageId) ?? []; quotes.push(line.text); messages.set(line.dialogue.messageId, quotes);
-        }
-        for (const [id, quotes] of messages) {
-          const passage = reader.get(id);
-          const window = passage && readerWindow(passage.source, passage.translation, quotes);
-          if (window) {
-            const text = prepareAuxiliaryText(window);
-            scene.references.push(text.length > 16000 ? `${text.slice(0, 15999)}…` : text);
-          }
-        }
       }
       scene.items.push(item);
     }
-    const batches = planTranslation(request, provider === "server" ? state.settings.translationServerMaxOutput : state.settings.translationMaxOutput);
+    const maxOutput = provider === "server" ? state.settings.translationServerMaxOutput : state.settings.translationMaxOutput;
+    const batches = planTranslation(request,maxOutput);
+    const samples = chatId && chatId === state.current?.chatId && records.every(r => r.chatId === chatId)
+      && records.some(r => r.scene && r.dialogue)
+      ? await readerReferences(chatId,state.current.canonicalizationPolicy,state.settings) : [];
+    const references = samples.map(text => {
+      const limit = Math.floor(maxOutput / 2 / samples.length);
+      if (text.length <= 16000 && estimateTokens(text) <= limit) return text;
+      const clipped = text.slice(0,15999).replace(/[\uD800-\uDBFF]$/, "");
+      return splitAuxiliarySource(clipped,estimateTokens,limit - 1)[0]!.text.trimEnd() + "…";
+    });
     const translated = new Map<string, string>(); let model = "";
     const failures = new Map<string, unknown>();
     const stored = new Set<string>();
     const translateAndStore = async (batch: TranslationBatch) => {
       if (!isCurrent()) throw new TranslationError("CANCELLED", "Translation cancelled");
       const items = translationParts(batch);
+      // The existing wire format carries references on scenes. Share them once per dialogue call.
+      const first = batch.scenes.find(scene => scene.items.some(item => item.speaker !== undefined));
+      if (first) first.references = references;
       const response = await callTranslationBatch(state, batch, provider, background, chatId);
       // The server provider guards its own response; Risu retries here, once, without scene headers.
       const retry = provider === "risu" ? untranslatedParts(items, response.items) : [];

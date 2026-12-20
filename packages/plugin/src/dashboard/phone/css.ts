@@ -10,6 +10,7 @@ export const PHONE_SKIN_CSS = `
    This layer remaps the film tokens to an iOS palette and redraws the components. */
 :root, :root[data-theme="night"] {
   color-scheme: dark;
+  --seg-selected: #636366;
   --house: #000000; --screen: #1C1C1E; --screen-2: #2C2C2E; --screen-3: #2C2C2E;
   --rule: rgba(84,84,88,.45); --rule-2: rgba(84,84,88,.65); --edge: rgba(84,84,88,.65);
   --ink: #FFFFFF; --ink-2: rgba(235,235,245,.82); --ink-3: rgba(235,235,245,.6); --sub: #FFFFFF;
@@ -30,6 +31,7 @@ export const PHONE_SKIN_CSS = `
 }
 :root[data-theme^="day"], :root[data-theme="day"], :root[data-theme="day-velvet"], :root[data-theme="day-bulb"], :root[data-theme="day-print"] {
   color-scheme: light;
+  --seg-selected: var(--screen);
   --house: #F2F2F7; --screen: #FFFFFF; --screen-2: #E9E9EE; --screen-3: #FFFFFF;
   --rule: rgba(60,60,67,.18); --rule-2: rgba(60,60,67,.29); --edge: rgba(60,60,67,.29);
   --ink: #000000; --ink-2: rgba(60,60,67,.85); --ink-3: #6C6C70; --sub: #000000;
@@ -86,8 +88,7 @@ export const PHONE_SKIN_CSS = `
 /* segmented controls: 번역/원문, sort, radio groups, and section tabs */
 .seg { padding: 2px; gap: 0; border-radius: 9px; background: var(--fill); }
 :is(.seg,.album-view .seg) button, .seg label span { min-height: 30px; height: auto; padding: 0 12px; border-radius: 7px; font-size: var(--t-ui); font-weight: 500; color: var(--ink); }
-:is(.seg,.album-view .seg) button[aria-pressed="true"], .seg label input:checked + span { background: var(--screen); color: var(--ink); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.14), 0 0 0 .5px rgba(0,0,0,.04); }
-:root[data-theme="night"] :is(.seg,.album-view .seg) button[aria-pressed="true"], :root[data-theme="night"] .seg label input:checked + span { background: #636366; }
+:is(.seg,.album-view .seg) button[aria-pressed="true"], .seg label input:checked + span { background: var(--seg-selected); color: var(--ink); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.14), 0 0 0 .5px rgba(0,0,0,.04); }
 .tabs { display: flex; gap: 0; padding: 2px; border-bottom: 0; border-radius: 9px; background: var(--fill); }
 .tab { min-height: 30px; height: auto; padding: 0 10px; border-radius: 7px; font-size: var(--t-ui); font-weight: 500; color: var(--ink); }
 .tab { flex-grow: 1; }
@@ -2105,11 +2106,12 @@ button.say:hover .say__bub { filter: brightness(.97); }
 }
 .app:has(.lock) .topbar:has(> .bar__island),
 .app:has(.series) .topbar:has(> .bar__island) {
-  background: linear-gradient(rgba(0,0,0,.04), transparent);
+  --bar-shade: rgba(0,0,0,.04);
+  background: linear-gradient(var(--bar-shade), transparent);
 }
 :root[data-theme="night"] .app:has(.lock) .topbar:has(> .bar__island),
 :root[data-theme="night"] .app:has(.series) .topbar:has(> .bar__island) {
-  background: linear-gradient(rgba(0,0,0,.32), transparent);
+  --bar-shade: rgba(0,0,0,.32);
 }
 .topbar:has(> .bar__island) .bar__island {
   display: inline-flex; align-items: center; gap: 4px; flex: none; margin-left: auto; white-space: nowrap;
@@ -2143,6 +2145,10 @@ button.say:hover .say__bub { filter: brightness(.97); }
 }
 @media (min-width: 900px) {
   .topbar:has(> .bar__island) { padding: 12px 24px 8px; }
+  /* The home bar starts after the sidebar. Fade its shadow out before that edge. */
+  .app:has(.lock) .topbar:has(> .bar__island) {
+    background: radial-gradient(90% 100% at right top, var(--bar-shade), transparent);
+  }
   .film:has(.split .reader) .topbar:has(> .bar__island) .where { visibility: visible; opacity: 1; pointer-events: auto; }
 }
 

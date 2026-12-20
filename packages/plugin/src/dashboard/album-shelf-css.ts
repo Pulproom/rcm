@@ -1,3 +1,5 @@
+import { holidayTin } from "../album/themes/holiday-art.js";
+
 export const ALBUM_SHELF_CSS = `
 .album-shelf { padding: 14px 0 32px; }
 .album-shelf-head { display: flex; align-items: flex-end; gap: 16px; margin-bottom: 26px; }
@@ -32,6 +34,11 @@ export const ALBUM_SHELF_CSS = `
 .album-shelf-cover-title { min-width:0;max-width:100%;white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere;position:relative;z-index:1;flex-shrink:0; }
 .album-shelf-mc small { display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:500 11px/1.4 "Pretendard Variable",Pretendard,sans-serif;position:relative;z-index:1;flex-shrink:0; }
 .album-shelf-mc img { display:block;width:100%;object-fit:cover; }
+.album-shelf-mc--holiday { background:#f7ecda;color:#131313;padding:6%;align-items:center;justify-content:center;gap:5%;text-align:center }
+.album-shelf-tin { width:100%;height:58%;background:${holidayTin()} center/contain no-repeat;transform:rotate(-4deg) }
+.album-shelf-mc--holiday .album-shelf-cover-title { font:900 19px/1.15 "Pretendard Variable",system-ui,sans-serif;letter-spacing:-.03em;-webkit-line-clamp:2 }
+.album-shelf-mc--holiday small { max-width:100% }
+.album-shelf-mc--holiday .album-shelf-cover-line { display:none }
 .album-shelf-mc--book { --cloth:#4a2f44;--cloth-ink:#f1e9e4;background:var(--cloth);color:var(--cloth-ink); }
 .album-shelf-mc--book[data-tint=ink] { --cloth:#25282d; }
 .album-shelf-mc--book[data-tint=pine] { --cloth:#2b4a3d; }

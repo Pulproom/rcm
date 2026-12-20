@@ -18,7 +18,7 @@ export function currentTurnMemoryToolNames(state: RuntimeState, chatId?: string,
   const opportunity = state.memoryToolOpportunity;
   const active = state.activeModelRequest;
   const currentChatId = chatId ?? (active?.referenceTurnKey !== undefined ? active.chatId : state.current?.chatId);
-  if (!state.settings.memoryToolsEnabled || !opportunity || opportunity.chatId !== currentChatId) return [];
+  if (state.writingLetter || !state.settings.memoryToolsEnabled || !opportunity || opportunity.chatId !== currentChatId) return [];
   if (opportunity.requestId && (opportunity.referenceTurnKey !== state.mcpTurnKey
     || (!registering && (active?.requestId !== opportunity.requestId || active.chatId !== currentChatId)))) return [];
   const names: MemoryToolName[] = [];
@@ -114,6 +114,8 @@ export async function executeMemoryTool(
   args: Record<string, unknown> | undefined,
   signal?: AbortSignal,
 ): Promise<string> {
+  // Provider bridges can retain previously advertised tools even on an auxiliary request.
+  if (state.writingLetter) return "<rp_memory_result>Memory tools are unavailable. Use the supplied context. Do not retry.</rp_memory_result>";
   const toolStarted = performance.now();
   const toolStartedAt = Date.now();
   const generation = state.mcpTurnKey;
@@ -223,7 +225,7 @@ export async function executeMemoryTool(
     const automaticGuidance = injection?.packet ?? "";
     const fullGuidanceDelivered = automaticGuidance.includes(memoryGuidanceBlock)
       || (injection?.guidanceInjected === true && !automaticGuidance.includes(initialMemoryGuidanceBlock));
-    const common = fullGuidanceDelivered || state.mcpGuidanceDelivered
+    const common = bound?.embeddedGuidance || fullGuidanceDelivered || state.mcpGuidanceDelivered
       ? "" : memoryGuidanceBlock;
     const responseReserve = 24;
     if (responseReserve >= callBudget) {

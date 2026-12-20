@@ -104,6 +104,7 @@ export function renderLockHome(input: LockHomeInput): string {
   const widgetPage = `${calendar}${chapter}${pairs}${recent}${sent}${processing}${widgetPickerBtn}`;
 
   return `<div class="lock"><h1 class="sr-only">홈</h1><div class="lock__wall" aria-hidden="true"></div>
+    <button type="button" data-action="open-christmas-mail" class="lock-post" aria-label="크리스마스 우체통" title="크리스마스 우체통"></button>
     <section class="lock__time"><p class="lock__date${/^\d{1,2}\.\d{1,2}$/.test(input.date ?? "") ? "" : " lock__date--free"}">${escapeHtml(input.latest ? input.date ?? "—" : input.title)}</p>${input.latest ? "" : `<p class="lock__day">첫 장면을 기다리고 있어요</p>`}<div class="lock__widgets">${widgets}</div></section>
     <div class="lock__side"><section class="lock__notes" aria-label="알림">${input.noticesHtml}${notes}</section>
     ${widgetPage ? `<section class="lock__more" aria-label="위젯">${widgetPage}</section>` : ""}</div>

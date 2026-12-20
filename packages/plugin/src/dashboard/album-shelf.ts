@@ -16,7 +16,8 @@ export function renderAlbumMiniCover(album: Pick<AlbumSummary, "id" | "title" | 
       ? `<img src="${esc(url)}" alt="" loading="lazy" decoding="async" style="object-position:${album.coverFocus?.x ?? 50}% ${album.coverFocus?.y ?? 50}%;transform:scale(${album.coverFocus?.zoom ?? 1});transform-origin:${album.coverFocus?.x ?? 50}% ${album.coverFocus?.y ?? 50}%">` : "";
     const title = `<b class="album-shelf-cover-title">${esc(album.title)}</b>`;
     const people = `<small>${album.coverQuote ? `<q class="album-shelf-cover-line">${esc(album.coverQuote)}</q>` : ""}<span>${names}</span></small>`;
-    const cover = theme === "lp" ? (image ? `${title}<span class="album-shelf-deck"><span class="album-shelf-record"></span><span class="album-shelf-jacket">${image}</span></span>${people}` : `<span class="album-shelf-record"></span>${title}${people}`)
+    const cover = theme === "holiday" ? `<span class="album-shelf-tin"></span>${title}${people}`
+      : theme === "lp" ? (image ? `${title}<span class="album-shelf-deck"><span class="album-shelf-record"></span><span class="album-shelf-jacket">${image}</span></span>${people}` : `<span class="album-shelf-record"></span>${title}${people}`)
       : theme === "film" ? `${title}<span class="album-shelf-cover-rule"></span>${image ? `<span class="album-shelf-print">${image}</span>` : ""}${people}`
       : `${title}${image}${people}`;
     return `<span class="album-shelf-mc album-shelf-mc--${theme}"${tint ? ` data-tint="${tint}"` : ""}>${cover}</span>`;

@@ -1,5 +1,5 @@
 import { currentStatusClock, observeMemoryClock, selectStatusClock, statusClockHint } from "./status-clock.js";
-import { normalizeStatusClocks, latestStoryTime, storyNowTime } from "@rcm/shared";
+import { historyCutBatchTurns, normalizeStatusClocks, latestStoryTime, storyNowTime } from "@rcm/shared";
 import { seedDashboardTranslations, mergeDashboardTranslations } from "./translation.js";
 import type { DashboardTranslations } from "@rcm/shared";
 import { dashboardStructuredTranslationRecords, memoryListTranslationRecords, memoryListCacheRecords, memoryTranslationRecords, storyScreenTranslationRecords, storyTranslationRecords, relationshipSceneTranslationRecords } from '@rcm/shared';
@@ -60,17 +60,19 @@ import { setAvatarColors } from "./dashboard/person-colors.js";
 import { operationLabel } from "@rcm/shared";
 import { AUXILIARY_CENSORSHIP_RELAXATION } from "@rcm/shared";
 import { isProviderAuthenticationError, isProviderContextLimitError, RISU_AUXILIARY_AUTH_FAILURE_MESSAGE } from "@rcm/shared";
-import { displayedTranslationConnection, translationOutputSettingsChanged, translationConnectionSettings, readTranslationConnectionSettings, updateTranslationConnectionControls } from "./translation-connection-settings.js";
+import { displayedTranslationConnection, translationOutputSettingsChanged, translationConnectionSettings, readTranslationConnectionSettings, updateTranslationConnectionControls, translationNoteSettings, updateNoteStatus } from "./translation-connection-settings.js";
 import { auxiliaryModelMissing, MODEL_SETUP_DETAIL, EMBEDDING_SETUP_DETAIL } from "./attention.js";
 import type { TranslationConnectionPublicConfig } from "@rcm/shared";
 import { backgroundTranslationEnabled, callTranslationBatch, withSceneTranslationContext, memoryLocationTranslationRecords, type TranslationRecord } from "./translation.js";
 import { defaultAuxiliaryModelConfig, SERVER_LLM_PROVIDER_OPTIONS } from "@rcm/shared";
-import { diagnosticReason, shareDiagnostic, shareLog, supportFailure, supportJobs, supportTime } from "./support-diagnostics.js";
+import { diagnosticReason, shareDiagnostic, shareLog, shareReplyTimings, supportFailure, supportJobs, supportTime } from "./support-diagnostics.js";
 import { providerCapability, updateProviderFields } from "./provider-settings.js";
 import { mcpSelectorSettings, readMcpSelectorSettings, updateMcpSelectorControls } from "./mcp-selector-settings.js";
 import { mcpRequestTimeoutMs, type McpSelectorPublicConfig } from "@rcm/shared";
 declare const __RCM_DISTRIBUTION__: boolean;
 import { ANNIVERSARY_KINDS, LANDMARK_KIND_VALUES, StoredLandmarkKindSchema as LandmarkKindSchema, RelationshipProjectionItemSchema, RCM_API_REVISION, RCM_PRODUCT_VERSION, RCM_PLUGIN_VERSION, compareNumericVersions, formatStoryTime, parseStoryTime, estimateTokens, joinDialogueSpans, validateCanonicalRemovalRule, type CalendarEvent, type CanonicalRemovalRule, type ChatLineageStatus, type StoredLandmarkKind as LandmarkKind, type LineageProbeRequest, type LineageProbeResponse, type MemoryLanguage, type RpProfile, type ServerLlmPublicConfig, type ServerWorkerStatus } from "@rcm/shared";
+import { openChristmasMail } from "./dashboard/christmas-mail.js";
+import { MAIL_CSS } from "./dashboard/phone/mail-css.js";
 import { SERVER_STATUS_TIMEOUT_MS, type ChatViewPreferences, ServerClient } from "./api-client.js";
 import { sha256 } from "./sha256.js";
 import { makePrepareRequest, readDashboardContext, readMessageSourceInputs, sameMessageSourceInputs, readCurrentChatScope, readCurrentContext, readOptionalCurrentContext, readOptionalDashboardContext, readDashboardLineageRequest } from "./context.js";
@@ -109,6 +111,8 @@ import { dailyMemoryKey, selectDailyMemory, type DailyMemoryView } from "./dashb
 import { holidayForStoryDate } from "./dashboard/holidays.js";
 import { birthdayPeople, birthdaysForStoryDate } from "./dashboard/birthdays.js";
 import { birthdayMark, holidayMark, HOLIDAY_CSS } from "./dashboard/holiday-view.js";
+import { applyWallpaper, selectWallpaper, wallpaperPicker, WALLPAPER_CSS } from "./dashboard/phone/wallpaper.js";
+import { createHomePhoto } from "./dashboard/phone/home-photo.js";
 import { createHomeSnow, SNOW_CSS } from "./dashboard/snow.js";
 import { renderDailyMemory } from "./dashboard/daily-memory-view.js";
 import { MemoryLandmarkPatchQueue } from "./dashboard/landmark-mutations.js";
@@ -408,7 +412,7 @@ export interface DashboardData {
     mcpSelector?:McpSelectorPublicConfig;
     translationConnection?:TranslationConnectionPublicConfig;
     serverWorker?: ServerWorkerStatus;
-    capabilities?: { canonicalTranslation?: boolean; memoryAlbum?: boolean; memoryLineEditing?: boolean; recallPortfolioV2?: boolean; mcpAtomDelta?: boolean; memoryToolReadiness?: boolean; initialCalibration?: boolean; initialRelationshipProjection?: boolean; relationshipProjectionCursor?: boolean; offscreenPromises?: boolean; extractionAudit?: boolean; atomAccess?: boolean; beliefLifecycle?: boolean; reconciliationReview?: boolean; perspectiveResolution?: boolean; ingestionState?: boolean; qualitativeRelationships?: boolean; memoryDetails?: boolean; intimacyMilestones?: boolean; npcProminence?: boolean; adaptiveExtraction?: boolean; multilingualCanonicalMemory?: boolean; extractionGrouping?: boolean; promptCoverageSuppression?: boolean; durableLedger?: boolean; chatLineage?: boolean; manualLineageTransfer?: boolean; dashboardLineageProbe?: boolean; readOnlyLineageProbe?: boolean; recallCoverage?: boolean; socialKnowledge?: boolean; lineageAcknowledgement?: boolean; packetContractV2?: boolean; physicalIntimacy?: boolean; typedLandmarks?: boolean; resolvedRelationshipBaseline?: boolean; manualLedgerEditing?: boolean; memoryToolControl?: boolean; shortMemoryRefs?: boolean; multiGenerationLineage?: boolean; injectionManifest?: boolean; ledgerHistory?: boolean; typedSexMilestones?: boolean; deepRecall?: boolean; aspectProvenance?: boolean; creativeUnknownStates?: boolean; retrievalPlannerV2?: boolean; extractionBatches?: boolean; episodeRegeneration?: boolean; canonicalSuffixRegeneration?: boolean; storySpine?: boolean; storySpineV2?: boolean; memoryBudgetPresets?: boolean; holderMemoryTraces?: boolean; canonicalSourceNormalization?: boolean; editProtection?: boolean; cognitiveActivation?: boolean; serverServiceTier?: boolean; chatOperationLifecycleV2?: boolean; turnLineageDiscovery?: boolean; ledgerConsistencyBarrier?: boolean; canonicalLedgerIdentity?: boolean; providerJsonMode?: boolean; stateReconciliationV3?: boolean; pipelineRetryStatus?: boolean; repairDiagnosticsV2?: boolean; operationRunAccounting?: boolean; persistentBackfillResult?: boolean; retrievalDiagnostics?: boolean; memoryQuiz?: boolean; quizManagement?: boolean; sceneMerge?: boolean; dialogueHiding?: boolean; memoryLineStoryRewriteOption?: boolean; calendarEvents?: boolean; dashboardViews?: boolean; dashboardProjection?: boolean };
+    capabilities?: { christmasMail?: boolean; canonicalTranslation?: boolean; memoryAlbum?: boolean; memoryLineEditing?: boolean; recallPortfolioV2?: boolean; mcpAtomDelta?: boolean; memoryToolReadiness?: boolean; initialCalibration?: boolean; initialRelationshipProjection?: boolean; relationshipProjectionCursor?: boolean; offscreenPromises?: boolean; extractionAudit?: boolean; atomAccess?: boolean; beliefLifecycle?: boolean; reconciliationReview?: boolean; perspectiveResolution?: boolean; ingestionState?: boolean; qualitativeRelationships?: boolean; memoryDetails?: boolean; intimacyMilestones?: boolean; npcProminence?: boolean; adaptiveExtraction?: boolean; multilingualCanonicalMemory?: boolean; extractionGrouping?: boolean; promptCoverageSuppression?: boolean; durableLedger?: boolean; chatLineage?: boolean; manualLineageTransfer?: boolean; dashboardLineageProbe?: boolean; readOnlyLineageProbe?: boolean; recallCoverage?: boolean; socialKnowledge?: boolean; lineageAcknowledgement?: boolean; packetContractV2?: boolean; physicalIntimacy?: boolean; typedLandmarks?: boolean; resolvedRelationshipBaseline?: boolean; manualLedgerEditing?: boolean; memoryToolControl?: boolean; shortMemoryRefs?: boolean; multiGenerationLineage?: boolean; injectionManifest?: boolean; ledgerHistory?: boolean; typedSexMilestones?: boolean; deepRecall?: boolean; aspectProvenance?: boolean; creativeUnknownStates?: boolean; retrievalPlannerV2?: boolean; extractionBatches?: boolean; episodeRegeneration?: boolean; canonicalSuffixRegeneration?: boolean; storySpine?: boolean; storySpineV2?: boolean; memoryBudgetPresets?: boolean; holderMemoryTraces?: boolean; canonicalSourceNormalization?: boolean; editProtection?: boolean; cognitiveActivation?: boolean; serverServiceTier?: boolean; chatOperationLifecycleV2?: boolean; turnLineageDiscovery?: boolean; ledgerConsistencyBarrier?: boolean; canonicalLedgerIdentity?: boolean; providerJsonMode?: boolean; stateReconciliationV3?: boolean; pipelineRetryStatus?: boolean; repairDiagnosticsV2?: boolean; operationRunAccounting?: boolean; persistentBackfillResult?: boolean; retrievalDiagnostics?: boolean; memoryQuiz?: boolean; quizManagement?: boolean; sceneMerge?: boolean; dialogueHiding?: boolean; memoryLineStoryRewriteOption?: boolean; calendarEvents?: boolean; dashboardViews?: boolean; dashboardProjection?: boolean };
   };
   memories: any[];
   storySpine: any;
@@ -500,7 +504,7 @@ export function availableNavigationSnapshot(snapshot: ViewSnapshot, data: Dashbo
   return next;
 }
 
-const EDITABLE_DASHBOARD_TABS: readonly Tab[] = ["initial", "story", "timeline", "relationships", "world", "reviews"];
+const EDITABLE_DASHBOARD_TABS: readonly Tab[] = ["initial", "story", "timeline", "relationships", "world", "reviews", "settings"];
 
 type DashboardChatDataset = "gapRecovery" | "pairProgress" | "memories" | "messages" | "relationships" | "world" | "conflicts" | "jobs" | "recallLogs" | "entities" | "reviews" | "lineage" | "socialKnowledge" | "physicalIntimacy" | "viewPreferences" | "calendarEvents" | "status" | "audits" | "initialCalibration" | "storySpine";
 
@@ -1024,6 +1028,12 @@ export function estimateBackfillAuxiliaryCalls(state: RuntimeState, data: Pick<D
     initialStatus: data.initialCalibration?.status ?? 'unseeded', reviewIncluded: state.settings.postExtractionReview });
 }
 
+function liveGroupTurns(state: RuntimeState, data: DashboardData, target: number): number {
+  const last = state.lastInjection;
+  if (!state.settings.historyCutEnabled || !last || last.chatId !== data.chatId) return target;
+  return historyCutBatchTurns(target, data.bufferedTurns, last.historyCut?.roomTurns);
+}
+
 export function shouldOfferBackfill(state: RuntimeState, data: DashboardData): boolean {
   const context = state.current;
   if (!context || data.connectionIssue || !isChatMemoryEnabled(state.settings, context.chatId, context.characterId) || context.sourceActiveMessageCount === 0) return false;
@@ -1034,7 +1044,7 @@ export function shouldOfferBackfill(state: RuntimeState, data: DashboardData): b
     if (!serverInventoryKnown || data.connectionIssue || data.jobsError) return false;
     const groupTurns = context.extractionGroupTurns || 6;
     // One full eligible group exceeds ordinary protected turns / sub-group remainder.
-    const readyGroup = data.chatId === context.chatId && data.bufferedTurns >= groupTurns;
+    const readyGroup = data.chatId === context.chatId && data.bufferedTurns >= Math.max(groupTurns, liveGroupTurns(state, data, groupTurns));
     // Count difference is a conservative lower bound; never compare against archived source.
     const unsynced = managedBackfillSource(state, data).unsynced;
     const ordinaryRemainder = 2 * ((context.editProtectionTurns ?? 2) + groupTurns - 1) + 1;
@@ -1474,6 +1484,7 @@ export function overview(state: RuntimeState, data: DashboardData, translations:
     ? { code: 'ATOMIC_TURN_TOO_LARGE' } : failedJob.last_error) : budgetFailure ? settingsFailureMessage(budgetFailure.last_error) : undefined;
   const blockingCopy = data.jobs.some(job => job.status === "failed" && isProviderAuthenticationError(job.last_error)) ? RISU_AUXILIARY_AUTH_FAILURE_MESSAGE : budgetFailureCopy || `${failedRange ? `${failedRange.startTurn ?? failedRange.startOrdinal}–${failedRange.endTurn ?? failedRange.endOrdinal}턴 · ` : ""}${refusal ? "보조 모델이 요청을 거절했어요" : failedRange?.reason || "기억 정리를 마치지 못했어요"}. 이 구간이 끝나야 다음 기억을 만들 수 있어요.`;
   const backfillPending = shouldOfferBackfill(state, data);
+  const bufferTarget = liveGroupTurns(state, data, Math.max(1, data.extractionGroupTurns || state.current?.extractionGroupTurns || 6));
   const hasDerivedData = data.memories.length + data.relationships.length + data.assertions.length + data.promises.length > 0;
   const processing = queued > 0 || state.workerBusy;
   const jobsUnavailable = Boolean(data.jobsError);
@@ -1494,7 +1505,7 @@ export function overview(state: RuntimeState, data: DashboardData, translations:
     : queued ? `대기 중 ${queued}건 · 완료된 항목부터 차례로 표시돼요.`
     : backfillPending && !hasDerivedData ? "과거 대화로 기억을 생성하면 이곳에 채워져요."
       : !hasDerivedData ? "완료된 RP 턴이 모이면 자동으로 정리해요."
-        : data.bufferedTurns > 0 ? `현재 ${data.bufferedTurns}/${data.extractionGroupTurns || 6}턴이 준비됐어요.`
+        : data.bufferedTurns > 0 ? `현재 ${data.bufferedTurns}/${liveGroupTurns(state, data, data.extractionGroupTurns || 6)}턴이 준비됐어요.`
           : "처리 가능한 기록은 모두 반영됐어요.");
   const setupPending = setupPendingIn(data, state.lineageProbe);
   const alerts = `${openNotice}${fetchNotice}${updateNotice(state)}${lineagePanel(data)}${setupPending || (setupPickerNeeded(data.initialCalibration?.status, data.lineage, state.lineageProbe) && !data.loadedDatasets?.includes("initialCalibration")) ? "" : initialCalibrationNotice(data, state.lineageProbe)}${backfillNotice(state, data)}${data.connectionIssue ? "" : workerAttentionNotice(state, true)}`;
@@ -1564,7 +1575,6 @@ export function overview(state: RuntimeState, data: DashboardData, translations:
     ? sentWidget(sentData)
     : `<h2 class="wg__h">${icon("arrow-right")}이번 턴에 전달한 기억</h2><p class="wg__empty">아직 없어요 · 다음 답변부터 보여요</p>`;
 
-  const bufferTarget = Math.max(1, data.extractionGroupTurns || state.current?.extractionGroupTurns || 6);
   const protectionTarget = Math.min(5, Math.max(1, Math.round(Number(state.current?.editProtectionTurns ?? state.settings.editProtectionTurns ?? 2))));
   const readyTurns = Math.max(0, data.bufferedTurns || 0);
   const protectedTurns = Math.max(0, data.protectedTurns || 0);
@@ -3229,6 +3239,7 @@ export function pluginDiagnosticSummary(state: RuntimeState, data: DashboardData
       return [{ at: supportTime(log.at), level: safe.level, ...(diagnostic ?? { event: safe.event, reason: safe.reason }) }];
     }).slice(0, 30),
     failedJobs: supportJobs(data.jobs),
+    replyTimings: shareReplyTimings(state),
     logs: state.logs.slice(0, 50).map(shareLog),
   }, null, 2);
 }
@@ -3506,9 +3517,11 @@ export function serverLlmSettingsForSave(bootstrapping:boolean,current:ServerLlm
   return apiKey.trim() ? {...submitted,sourcePdf} : {...current,relaxAuxiliaryCensorship:submitted.relaxAuxiliaryCensorship,sourcePdf};
 }
 
-function translationSettings(values: Record<string, FormDataEntryValue>): Pick<PluginSettings, "translationProvider" | "translationSlot" | "translationModel" | "translationServerModel" | "translationMaxOutput" | "translationServerMaxOutput" | "translationTemperature" | "translationThinking" | "translationBackground"> {
+function translationSettings(values: Record<string, FormDataEntryValue>): Pick<PluginSettings, "translationProvider" | "translationSlot" | "translationModel" | "translationServerModel" | "translationMaxOutput" | "translationServerMaxOutput" | "translationTemperature" | "translationThinking" | "translationUseCardNote" | "translationUseLoreNote" | "translationLoreNoteName" | "translationBackground"> {
   return { translationProvider: values.translationProvider === "server" ? "server" : values.translationProvider === "risu" ? "risu" : "google",
     translationSlot: String(values.translationSlot ?? "translate") as PluginSettings["translationSlot"], translationModel: String(values.translationModel ?? ""), translationServerModel: String(values.translationServerModel ?? ""),
+    translationUseCardNote: values.translationUseCardNote === "on", translationUseLoreNote: values.translationUseLoreNote === "on",
+    translationLoreNoteName: String(values.translationLoreNoteName ?? "").trim(),
     translationMaxOutput: Number(values.translationMaxOutput ?? defaults.translationMaxOutput), translationServerMaxOutput: Number(values.translationServerMaxOutput ?? defaults.translationServerMaxOutput), translationTemperature: Number(values.translationServerTemperature ?? .3), translationThinking: String(values.translationServerThinking ?? "default") as PluginSettings["translationThinking"], translationBackground: values.translationBackground === "on" };
 }
 
@@ -3658,18 +3671,16 @@ export function settingsV2(
       <label class="field"><span>원문 보호 · 턴</span><input name="sourceProtectionTurns" aria-label="원문 보호 · 턴 · 공통" type="number" min="1" max="20" step="1" value="${settings.sourceProtectionTurns}" required>${hint("최근 N턴과 겹치는 기억은 덜 넣어요.")}</label>
       <label class="field"><span>수정 보호 · 턴</span><input name="editProtectionTurns" aria-label="수정 보호 · 턴 · 공통" type="number" min="1" max="5" step="1" value="${settings.editProtectionTurns}" required>${hint("최근 N턴은 수정이 끝날 때까지 기다려요.")}</label>
       ${check("historyCutEnabled", "채팅 자르기 (실험적)", settings.historyCutEnabled, "입력 한도에 가까워지면 기억 정리가 끝난 오래된 대화를 묶어서 요청에서 빼요. 원본 채팅은 그대로예요.")}
-      <label class="field"${settings.historyCutEnabled ? "" : " hidden"}><span>채팅 자르기 기준 · 토큰</span><input name="historyCutTokens" aria-label="채팅 자르기 기준 · 토큰 · 공통" type="number" min="1000" step="1" placeholder="자동" value="${settings.historyCutTokens ?? ""}"${settings.historyCutEnabled ? "" : " disabled"}>${hint("비우면 Risu 최대 컨텍스트에서 응답 토큰을 뺀 값을 써요. 더 일찍 자르려면 낮은 값을 입력해 주세요.")}</label>
+      <label class="field"${settings.historyCutEnabled ? "" : " hidden"}><span>채팅 자르기 기준 · 토큰</span><input name="historyCutTokens" aria-label="채팅 자르기 기준 · 토큰 · 공통" type="number" min="1000" step="1" placeholder="자동" value="${settings.historyCutTokens ?? ""}"${settings.historyCutEnabled ? "" : " disabled"}>${hint("비우면 Risu 최대 컨텍스트에서 응답 토큰을 빼요. 한도에 맞춰 기억 정리 시점을 조절하고, 최근 3턴과 아직 정리하지 않은 대화는 남겨요.")}</label>
     </div>`)}
     ${group("원문 정리", `<div class="form__row">
       ${check("useLightboard", "Lightboard 데이터 제외", settings.canonicalizationPolicy.useLightboard, "LBDATA와 lb-lazy 태그를 기억 입력에서 빼요.")}
     </div><div class="settings-regex-toolbar"><div><strong>추가 제외 규칙</strong></div><button class="btn btn--secondary" type="button" data-action="add-regex-rule">규칙 추가</button></div><details class="settings-regex-disclosure" data-regex-disclosure><summary><span class="settings-regex-summary">${regexRuleSummary(settings.canonicalizationPolicy.customRules.length, settings.canonicalizationPolicy.customRules.filter((rule) => rule.enabled).length)}</span></summary><div class="settings-regex-body"><div class="settings-regex-list" data-regex-rules>${settings.canonicalizationPolicy.customRules.map(regexRuleEditor).join("")}<div class="settings-regex-empty" data-regex-empty ${settings.canonicalizationPolicy.customRules.length ? "hidden" : ""}>추가한 제외 규칙이 없어요.</div></div><p class="settings-regex-note" id="regex-flags-help">위에서부터 순서대로 적용해요. Flags 기본값은 <code>gis</code>이고, 이미 만든 기억에는 다시 만들 때 적용돼요.</p></div></details>`)}`);
 
-  const homeWallpapers: ReadonlyArray<readonly [string, string]> = [["bloom", "블룸"], ["ocean", "바다"], ["sage", "세이지"], ["sunset", "노을"], ["cinema", "시네마"], ["mono", "모노"]];
-  const currentWallpaper = state.settings.homeWallpaper ?? "bloom";
   const display = pane("display", "화면", `
     ${group("대시보드", `<div class="form__row">
       <div class="field"><span class="label">화면 테마</span><div class="seg" role="radiogroup" aria-label="화면 테마"><label><input type="radio" name="dashboardTheme" value="dark"${state.settings.dashboardTheme === "light" ? "" : " checked"}><span>${lex().themeDark}</span></label><label><input type="radio" name="dashboardTheme" value="light"${state.settings.dashboardTheme === "light" ? " checked" : ""}><span>${lex().themeLight}</span></label></div></div>
-      <div class="field field--wallpaper"><span class="label">홈 배경 색감</span><div class="wp-picker" role="radiogroup" aria-label="홈 배경 색감">${homeWallpapers.map(([value, label]) => `<label class="wp-opt"><input type="radio" name="homeWallpaper" value="${value}"${currentWallpaper === value ? " checked" : ""}><span class="wp-swatch wp-swatch--${value}" aria-hidden="true"></span><span class="wp-name">${label}</span></label>`).join("")}</div></div>
+      ${wallpaperPicker(state.settings)}
     </div>${/* The snow is a December surprise: the switch only appears in December; other months keep the saved value. */ ""}${new Date().getMonth() === 11 ? check("christmasSnow", "크리스마스 눈", settings.christmasSnow !== false) : settings.christmasSnow !== false ? '<input type="hidden" name="christmasSnow" value="on">' : ""}`)}
     ${group("채팅 화면", `<div class="form__row">
       ${check("majorAlerts", "주요 알림 띄우기", settings.majorAlerts !== false)}
@@ -3740,6 +3751,7 @@ export function settingsV2(
     <label class="field" data-translation-static ${settings.translationProvider === "risu" && settings.translationSlot === "static" ? "" : "hidden"}><span>고정 모델 ID</span><input form="settings-form" name="translationModel" value="${escapeHtml(settings.translationModel)}"></label>
     ${translationConnectionSettings(settings,serverLlm,data.health?.translationConnection)}
     <label class="field" data-translation-mode="risu" ${settings.translationProvider === "risu" ? "" : "hidden"}><span>호출당 최대 출력</span><input form="settings-form" name="translationMaxOutput" type="number" min="256" max="128000" step="1" value="${settings.translationMaxOutput}"></label>
+    ${translationNoteSettings(settings)}
     <label class="field field--check"><span><input form="settings-form" name="translationBackground" type="checkbox" ${settings.translationBackground ? "checked" : ""}> 백그라운드 자동 번역</span><small class="sub">꺼두면 보고 있는 항목만 번역해요.</small></label>
     <div class="settings-action-wrap" data-translation-llm ${settings.translationProvider === "google" ? "hidden" : ""}>${connectionCheck("translation", `<span class="settings-action__end" data-remove-translation-row ${settings.translationProvider === "server" && data.health?.translationConnection?.credentialSource === "dedicated" && data.health.translationConnection.dedicatedKeyConfigured ? "" : "hidden"}><button class="btn btn--danger" type="button" data-action="remove-translation-key">저장된 키 제거</button></span>`)}</div>
     <div class="field"><span>번역 캐시</span><div class="settings-cache-row"><span class="sub">${formatTranslationCacheStats(cacheStats)}</span></div></div><div class="settings-action-wrap"><div class="settings-action">${btn("이 채팅 비우기", { kind: "quiet", action: "clear-chat-translation-cache", disabled: !hasCurrentChat })}${btn("전체 비우기", { kind: "quiet", action: "clear-translation-cache" })}</div></div>
@@ -4188,7 +4200,7 @@ export const DASHBOARD_FONT_LINKS = ALBUM_FONT_LINKS + '<link rel="stylesheet" h
 // Scoped selectors are implicitly descendants of the scope root, so `:root` token rules must be written as `:scope`.
 export const dashboardStylesheet = (): string => `${ALBUM_FONT_CSS}
 @scope (:root) to (.alb-album) {
-${(PHONE_CSS + HOLIDAY_CSS + SNOW_CSS + ALBUM_CONTROLS_CSS + ALBUM_SHELF_CSS + ALBUM_WIZARD_CSS + ALBUM_VIEW_CSS + ALBUM_VERSIONS_CSS + ALBUM_EDIT_CSS + ALBUM_PHOTO_SHEET_CSS + ALBUM_SCREEN_CSS).replace(/:root\b/g, ":scope")}
+${(PHONE_CSS + MAIL_CSS + HOLIDAY_CSS + SNOW_CSS + WALLPAPER_CSS + ALBUM_CONTROLS_CSS + ALBUM_SHELF_CSS + ALBUM_WIZARD_CSS + ALBUM_VIEW_CSS + ALBUM_VERSIONS_CSS + ALBUM_EDIT_CSS + ALBUM_PHOTO_SHEET_CSS + ALBUM_SCREEN_CSS).replace(/:root\b/g, ":scope")}
 }`;
 
 export const filmTheme = (preferredTheme?: RuntimeState["settings"]["dashboardTheme"]): "night" | "day" => preferredTheme === "light" ? "day" : "night";
@@ -4235,7 +4247,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
   document.documentElement.lang = "ko";
   document.documentElement.dataset.theme = filmTheme(state.settings.dashboardTheme);
   document.documentElement.dataset.skin = "phone";
-  document.documentElement.dataset.wallpaper = state.settings.homeWallpaper ?? "bloom";
+  applyWallpaper(document,state.settings);
   document.title = "Risu Cognitive Memory";
   if (!document.getElementById("rcm-style")) {
     document.head.innerHTML = `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">${DASHBOARD_FONT_LINKS}<style id="rcm-style">${dashboardStylesheet()}</style>`;
@@ -4472,6 +4484,14 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
   let lastLiveDataSignature = "";
   let activityRefreshPending = false;
   let formDirty = false;
+  // Settings can contain credentials. Track edits without copying values into DOM signatures.
+  let settingsRevision = 0;
+  const markSettingsEdited = () => {
+    settingsRevision++;
+    formDirty = true;
+  };
+  const homePhoto = createHomePhoto(root, client, () => state.settings, markSettingsEdited, () =>
+    confirmDashboard("설정을 저장하면 모든 기기에서 이 사진이 삭제돼요.", false, { title:"배경 사진을 삭제할까요?", confirm:"삭제", danger:true }));
   let newDataAvailable = false;
   let pendingData: DashboardData | undefined;
   let renderedPageTab: Tab | undefined;
@@ -4672,6 +4692,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
   };
 
   const syncEditorInput = (input: HTMLInputElement) => {
+    if (input.closest("#settings-form, #voyage-form")) return markSettingsEdited();
     syncCalendarInput(input);
     if (input.closest(editorInputSelector)) syncEditorDirtyState();
   };
@@ -4772,9 +4793,11 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     await applyChatWorkSettings(state, chatSettings, nextServerConnection, () => { translations.clear(); memoryTranslationErrors.clear(); translationRequested.clear(); }, confirmUpgradeOff);
     if (reviewChanged) await applyQueuedExtractionReview(new ServerClient(() => ({ ...state.settings, ...nextServerConnection })), formData.has("postExtractionReview"));
     if (state.current && typeof values.statusClock === "string") selectStatusClock(state, state.current.chatId, values.statusClock);
-    state.settings = { ...state.settings, ...nextServerConnection, extractionEngine, postExtractionReview: formData.has("postExtractionReview"), auxiliaryMode: String(values.auxiliaryMode) as any, staticModel: String(values.staticModel), ...nextTranslationSettings, translationDisplay: values.translationDisplay === "en" ? "en" : "ko", autoTranslate: values.translationDisplay !== "en", majorAlerts: formData.has("majorAlerts"), statusWidgetVisible: formData.has("statusWidgetVisible"), quizEnabled: formData.has("quizEnabled"), dashboardTheme: values.dashboardTheme === "light" ? "light" : "dark", homeWallpaper: (["bloom", "ocean", "sage", "sunset", "cinema", "mono"] as const).includes(values.homeWallpaper as any) ? (values.homeWallpaper as any) : (state.settings.homeWallpaper ?? "bloom"), christmasSnow: formData.has("christmasSnow"), narrationViewpoint, defaultMemoryBudget, memoryBudgets, defaultMemoryLanguage, defaultExtractionGroupTurns, defaultProfile, profiles, mcpCap: Number(values.mcpCap), memoryToolsEnabled: formData.has("memoryToolsEnabled"), ...chatSettings.settings, sourceProtectionTurns, editProtectionTurns, historyCutEnabled: formData.has("historyCutEnabled"), historyCutTokens: normalizeHistoryCutTokens(values.historyCutTokens ?? state.settings.historyCutTokens), canonicalizationPolicy: { useLightboard: formData.has("useLightboard"), useGigaTrans: true, customRules }, extractionGroupTurns: perChatGroupTurns, memoryLanguages };
+    const wallpaperServerChanged = nextServerConnection.serverUrl !== state.settings.serverUrl || nextServerConnection.serverToken !== state.settings.serverToken;
+    await homePhoto.save(nextServerConnection);
+    state.settings = { ...state.settings, ...nextServerConnection, extractionEngine, postExtractionReview: formData.has("postExtractionReview"), auxiliaryMode: String(values.auxiliaryMode) as any, staticModel: String(values.staticModel), ...nextTranslationSettings, translationDisplay: values.translationDisplay === "en" ? "en" : "ko", autoTranslate: values.translationDisplay !== "en", majorAlerts: formData.has("majorAlerts"), statusWidgetVisible: formData.has("statusWidgetVisible"), quizEnabled: formData.has("quizEnabled"), dashboardTheme: values.dashboardTheme === "light" ? "light" : "dark", ...selectWallpaper(values.homeWallpaper), christmasSnow: formData.has("christmasSnow"), narrationViewpoint, defaultMemoryBudget, memoryBudgets, defaultMemoryLanguage, defaultExtractionGroupTurns, defaultProfile, profiles, mcpCap: Number(values.mcpCap), memoryToolsEnabled: formData.has("memoryToolsEnabled"), ...chatSettings.settings, sourceProtectionTurns, editProtectionTurns, historyCutEnabled: formData.has("historyCutEnabled"), historyCutTokens: normalizeHistoryCutTokens(values.historyCutTokens ?? state.settings.historyCutTokens), canonicalizationPolicy: { useLightboard: formData.has("useLightboard"), useGigaTrans: true, customRules }, extractionGroupTurns: perChatGroupTurns, memoryLanguages };
     document.documentElement.dataset.theme = filmTheme(state.settings.dashboardTheme);
-    document.documentElement.dataset.wallpaper = state.settings.homeWallpaper ?? "bloom";
+    if (wallpaperServerChanged) void homePhoto.load(isServerConfigured(state.settings));
     const disabledChatId = applyCurrentChatSettings(state, chatSettings, turnLimits, memoryLanguage);
     if (disabledChatId !== undefined) {
       await discardSetupCapture(state, disabledChatId);
@@ -5569,10 +5592,12 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       else if (item.right > box.right) control.scrollLeft += item.right - box.right;
     });
     snow.update(activeTab === "overview");
+    if (activeTab === "settings" && replacedPage) homePhoto.sync();
     measurePhoneClamps();
     observeVisibleMemories();
     observeTimelinePage();
     if (replacedPage) void readVisibleCacheStats();
+    if (replacedPage && settingsSection === "model") updateNoteStatus(root);
     void loadGoogleSettingsRecords();
     queueMicrotask(() => { if (dashboardOpen) void queueStructuredTranslations(); });
     } finally {
@@ -5777,7 +5802,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       if (activeTab === "albums" && nextTab !== "albums") albumShelf.clear();
       if (activeTab === "settings" && nextTab !== "settings") {
         document.documentElement.dataset.theme = filmTheme(state.settings.dashboardTheme);
-        document.documentElement.dataset.wallpaper = state.settings.homeWallpaper ?? "bloom";
+        homePhoto.cancel();
       }
       if (nextTab === "timeline" && activeTab !== "timeline") timelineView.mobileDetail = false;
       if (nextTab === "initial" && activeTab !== "initial") {
@@ -6168,6 +6193,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     }
     if (action === "clear-plugin-logs") {
       state.logs.length = 0;
+      state.replyTimings = undefined;
       await clearPrepareFailures(state);
       render();
       showActionSaveState(state.prepareFailuresStorageError
@@ -6243,6 +6269,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       albumView.clear();
       albumShelf.clear();
       snow.dispose();
+      homePhoto.dispose();
       sentView.packetTranslation = undefined;
       if (translationRetryTimer !== undefined) clearTimeout(translationRetryTimer);
       translationRetryTimer = undefined;
@@ -6343,7 +6370,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       if (empty) empty.hidden = true;
       updateRegexRuleSummary();
       row.querySelector<HTMLInputElement>('input[name="customRuleName"]')?.focus();
-      formDirty = true;
+      markSettingsEdited();
       return;
     }
     if (action === "remove-regex-rule") {
@@ -6352,7 +6379,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       const empty = list?.querySelector<HTMLElement>("[data-regex-empty]");
       if (empty) empty.hidden = Boolean(list?.querySelector("[data-regex-rule]"));
       updateRegexRuleSummary();
-      formDirty = true;
+      markSettingsEdited();
       return;
     }
     if (action === "embedding-settings") {
@@ -6373,7 +6400,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
         const clearPending = form?.querySelector<HTMLInputElement>('[name="clearPendingMemoryLanguage"]');
         if (clearPending) clearPending.value = "true";
       }
-      syncMemoryBudgetControls(root); syncScopedSettingsControls(root); formDirty = true;
+      syncMemoryBudgetControls(root); syncScopedSettingsControls(root); markSettingsEdited();
       return;
     }
     if (action === "settings-section") {
@@ -6390,6 +6417,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       root.querySelectorAll<HTMLElement>(".settings-nav__row").forEach((row) => { if (row.dataset.section === next) row.setAttribute("aria-current", "true"); else row.removeAttribute("aria-current"); });
       root.querySelector(".settingspage")?.classList.add("is-open");
       root.querySelectorAll<HTMLElement>("[data-settings-model-extra]").forEach(element => { element.hidden = next !== "model"; });
+      if (next === "model") updateNoteStatus(root);
       if (next === "server" && target.closest(".notice")) root.querySelector<HTMLInputElement>('[name="serverUrl"]')?.focus({ preventScroll: true });
       documentScroller(root)?.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
       return;
@@ -7034,6 +7062,11 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       formDirty = false;
       await refresh({ forceApply: true });
       showActionSaveState({ kind: "success", message: "수동 수정을 해제하고 관계를 다시 계산하고 있어요." });
+      return;
+    }
+    if (action === "open-christmas-mail") {
+      openChristmasMail(state, client, data.chatId, data.personaEntity, !!data.health?.capabilities?.christmasMail,
+        label => confirmDashboard(`${label}\n같은 서버에 연결된 모든 기기에서 이 편지가 사라져요.`, false, {title:"편지를 지울까요?",confirm:"삭제",danger:true}));
       return;
     }
     if (action === "open-home-widgets") {
@@ -7810,10 +7843,12 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
         if (submitButton) submitButton.disabled = true;
         updateTopbar();
         await settingsSourceWork;
+        const submittedRevision = settingsRevision;
         const followUp = await persistSettingsForm(form);
         const voyageForm = root.querySelector<HTMLFormElement>("#voyage-form");
         const voyageKey = voyageForm ? String(new FormData(voyageForm).get("voyageApiKey") ?? "").trim() : "";
         const voyageSaved = !voyageKey || await saveVoyageKey(voyageForm!);
+        if (voyageSaved && form.isConnected && settingsRevision === submittedRevision) formDirty = false;
         addLog(state.logs, "info", "Settings persistence verified", "SETTINGS_SAVED");
         settingsSaving = false;
         const savedChat = state.current?.chatId, savedServer = state.settings.serverUrl;
@@ -8178,6 +8213,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     const input = event.target as HTMLInputElement;
     if (input.dataset.action === 'choose-small-review-source') { attention.handleViewAction(input.dataset.action, input); return; }
     if (input.closest("[data-memory-budget]")) syncMemoryBudgetControls(root);
+    if (input.name === "translationLoreNoteName") updateNoteStatus(root);
     if (input.closest("#settings-form")) {syncScopedSettingsControls(root);syncSourcePdfSettings(root);}
     if (setupActions.handleSearch(input)) return;
 
@@ -8294,7 +8330,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       return;
     }
     if (input.name === "homeWallpaper") {
-      document.documentElement.dataset.wallpaper = input.value;
+      homePhoto.color(input.value);
       return;
     }
     if (input.dataset.action === 'canonical-memory-check' && input instanceof HTMLInputElement) {
@@ -8330,6 +8366,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       render(); return;
     }
     if (dataActions.acknowledgeDelete(input)) return;
+    if (input.name === "translationUseLoreNote" || input.name === "translationProvider") updateNoteStatus(root);
     if (["translationProvider", "translationSlot", "translationServerProvider", "translationServerEndpoint", "translationServerCredentialSource"].includes(input.name)) {
       updateTranslationConnectionControls(root,input.name);
       if (input.name === "translationProvider") void loadGoogleSettingsRecords();
@@ -8432,6 +8469,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
   state.dashboardOpen = true;
   state.requestActivityRefresh?.();
   const themeReady = applyDashboardTheme(state.settings.dashboardTheme);
+  void homePhoto.load(isServerConfigured(state.settings));
   lastServerActivitySignature = serverActivitySignature();
   lastLiveDataSignature = dashboardLiveDataSignature(state.statusSummary, state.current);
   const toolRegistrationSignature = () => JSON.stringify([state.memoryToolRegistration?.status, state.memoryToolRegistration?.failures]);

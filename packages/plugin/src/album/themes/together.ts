@@ -4,6 +4,8 @@ import type { AlbumTheme } from "@rcm/shared";
 const voice = {
   book: { bottom: "22px", accent: "var(--accent)", h3: "600 15px/1.6 var(--sans)", rule: "1px solid var(--ink)", two: "400 21px/1.5 var(--display)", style: "italic", color: "var(--ink)",
     asof: "font:500 12.5px/1.4 var(--sans);color:var(--ink-3);letter-spacing:.04em;font-variant-numeric:tabular-nums" },
+  holiday: { bottom: "0", accent: "var(--hp-red)", h3: "900 19px/1.4 var(--sans)", rule: "var(--hp-border)", two: "800 18px/1.45 var(--sans)", style: "normal", color: "var(--ink)",
+    asof: "font:800 12px/1.3 var(--sans);background:var(--hp-yellow);border:2px solid var(--ink);padding:5px 8px;box-shadow:2px 2px var(--ink)" },
   program: { bottom: "30px", accent: "var(--c)", h3: "800 15px/1.4 var(--sans)", rule: "2px solid var(--ink)", two: "400 24px/1.35 var(--accent-serif)", style: "normal", color: "var(--ink)",
     asof: "font:700 12px/1 var(--sans);color:var(--paper);background:var(--c);padding:6px 9px;letter-spacing:.02em;font-variant-numeric:tabular-nums" },
   lp: { bottom: "26px", accent: "var(--label)", h3: "700 22px/1.3 var(--display)", rule: "3px solid var(--ink)", two: "500 19px/1.55 var(--sans)", style: "normal", color: "var(--ink)",

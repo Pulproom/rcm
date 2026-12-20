@@ -71,14 +71,16 @@ import { jobListPayloadSql, projectJobListPayload, manualRetryPayload, attachAux
 import { inspectDraftEvidence, rescueDraftDialogues, describeEvidenceReview, countBlockingExtractionAudits, evidenceReviewIsBlocking } from "./evidence-review.js";
 import { emptyPacketManifest, mergePacketManifests, type PacketManifest } from "./packet-manifest.js";
 import { queueSourceRecovery, retrieveSourceEvidence, renderSourceEvidence, sourceEvidenceAtomKey } from "./source-evidence.js";
-import { fitAutomaticCard, planAutomaticAtoms, selectCueAnchor, selectAutomaticPortfolio, AUTOMATIC_ROLE_SHARES, type AutomaticPortfolioCandidate, type AutomaticAtomPriority } from "./automatic-packet.js";
+import { fitAutomaticCard, planAutomaticAtoms, selectCueAnchor, selectAutomaticPortfolio, automaticRoleShares, type AutomaticPortfolioCandidate, type AutomaticAtomPriority } from "./automatic-packet.js";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createAlbumPhotoStore } from "./album-photos.js";
 import { createAlbumExportStore, registerAlbumExportReadRoute } from "./album-exports.js";
+import { registerChristmasMail } from "./christmas-mail.js";
 import { registerAlbumRoutes } from "./album-api.js";
+import { registerWallpaperRoutes } from "./wallpaper.js";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { methodOverride } from "hono/method-override";
@@ -369,6 +371,7 @@ export function createApp(dependencies: Dependencies): Hono {
       mcpCompactEvidence: true,
       mcpSelector:true,
       managedServerRestart: true,
+      christmasMail: true,
     });
     return context.json(health);
   });
@@ -389,6 +392,7 @@ export function createApp(dependencies: Dependencies): Hono {
     await next();
   });
   const albumPhotoStore = createAlbumPhotoStore(join(dirname(config.dbPath), "albums"));
+  registerWallpaperRoutes(app, config.dbPath + ".wallpaper");
   registerAlbumRoutes(app, { db, photoStore: albumPhotoStore, exportStore: albumExportStore });
   configureUpgradePhase2(db,chatId => embeddings.finishUpgradeIndex(chatId),()=>serverWorker.wake(),()=>embeddings.ready);
   // Reject early here; synchronous mutation tails also use withChatWrite after
@@ -430,6 +434,7 @@ export function createApp(dependencies: Dependencies): Hono {
     if (!['GET','HEAD','OPTIONS'].includes(context.req.method)) assertUpgradeJobWritable(db,context.req.param('id')!);
     await next();
   });
+  registerChristmasMail(app, db);
   const processingQuery = z.object({ offset:z.coerce.number().int().min(0).max(100_000).default(0),
     translationOffset:z.coerce.number().int().min(0).max(100_000).default(0),
     timezoneMinutes:z.coerce.number().int().min(-840).max(840).default(0) });
@@ -1501,7 +1506,8 @@ export function createApp(dependencies: Dependencies): Hono {
     const deferExtraction = parsed.deferExtraction || lineagePending || (!parsed.forceBackfill && languageState.ingestion_state !== "managed");
     const extractionSourceMode = lineage.status === "inherited" ? "ledger" : "current";
     const queued = !deferExtraction
-      ? enqueueExtractionJobs(db, parsed.chatId, parsed.profile, parsed.forceBackfill, parsed.includeUserMessages !== false, parsed.extractionGroupTurns ?? 6, extractionSourceMode, effectiveExtractionReview)
+      ? enqueueExtractionJobs(db, parsed.chatId, parsed.profile, parsed.forceBackfill, parsed.includeUserMessages !== false,
+          parsed.extractionGroupTurns ?? 6, extractionSourceMode, effectiveExtractionReview, undefined, undefined, parsed.historyCutRoomTurns)
       : 0;
     finishSyncPhase("extractionEnqueueMs");
     const projectionQueued = lineagePending ? 0 : flushRelationshipProjectionQueue(db, parsed.chatId);
@@ -1592,6 +1598,7 @@ export function createApp(dependencies: Dependencies): Hono {
     const narrationDiagnostics = parsed.narrationViewpoint && !narrationViewpoint ? ["viewpoint_unresolved" as const] : [];
     // Compatibility metadata for older plugins; these names are scene hints only.
     const perspectiveResolution = { perspectives: sceneCharacters, source: "ledger" as const, unresolved: false };
+    const { cutBridge, ...historyCoverage } = processedHistoryCoverage(db, parsed.chatId, parsed.historyCutBridges);
     const requestedPromptIds = [...new Set(parsed.promptSourceMessageIds ?? [])].slice(-512);
     const trustedPromptSourceMessageIds = requestedPromptIds.length === 0 ? [] : (db.prepare(`
       SELECT message_id FROM messages
@@ -1685,6 +1692,7 @@ export function createApp(dependencies: Dependencies): Hono {
         tokenBudget: Math.max(128, retrievalBudget),
         memoryOnlyInjection: parsed.memoryOnlyInjection,
         deferAutomaticBudget: true,
+        cutBridge,
         excludeAtomKeys:alwaysInject.manifest.atomKeys,
         automaticSupportMemoryIds: [...new Set([...(storyProbe.supportMemoryIds ?? []), ...stateCorpus.flatMap(state => state.current ? stateSources(state) : [])])],
         structuredBudgetScale: 1,
@@ -1853,6 +1861,7 @@ export function createApp(dependencies: Dependencies): Hono {
     const packetCharge = (value: string) => chargedPacketTokens(value, emissionPlan, pricing);
     const focusLeaderIdSet = new Set(focusLeaderIds);
     const continuityBridgeIdSet = new Set(continuityBridgeIds);
+    const continuityBoost = continuityBridgeIdSet.size ? cutBridge?.strength : undefined;
     const cueAnchorKeys = new Set<string>();
     const atomPolicy = { latestStoryTime, priorities: automaticAtomPriorities, focusIds: focusLeaderIdSet, continuityIds: continuityBridgeIdSet,
       roles: new Map(selectedRoles), associationSources: automaticAssociationSources, cueAnchorKeys };
@@ -1872,6 +1881,7 @@ export function createApp(dependencies: Dependencies): Hono {
     const selectPortfolio = (stateSourceGroups: readonly (readonly string[])[]) => {
       const stateLinkedDetailIds = new Set(renderState(selectedState).linkedDetailIds);
       const result = selectAutomaticPortfolio({ candidates: portfolioCandidates, metadata: portfolioMetadata, policy: atomPolicy,
+        continuityBoost,
         stateSourceGroups,
         storySupportIds: new Set(portfolioStory.supportMemoryIds ?? []), storySupportAtomIds: new Set(portfolioStory.supportItemIds ?? []), activeParticipants: activeTurnPerspectives,
         lastDelivered: automaticDeliveryHistory(db, parsed.chatId), completedTurn, hardTokenCeiling, allocation, longtermFloorActive: floorActive,
@@ -2061,7 +2071,7 @@ export function createApp(dependencies: Dependencies): Hono {
         .reduce((sum,item)=>sum+floorCardCost(item),0)),
     };
     if (!floorActive) Object.assign(floors.longterm,{inactive:"cadence"});
-    const assembly = { allocation, floors, chargedTokens, renderedTokens: estimateTokens(packet), names: { pairCount: sceneNames.pairCount, omittedCount: sceneNames.omittedCount }, stateInventory, stateSearch: { ...embeddings.stateIndex.status }, sectionTokens, sceneDelivery, stateKinds, ...processedHistoryCoverage(db, parsed.chatId), unusedTokens: Math.max(0, hardTokenCeiling - chargedTokens), unusedReason: chargedTokens < hardTokenCeiling * .8 ? "eligible_scene_or_whole_atom_limit" : undefined };
+    const assembly = { allocation, floors, chargedTokens, renderedTokens: estimateTokens(packet), names: { pairCount: sceneNames.pairCount, omittedCount: sceneNames.omittedCount }, stateInventory, stateSearch: { ...embeddings.stateIndex.status }, sectionTokens, sceneDelivery, stateKinds, ...historyCoverage, unusedTokens: Math.max(0, hardTokenCeiling - chargedTokens), unusedReason: chargedTokens < hardTokenCeiling * .8 ? "eligible_scene_or_whole_atom_limit" : undefined };
     const response = context.json({
       apiRevision: RCM_API_REVISION,
       serverInstanceId,
@@ -2178,7 +2188,7 @@ export function createApp(dependencies: Dependencies): Hono {
         memories: selectedItems.map(item => ({ memoryId: item.id, role: selectedRoles.get(item.id), reason: portfolio.reasons.get(item.id) })),
         classCounts: finalCandidateClassCounts,
         roleCounts: finalRoleCounts,
-        roleShares: AUTOMATIC_ROLE_SHARES,
+        roleShares: automaticRoleShares(continuityBoost),
         focusLeaderIds: focusLeaderIds.filter((id) => selectedItems.some((item) => item.id === id)),
         continuityBridgeIds: continuityBridgeIds.filter((id) => selectedItems.some((item) => item.id === id)),
       },

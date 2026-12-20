@@ -54,6 +54,59 @@ export function diagnosticReason(diagnostic?: SupportDiagnostic): string {
 }
 export const supportTime = (value: unknown) => integer(value, 0, 8_640_000_000_000_000);
 
+// One row per outgoing main request. Only the in-memory correlation uses a UUID.
+const replyTimes = [
+  "beforeRequestAt", "requestReadyAt", "afterRequestAt", "firstHostReplyAt", "idleTimeoutAt",
+  "outputListenerAt", "outputConfirmedAt", "slotStartedAt", "slotEndedAt",
+  "syncStartedAt", "syncPrepareAt", "syncEndedAt",
+] as const;
+export interface ReplyTiming extends Partial<Record<typeof replyTimes[number], number>> {
+  requestId: string;
+  sequence: number;
+  hasOutputListener: boolean;
+  cutPredicted: boolean;
+  plannedToolCount: number;
+  cut?: { anchorChanged: boolean; removedMessages: number; removedTokens: number };
+  slotResult?: "moved" | "unchanged" | "failed";
+  syncResult?: "done" | "skipped" | "deferred";
+}
+type ReplyHistory = { replyTimings?: ReplyTiming[] };
+const replyLimit = 12;
+export function recordReplyTiming(state: ReplyHistory, row: ReplyTiming) {
+  const history = state.replyTimings ??= [];
+  history.unshift(row);
+  if (history.length > replyLimit) history.length = replyLimit;
+}
+export function replyTiming(state: ReplyHistory, requestId?: string) {
+  return requestId ? state.replyTimings?.find(row => row.requestId === requestId) : undefined;
+}
+
+export function shareReplyTimings(state: ReplyHistory) {
+  const count = (n: unknown) => integer(n, 0, Number.MAX_SAFE_INTEGER);
+  return state.replyTimings?.slice(0, replyLimit).map(row => {
+    const times: Record<string, string> = {};
+    for (const key of replyTimes) {
+      const at = supportTime(row[key]);
+      if (at !== undefined) times[key] = new Date(at).toISOString();
+    }
+    const duration = (start?: number, end?: number) => {
+      const from = supportTime(start), to = supportTime(end);
+      return from !== undefined && to !== undefined ? count(to - from) : undefined;
+    };
+    return {
+      sequence: count(row.sequence), hasOutputListener: row.hasOutputListener === true,
+      cutPredicted: row.cutPredicted === true, plannedToolCount: count(row.plannedToolCount),
+      cut: row.cut && { anchorChanged: row.cut.anchorChanged === true,
+        removedMessages: count(row.cut.removedMessages), removedTokens: count(row.cut.removedTokens) },
+      ...times,
+      slotResult: pick(row.slotResult, ["moved", "unchanged", "failed"]),
+      slotMs: duration(row.slotStartedAt, row.slotEndedAt),
+      syncResult: pick(row.syncResult, ["done", "skipped", "deferred"]),
+      syncMs: duration(row.syncStartedAt, row.syncEndedAt),
+    };
+  }) ?? [];
+}
+
 /** Product-owned event codes only; never infer them from log prose. */
 const supportEventLabels = {
   "UNCLASSIFIED_LOG": "이벤트 코드가 없는 기록 · 원문 제외",

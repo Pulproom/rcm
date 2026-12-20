@@ -1,6 +1,6 @@
 import { observeMemoryClock, currentStatusClock } from "./status-clock.js";
 import { consumeIncidentFeed } from './toasts.js';
-import { supportFailure, type ReplayCheck } from "./support-diagnostics.js";
+import { recordReplyTiming, replyTiming, supportFailure, type ReplayCheck, type ReplyTiming } from "./support-diagnostics.js";
 import { loadPrepareFailures, recordPrepareFailure } from "./prepare-diagnostics.js";
 import { captureSetupRequest, discardSetupCapture, observeSetupAttention, completeSetupAttentionTurn } from "./setup-sources.js";
 declare const __RCM_DISTRIBUTION__: boolean;
@@ -10,7 +10,7 @@ import { cachedSourceReceipt, ServerClient, UpgradeBlockedError, type UpgradeLoc
 import { hasRecentPocketSlot, confirmPocketSlotSource, requestPocketSlot, hasUnroutedPocketSlot, maintainPocketSlot, missingPocketSlotReason, pocketSlotEnabled, resolvePocketSlot, stripDisabledPocketSlot } from "./pocket-memory-slot.js";
 import { sha256 } from "./sha256.js";
 import { MEMORY_MARKER, assertHostSelection, confirmCurrentChatScope, injectMemory, inspectMemoryPrompt, makePrepareRequest, protectedPromptSourceMessageIds, readContextMetadata, readCurrentChatScope, readCurrentContext, readHostSelection, readMessageSourceInputs, resolvedSetupProjection, sameMessageSourceInputs, stripRcmPromptContent, observeCurrentHostGeneration, messageRole } from "./context.js";
-import { cutHistory } from "./history-cut.js";
+import { cutHistory, expectsHistoryCut, planHistoryCut } from "./history-cut.js";
 import { resolveChatSetting, CACHE_KEY, HISTORY_CUT_KEY, addLog, isChatMemoryEnabled, loadSettings, loadStoredJson, saveSettings, saveStoredJson } from "./settings.js";
 import type { AutomaticInjectionTimings, ChatScopeTiming, CachedChatState, RuntimeState } from "./types.js";
 import { beginMainGeneration, clearMainGeneration, endMainGeneration, isInternalModelRequest, scheduleWorker } from "./worker.js";
@@ -67,6 +67,8 @@ export function clampPacket(text: string, budget: number): string {
   }
   return accepted.join("\n");
 }
+
+const packetCeiling = (budget: number) => Math.floor(budget * 115 / 100);
 
 /**
  * Whole-request token limit: the user's value, never above Risu's input limit.
@@ -145,7 +147,7 @@ function traceAutomaticInjection(state: RuntimeState, client: ServerClient, late
     searchRequestId: injection.prepareRequestId,
     requestedBudget: injection.requestedBudget,
     targetBudget: injection.requestedBudget,
-    hardTokenCeiling: Math.floor(injection.requestedBudget * 115 / 100),
+    hardTokenCeiling: packetCeiling(injection.requestedBudget),
     preparedTokens: injection.preparedTokens,
     injectedTokens: injection.injectedTokens,
     removedTokens: injection.removedTokens,
@@ -298,7 +300,7 @@ function reuseExistingContext(state: RuntimeState, client: ServerClient, message
     referenceTurnKey: automatic?.referenceTurnKey, promptSourceMessageIds: automatic?.promptSourceMessageIds,
     mcpRequestTimeoutMs: automatic?.response.mcpRequestTimeoutMs,
     latestMessageId: automatic?.latestMessageId ?? state.current?.snapshot?.at(-1)?.id,
-    startedAt: Date.now(), packet: injected.packet,
+    startedAt: Date.now(), packet: injected.packet, embeddedGuidance: injected.embeddedGuidance,
   };
   state.activeModelRequest.plannedTools = currentTurnMemoryToolNames(state, chatId);
   state.lastInjection = {
@@ -331,6 +333,8 @@ function reuseExistingContext(state: RuntimeState, client: ServerClient, message
 
 async function syncCommittedOutput(state: RuntimeState, client: ServerClient, chatId: string, requestId: string | undefined): Promise<void> {
   if (state.unloaded) return;
+  const timing = replyTiming(state, requestId);
+  if (timing) timing.syncStartedAt = Date.now();
   let completed = false;
   try {
     const context = await readCurrentContext(state, { backgroundStatusClock: true });
@@ -341,14 +345,31 @@ async function syncCommittedOutput(state: RuntimeState, client: ServerClient, ch
     }
     state.current = context;
     completed = true;
+    const hint = state.historyCutHint;
+    if (state.settings.historyCutEnabled && hint?.chatId === chatId && hint.requestId === requestId
+      && expectsHistoryCut(hint.forecast, context, hint.beforeId)) {
+      hint.replyId = context.snapshot.at(-1)?.id;
+      state.refreshStatusWidget?.();
+    }
     void syncQuizEnabled(state, client).catch(() => undefined);
     const statusRevision = state.statusSummaryRevision ?? 0;
-    const response = await client.prepare(makePrepareRequest(context, 0, { deferExtraction: false }), 5_000);
+    // The latest reply is still pending until the next user message commits it.
+    const request = makePrepareRequest(context, 0, { deferExtraction: false });
+    const room = state.lastInjection?.chatId === chatId ? state.lastInjection.historyCut?.roomTurns : undefined;
+    if (state.settings.historyCutEnabled && room !== undefined) request.historyCutRoomTurns = room;
+    if (timing) timing.syncPrepareAt = Date.now();
+    const response = await client.prepare(request, 5_000);
     observeMemoryClock(state, chatId, response.memoryClock);
     if ((state.statusSummaryRevision ?? 0) === statusRevision) observeSetupAttention(state, chatId, response.initialCalibration?.status, response.lineage);
+    if (timing) timing.syncResult = "done";
   } catch (error) {
+    if (timing) timing.syncResult = "deferred";
     addLog(state.logs, "warn", `Post-response memory sync deferred: [오류 원문 제외]`, "OUTPUT_SYNC_DEFERRED");
   } finally {
+    if (timing) {
+      timing.syncEndedAt = Date.now();
+      timing.syncResult ??= "skipped";
+    }
     if (completed) completeSetupAttentionTurn(state, chatId, requestId);
     state.requestActivityRefresh?.();
     scheduleWorker(state, client);
@@ -420,6 +441,14 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
       if (isInternalModelRequest(state, messages)) return messages;
       if (btw?.ownsRequest(messages)) return messages;
       const originalPrompt = messages;
+      const beforeRequestAt = Date.now();
+      const predictedChat = state.historyCutHint?.replyId ? state.historyCutHint.chatId : undefined;
+      let cut: ReplyTiming["cut"];
+      if (state.historyCutHint) {
+        const shown = state.historyCutHint.replyId;
+        state.historyCutHint = undefined;
+        if (shown) state.refreshStatusWidget?.();
+      }
 
       state.mainRequest?.cancel();
       if (state.postResponseTimer) { clearTimeout(state.postResponseTimer); state.postResponseTimer = undefined; }
@@ -739,6 +768,12 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
         let completeInjectionTiming!: () => void;
         const injectionTimingReady = new Promise<void>(resolve => { completeInjectionTiming = resolve; });
         try {
+        const historyCutTokens = state.settings.historyCutEnabled ? await historyCutThreshold(state).catch(() => 0) : undefined;
+        const historyWindow = historyCutTokens === undefined ? undefined : {
+          anchorId: state.historyCutAnchors?.[context.chatId],
+          messageVisibility: context.messageVisibility,
+          thresholdTokens: historyCutTokens,
+        };
         // Also refresh in-memory sources on zero-budget and cached-packet turns.
         if (knownRetryChatId !== currentChatId) {
           const projectionStartedAt = performance.now();
@@ -775,11 +810,16 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
         };
         let prepareOutcome: NonNullable<RuntimeState["lastInjection"]>["prepareOutcome"] = "skipped";
         let prepareError: string | undefined;
-        const promptSourceMessageIds = protectedPromptSourceMessageIds(messages, sourceProtectionTurns);
+        const previousPacket = state.lastInjection?.chatId === context.chatId ? state.lastInjection.injectedTokens : 0;
+        const planCut = (budget: number) => historyWindow?.thresholdTokens
+          ? planHistoryCut({ ...historyWindow, messages }, packetCeiling(budget), previousPacket) : undefined;
+        let cutPlan = planCut(autoBudget);
+        let promptSourceMessageIds = protectedPromptSourceMessageIds(cutPlan?.messages ?? messages, sourceProtectionTurns);
         if (autoBudget > 0 || catchUpPending || needsSetupCapture || repairSources) {
           const reusable = !state.settings.memoryToolsEnabled && !catchUpPending && !needsSetupCapture && !repairSources && verifiedRetry?.turnKey === turnKey
             && verifiedRetry.narrationViewpoint === context.narrationViewpoint
             && verifiedRetry.requestedBudget === autoBudget
+            && JSON.stringify(verifiedRetry.historyCutBridges) === JSON.stringify(cutPlan?.bridges)
             && verifiedRetry.promptSourceMessageIds.length === promptSourceMessageIds.length
             && verifiedRetry.promptSourceMessageIds.every((id, index) => id === promptSourceMessageIds[index]);
           if (reusable) {
@@ -811,6 +851,8 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
                 },
                 memoryBudgetPreset: selectedMemoryBudget,
               });
+              if (cutPlan?.roomTurns !== undefined) prepareRequest.historyCutRoomTurns = cutPlan.roomTurns;
+              if (cutPlan?.bridges) prepareRequest.historyCutBridges = cutPlan.bridges;
               injectionTimings.prepareRequestBuildMs += performance.now() - buildStartedAt;
               prepareClientTimings.setupMs = performance.now() - setupStartedAt;
               choice = prepareChoice(state, generationId, context.chatId, requestEpoch, controller.signal);
@@ -871,6 +913,10 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
                   };
                 } else if (requestChanged) {
                   effectiveAutoBudget = inheritedBudget;
+                  if (cutPlan) {
+                    cutPlan = planCut(inheritedBudget);
+                    promptSourceMessageIds = protectedPromptSourceMessageIds(cutPlan?.messages ?? messages, sourceProtectionTurns);
+                  }
                   prepareRequestId = crypto.randomUUID();
                   const retryStartedAt = Date.now();
                   const retryBuildStartedAt = performance.now();
@@ -887,6 +933,8 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
                     },
                     memoryBudgetPreset: inheritedBudget,
                   });
+                  if (cutPlan?.roomTurns !== undefined) retryRequest.historyCutRoomTurns = cutPlan.roomTurns;
+                  if (cutPlan?.bridges) retryRequest.historyCutBridges = cutPlan.bridges;
                   injectionTimings.prepareRequestBuildMs += performance.now() - retryBuildStartedAt;
                   await assertCurrentRequest("before_prepare");
                   const retryRequestStartedAt = performance.now();
@@ -948,8 +996,6 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
             : undefined;
           await syncMemoryTools();
         }
-        // Read before the final ownership check: the publish section below stays synchronous.
-        const historyCutTokens = state.settings.historyCutEnabled ? await historyCutThreshold(state).catch(() => 0) : undefined;
         await assertCurrentRequest("before_apply");
         // Recheck synchronous ownership in this continuation before publishing
         // anything. A newer request can cancel while the host RPC settles.
@@ -960,21 +1006,20 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
         if (evidenceAvailable || packet.includes("<not_yet>")) packet = withMemoryGuidance(packet);
         else packet = fallback ? "" : sharedPastPacket;
         const packetStartedAt = performance.now();
-        const injected = injectMemory(messages, packet, effectiveAutoBudget, Math.floor(effectiveAutoBudget * 115 / 100));
+        const injected = injectMemory(messages, packet, effectiveAutoBudget, packetCeiling(effectiveAutoBudget));
         packetApplyMs = performance.now() - packetStartedAt;
         injectionTimings.packetApplyMs = packetApplyMs;
         // Keep the chat prefix stable across turns so provider prompt caches keep hitting.
-        const historyCut = historyCutTokens === undefined ? undefined : cutHistory({
+        const historyCut = historyWindow && cutHistory({
+          ...historyWindow,
           messages: injected.messages,
-          anchorId: state.historyCutAnchors?.[context.chatId],
-          messageVisibility: context.messageVisibility,
-          thresholdTokens: historyCutTokens,
+          preview: state.settings.statusWidgetVisible === false ? undefined : { snapshot: context.snapshot, injectedTokens: injected.injectedTokens },
           processedThroughId: response?.assembly?.processedThroughMessageId ?? undefined,
-          protectedTurns: sourceProtectionTurns,
         });
         if (historyCut) {
           injected.messages = historyCut.messages;
           injected.removedTokens = historyCut.removedTokens;
+          cut = { anchorChanged: historyCut.moved, removedMessages: historyCut.removedMessages, removedTokens: historyCut.removedTokens };
         }
         const manifest = injected.omitted
           ? emptyInjectionManifest("empty")
@@ -1016,6 +1061,7 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
             upcomingOccasions: context.upcomingOccasions ?? true,
             pairProgress: context.pairProgress ?? false,
             requestedBudget: effectiveAutoBudget, promptSourceMessageIds,
+            historyCutBridges: cutPlan?.bridges,
             latestMessageId: context.snapshot.at(-1)?.id,
             response: { ...response, packet: preparedPacket },
           };
@@ -1025,10 +1071,10 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
           chatId: context.chatId,
           packet: blocked ? "" : injected.packet,
           requestedBudget: effectiveAutoBudget,
-          preparedTokens: packet ? estimateTokens(packet) : 0,
+          preparedTokens: injected.embeddedGuidance ? injected.injectedTokens : packet ? estimateTokens(packet) : 0,
           injectedTokens: blocked ? 0 : injected.injectedTokens,
           removedTokens: injected.removedTokens,
-          historyCut: historyCut && { thresholdTokens: historyCutTokens ?? 0, estimatedTokens: historyCut.estimatedTokens, removedMessages: historyCut.removedMessages, moved: historyCut.moved },
+          historyCut: historyCut && { thresholdTokens: historyCutTokens ?? 0, estimatedTokens: historyCut.estimatedTokens, removedMessages: historyCut.removedMessages, moved: historyCut.moved, roomTurns: historyCut.roomTurns },
           reused,
           prepareElapsedMs,
           prepareRequestId,
@@ -1093,10 +1139,13 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
           if (state.automaticTurnPacket?.chatId === context.chatId) state.automaticTurnPacket = undefined;
           throw new MemoryInjectionBlockedError(injected.omissionReason ?? response?.omissionReason ?? "memory omitted");
         }
+        if (historyCut?.forecast) state.historyCutHint = {
+          chatId: context.chatId, requestId: generationId, beforeId: context.snapshot.at(-1)?.id, forecast: historyCut.forecast,
+        };
         state.activeModelRequest = {
           chatId: context.chatId, characterId: context.characterId, requestId: generationId, turnKey, referenceTurnKey,
           latestMessageId: context.snapshot.at(-1)?.id, promptSourceMessageIds, mcpRequestTimeoutMs: response?.mcpRequestTimeoutMs,
-          startedAt: Date.now(), packet: injected.packet,
+          startedAt: Date.now(), packet: injected.packet, embeddedGuidance: injected.embeddedGuidance,
         };
         state.activeModelRequest.plannedTools = sentWithoutMemory ? [] : currentTurnMemoryToolNames(state, context.chatId);
         observeSetupAttention(state, context.chatId, response?.initialCalibration?.status, response?.lineage);
@@ -1146,7 +1195,17 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
       };
       try {
         const prompt = await Promise.race([execute(), cancelled]);
-        if (state.mainRequest === request && !request.signal.aborted) btw?.record(generationId, request.signal);
+        if (state.mainRequest === request && !request.signal.aborted) {
+          btw?.record(generationId, request.signal);
+          // Only execute() can populate this after the reset above. Record actual
+          // outgoing cuts, never the larger provisional cut from prepare.
+          const active = state.activeModelRequest as RuntimeState["activeModelRequest"];
+          if (active?.requestId === generationId) recordReplyTiming(state, {
+            requestId: generationId, sequence: requestEpoch, beforeRequestAt, requestReadyAt: Date.now(),
+            hasOutputListener: hasCommittedOutputListener, plannedToolCount: active.plannedTools?.length ?? 0,
+            cutPredicted: predictedChat === active.chatId, cut,
+          });
+        }
         return prompt;
       }
       catch (error) { endMainGeneration(state, generationId); throw error; }
@@ -1158,6 +1217,8 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
       // chat output listener identifies RP replies while a BTW request is open.
       if (type === "model" && btw?.hasModelRequest()) return content;
       if (type === "model" && !state.mainRequest?.preparing) {
+        const timing = replyTiming(state, state.activeModelRequest?.requestId);
+        if (timing) timing.afterRequestAt ??= Date.now();
         // Provider Manager marks a standard unregister as missing. Restore the
         // full discovery definition only after the request has finished; the
         // next beforeRequest will narrow it again before model tool selection.
@@ -1202,11 +1263,26 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
         if (state.unloaded) return;
         const chatId = String(chat?.id ?? "");
         const characterId = String(char?.chaId ?? char?.id ?? characterIndex);
-        const maintenance = chatId && chat.message?.[messageIndex] && pocketSlotEnabled(chat) && !hasRecentPocketSlot(chat)
-          && isChatMemoryEnabled(state.settings, chatId, characterId)
-          ? maintainPocketSlot(characterIndex, chatIndex, chatId, () => !state.unloaded && !state.mainRequest?.preparing && isChatMemoryEnabled(state.settings, chatId, characterId))
-            .then(() => {}, () => addLog(state.logs, "warn", "PocketRisu memory slot maintenance failed"))
-          : undefined;
+        // An output may arrive after the idle timer released the worker.
+        // Observations never authorize sync or change the existing host checks.
+        const observedId = state.pendingOutputSyncChatId === chatId ? state.pendingOutputSyncRequestId
+          : state.activeModelRequest?.chatId === chatId ? state.activeModelRequest.requestId : undefined;
+        const timing = replyTiming(state, observedId);
+        const listenerAt = Date.now();
+        if (timing) timing.outputListenerAt ??= listenerAt;
+        let maintenance: Promise<void> | undefined;
+        if (chatId && chat.message?.[messageIndex] && pocketSlotEnabled(chat) && !hasRecentPocketSlot(chat)
+          && isChatMemoryEnabled(state.settings, chatId, characterId)) {
+          if (timing) timing.slotStartedAt = Date.now();
+          const finishSlot = (result: ReplyTiming["slotResult"]) => {
+            if (timing) { timing.slotEndedAt = Date.now(); timing.slotResult = result; }
+          };
+          maintenance = maintainPocketSlot(characterIndex, chatIndex, chatId, () => !state.unloaded && !state.mainRequest?.preparing && isChatMemoryEnabled(state.settings, chatId, characterId))
+            .then(moved => finishSlot(moved ? "moved" : "unchanged"), () => {
+              finishSlot("failed");
+              addLog(state.logs, "warn", "PocketRisu memory slot maintenance failed");
+            });
+        }
         if (!chatId || (state.pendingOutputSyncChatId !== chatId && state.mainGeneration?.chatId !== chatId)) return maintenance;
         const generation = state.mainGeneration;
         if (generation && state.mainRequest?.id === generation.id && state.mainRequest.preparing) return maintenance;
@@ -1235,6 +1311,10 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
             if ((!outputId && !outputGeneration) || outputId !== currentId || outputGeneration !== currentGeneration) return;
           }
           // Streaming hosts may emit only committed-output, without afterRequest.
+          if (timing && timing.requestId === requestId) {
+            timing.outputListenerAt = listenerAt;
+            timing.outputConfirmedAt = Date.now();
+          }
           const activeRequest = state.activeModelRequest;
           if (activeRequest?.chatId === chatId && (!activeRequest.requestId || activeRequest.requestId === requestId)) {
             btw?.commit(requestId, chatId, output, activeRequest.packet);

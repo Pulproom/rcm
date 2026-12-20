@@ -19,7 +19,7 @@ type Api = ReturnType<typeof albumClient>;
 export type AlbumImageHost = PersonImageHost & Pick<RisuPluginApi, "readInlay">;
 interface FieldTarget { blockId: string; itemId: string; key: string; document: boolean; personEnd?: string }
 import { ALBUM_FIELD_LABELS as labels } from "./album-labels.js";
-const themeNames = { book: "한 권의 책", program: "프로그램북", lp: "가요 LP", film: "갱지" };
+const themeNames = { book: "한 권의 책", program: "프로그램북", lp: "가요 LP", film: "갱지", holiday: "홀리데이 팝" };
 const button = (action: string, text: string, extra = "") => `<button type="button" data-edit-action="${action}" ${extra}>${text}</button>`;
 const svg = (path: string) => `<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">${path}</svg>`;
 const undoIcon = svg('<path d="m8 4-5 5 5 5M3 9h10a7 7 0 0 1 0 14"/>');

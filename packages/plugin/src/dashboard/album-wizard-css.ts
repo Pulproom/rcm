@@ -97,7 +97,7 @@ export const ALBUM_WIZARD_CSS = ALBUM_SCENE_PICKER_CSS + String.raw`
 .album-wizard .per small { flex-basis: 100%; font-size: 12.5px; color: var(--ink-3); }
 .album-wizard .per .reset { margin-left: auto; font-size: 13px; color: var(--accent); background: none; border: 0; cursor: pointer; font-family: inherit; padding: 6px 0; }
 .album-wizard[data-skin="phone"] .per .reset { color: var(--accent-text); }
-.album-wizard .themes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.album-wizard .themes { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; }
 .album-wizard .th { appearance: none; border: 0; background: none; padding: 0; text-align: left; font: inherit; color: inherit; cursor: pointer; display: grid; gap: 10px; }
 .album-wizard .th .mcw { position: relative; aspect-ratio: 4/5; border-radius: 4px; overflow: hidden; outline: 1px solid var(--rule); outline-offset: 0; transition: outline-color .15s, transform .2s cubic-bezier(.2,.8,.2,1); box-shadow: 0 12px 28px -18px rgba(0,0,0,.6); }
 .album-wizard .th:hover .mcw { transform: translateY(-2px); }

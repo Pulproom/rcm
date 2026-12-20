@@ -12,7 +12,7 @@ import { parseExtractionAuditResponse } from "@rcm/shared";
 import { sha256 } from './sha256.js';
 import { operationLabel, providerFailureMetadata, auxiliaryUsageMetadata, sanitizeDiagnosticText, assertProviderOutputAllowed } from "@rcm/shared";
 import { auxiliaryInputBudgetMessage, auxiliaryRepairTooLargeError, withAuxiliaryStoryFraming } from "@rcm/shared";
-import { supportFailure } from "./support-diagnostics.js";
+import { replyTiming, supportFailure } from "./support-diagnostics.js";
 import { isPermanentProviderError, isProviderAuthenticationError, isProviderContextLimitError, projectRisuAuxiliaryCallDiagnostic, RISU_AUXILIARY_AUTH_FAILURE_MESSAGE, type RisuAuxiliaryCallDiagnostic } from "@rcm/shared";
 import { consumeAuxiliaryRepair } from "@rcm/shared";
 import { parseReconciliationResult, mergeStateExtraction, type SourceUnit } from "@rcm/shared";
@@ -335,7 +335,7 @@ export function clearMainGeneration(state: RuntimeState): void {
 }
 
 export function mainGenerationOpen(state: RuntimeState): boolean {
-  if (state.mainGeneration && state.mainGeneration.expiresAt <= Date.now()) endMainGeneration(state, state.mainGeneration.id);
+  if (state.mainGeneration && state.mainGeneration.expiresAt <= Date.now()) endMainGeneration(state, state.mainGeneration.id, "idle");
   return Boolean(state.mainGeneration);
 }
 
@@ -357,7 +357,7 @@ function armMainGeneration(state: RuntimeState, id: string): void {
   state.mainGenerationTimer = setTimeout(() => {
     if (state.mainGeneration?.id !== id) return;
     addLog(state.logs, "warn", "No main generation activity was observed for 3 minutes; auxiliary scheduling resumed", "MAIN_GENERATION_IDLE_TIMEOUT");
-    endMainGeneration(state, id);
+    endMainGeneration(state, id, "idle");
   }, MAIN_GENERATION_TIMEOUT_MS);
 }
 
@@ -406,6 +406,10 @@ function observeMainGeneration(state: RuntimeState, id: string, chatId: string |
     generation.sources = new Map(messages.map((message: any) => [message.id, { role: message.role, generationId: message.generationId, visibility: message.visibility,
       hash: sourceHashes.get(message.id) }]));
   }
+  if (!preparing && generation.outputId && latest?.id === generation.outputId && latest.chars > 0) {
+    const timing = replyTiming(state, id);
+    if (timing) timing.firstHostReplyAt ??= Date.now();
+  }
   if ((generation.streamingSeen && chat.isStreaming === false) || (generation.outputId && chat.isStreaming === false)) {
     endMainGeneration(state, id); return;
   }
@@ -414,8 +418,12 @@ function observeMainGeneration(state: RuntimeState, id: string, chatId: string |
   if (signature !== generation.activitySignature) { generation.activitySignature = signature; armMainGeneration(state, id); }
 }
 
-export function endMainGeneration(state: RuntimeState, id: string | undefined, reason: "completed" | "invalidated" = "completed"): void {
+export function endMainGeneration(state: RuntimeState, id: string | undefined, reason: "completed" | "invalidated" | "idle" = "completed"): void {
   if (!id || state.mainGeneration?.id !== id) return;
+  if (reason === "idle") {
+    const timing = replyTiming(state, id);
+    if (timing) timing.idleTimeoutAt = Date.now();
+  }
   if (reason === "invalidated" && state.mainRequest?.id === id) {
     state.mainRequest.cancel();
     state.modelRequestEpoch = (state.modelRequestEpoch ?? 0) + 1;

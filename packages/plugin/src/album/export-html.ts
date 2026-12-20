@@ -31,7 +31,7 @@ const fonts: Record<string, string> = {
 function exportFonts(css: string, theme: string): { css: string; links: string } {
   const faces = css.match(/@font-face\s*\{[^}]*\}/g) ?? [];
   css = css.replace(/@font-face\s*\{[^}]*\}/g, "");
-  // Shared theme additions contain selectors for all four books. Keep only this book.
+  // Shared theme additions contain selectors for all album themes. Keep only this book.
   css = css.replace(/([^{}]+)\{([^{}]*)\}/g, (rule, selector: string) => {
     const themes = [...selector.matchAll(/alb-theme--([a-z]+)/g)].map(m => m[1]);
     return themes.length && !themes.includes(theme) ? "" : rule;

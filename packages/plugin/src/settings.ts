@@ -59,6 +59,9 @@ export const defaults: PluginSettings = {
   translationServerMaxOutput: 16000,
   translationTemperature: 0.3,
   translationThinking: "default",
+  translationUseCardNote: false,
+  translationUseLoreNote: false,
+  translationLoreNoteName: "",
   translationBackground: false,
   translationDisplay: "ko",
   autoTranslate: true,
@@ -219,6 +222,9 @@ export async function loadSettings(): Promise<PluginSettings> {
     translationServerMaxOutput: stored?.translationServerMaxOutput ?? defaults.translationServerMaxOutput,
     translationTemperature: stored?.translationTemperature ?? defaults.translationTemperature,
     translationThinking: stored?.translationThinking ?? defaults.translationThinking,
+    translationUseCardNote: stored?.translationUseCardNote === true,
+    translationUseLoreNote: stored?.translationUseLoreNote === true,
+    translationLoreNoteName: typeof stored?.translationLoreNoteName === "string" ? stored.translationLoreNoteName.trim() : "",
     translationBackground: stored?.translationBackground === true,
     translationDisplay,
     autoTranslate: translationDisplay === "ko",
@@ -276,7 +282,7 @@ function sameSettings(left: PluginSettings | undefined, right: PluginSettings): 
     && left.postExtractionReview === right.postExtractionReview
     && left.staticModel === right.staticModel
     && left.translationProvider === right.translationProvider
-    && ["translationSlot", "translationModel", "translationMaxOutput", "translationServerModel", "translationServerMaxOutput", "translationTemperature", "translationThinking", "translationBackground"].every(key => left[key as keyof PluginSettings] === right[key as keyof PluginSettings])
+    && ["translationSlot", "translationModel", "translationMaxOutput", "translationServerModel", "translationServerMaxOutput", "translationTemperature", "translationThinking", "translationUseCardNote", "translationUseLoreNote", "translationLoreNoteName", "translationBackground"].every(key => left[key as keyof PluginSettings] === right[key as keyof PluginSettings])
     && left.translationDisplay === right.translationDisplay
     && left.autoTranslate === right.autoTranslate
     && left.dashboardTheme === right.dashboardTheme

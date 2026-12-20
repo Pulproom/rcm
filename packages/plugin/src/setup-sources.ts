@@ -6,6 +6,7 @@ import type { RuntimeState } from "./types.js";
 export interface SetupSource {
   id: string;
   name: string;
+  loreTitle?: string;
   group: string;
   folder?: string;
   folderKey?: string;
@@ -141,6 +142,7 @@ export function setupLoreSources(entries: Lore[], characterCount: number, chatCo
     ? [[`${groupAt(index)}:${entry.key}`, entry.comment || entry.name || "폴더"] as const] : []));
   return entries.flatMap((entry, index) => entry.mode === "folder" ? [] : [{
     id: `lore-${index}`, name: entry.comment || entry.name || entry.key || "이름 없는 항목", group: groupAt(index),
+    loreTitle: (entry.comment || entry.name || "").trim(),
     folderKey: entry.folder,
     folder: entry.folder ? folders.get(`${groupAt(index)}:${entry.folder}`) : undefined,
     keys: [entry.key, entry.secondkey].filter(Boolean).join(", "), kind: "lore" as const,
@@ -148,6 +150,31 @@ export function setupLoreSources(entries: Lore[], characterCount: number, chatCo
     cbs: (entry.content ?? "").includes("{{"), defaultSelected: false,
   }]);
 }
+/** Match titles only. Activation keys, folders and ambiguous titles are never auto-selected. */
+export function translatorLore(items: SetupSource[], name: string): SetupSource | "duplicate" | undefined {
+  const title = name.trim();
+  if (!title) return;
+  const matches = items.filter(item => item.loreTitle === title);
+  return matches.length > 1 ? "duplicate" : matches[0];
+}
+
+export async function readTranslatorLore(name: string, host?: {character: any; chat: any}) {
+  if (!name.trim()) return;
+  const entries = risuai.getCurrentLorebookEntries && risuai.parseRisuChat
+    ? await risuai.getCurrentLorebookEntries()
+    : localEntries(host ?? await readSetupHost());
+  return translatorLore(setupLoreSources(entries,0,0),name);
+}
+
+function localEntries(host: {character: any; chat: any}) {
+  return [...(host.character?.globalLore ?? []), ...(host.chat?.localLore ?? [])];
+}
+
+export async function parseSetupText(raw: string) {
+  return raw && risuai.parseRisuChat
+    ? risuai.parseRisuChat(raw, { processRegex: false, runVar: false, rmVar: true }) : raw;
+}
+
 export function setupGroups(items: SetupSource[]): Array<{ key: string; group: string; folder?: string; items: SetupSource[] }> {
   const groups = new Map<string, { key: string; group: string; folder?: string; items: SetupSource[] }>();
   for (const item of items) {
@@ -177,7 +204,7 @@ export async function readSetupHost(): Promise<{ character: any; chat: any; chat
 async function readSetupSources(chatId: string, unparsed: boolean): Promise<SetupSource[]> {
   const host = await readSetupHost();
   if (host.chatId !== chatId) throw new Error("setup chat changed");
-  const [entries, database] = await Promise.all([unparsed ? Promise.resolve([...(host.character?.globalLore ?? []), ...(host.chat?.localLore ?? [])]) : risuai.getCurrentLorebookEntries!(), risuai.getDatabase(["personas", "selectedPersona"])]);
+  const [entries, database] = await Promise.all([unparsed ? localEntries(host) : risuai.getCurrentLorebookEntries!(), risuai.getDatabase(["personas", "selectedPersona"])]);
   const personas = Array.isArray(database?.personas) ? database.personas : [];
   const persona = personas.find((item: any) => item.id === host.chat.bindedPersona)
     ?? (typeof database?.selectedPersona === "number" ? personas[database.selectedPersona] : personas.find((item: any) => item.id === database?.selectedPersona));
@@ -193,8 +220,7 @@ async function readSetupSources(chatId: string, unparsed: boolean): Promise<Setu
   // Parsing every candidate is necessary for capture matching; none are run through editprocess or variable writes.
   // Each host call is a bridge round trip; run them together so a large lorebook opens in one round trip.
   await Promise.all(items.map(async item => {
-    item.parsed = item.raw && !unparsed && risuai.parseRisuChat
-      ? await risuai.parseRisuChat(item.raw, { processRegex: false, runVar: false, rmVar: true }) : item.raw;
+    item.parsed = unparsed ? item.raw : await parseSetupText(item.raw);
   }));
   if ((await readSetupHost()).chatId !== chatId) throw new Error("setup chat changed");
   return items;

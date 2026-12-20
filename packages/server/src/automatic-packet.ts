@@ -9,6 +9,16 @@ import type { RetrievalSelectionRole } from "./retrieval.js";
 
 export const AUTOMATIC_ROLE_SHARES = { scene: .62, continuity: .15, association: .13, longterm: .10 } as const;
 
+export function automaticRoleShares(boost = 0) {
+  const weight = Math.max(0, Math.min(1, boost));
+  return {
+    scene: AUTOMATIC_ROLE_SHARES.scene - .12 * weight,
+    continuity: AUTOMATIC_ROLE_SHARES.continuity + .15 * weight,
+    association: AUTOMATIC_ROLE_SHARES.association - .03 * weight,
+    longterm: AUTOMATIC_ROLE_SHARES.longterm,
+  };
+}
+
 /** Retain the released <=12k independent retrieval count caps. Above it, grow capacity without
  * changing eligibility, access, role shares or the final 115% ceiling.
  * Deferred portfolios already admit all eligible atoms and use token shares;
@@ -70,6 +80,7 @@ export function selectAutomaticPortfolio(options: {
   activeParticipants: string[];
   lastDelivered: ReadonlyMap<string, number>;
   completedTurn: number;
+  continuityBoost?: number;
   longtermFloorActive?: boolean;
   hardTokenCeiling: number;
   allocation?: ReturnType<typeof automaticPacketBudget>;
@@ -79,6 +90,7 @@ export function selectAutomaticPortfolio(options: {
 }): { items: MemoryContextItem[]; roles: Map<string, RetrievalSelectionRole>; reasons: Map<string, AutomaticRoleReason>;
   floors: { dialogue: ReturnType<typeof packetFloorUsage>; longterm: ReturnType<typeof packetFloorUsage> } } {
   const { candidates, metadata, policy, renderTokens } = options;
+  const shares = automaticRoleShares(options.continuityBoost);
   const items: MemoryContextItem[] = [];
   const roles = new Map<string, RetrievalSelectionRole>();
   const reasons = new Map<string, AutomaticRoleReason>();
@@ -204,7 +216,8 @@ export function selectAutomaticPortfolio(options: {
     const dialogues = (role === "association" ? meta.typedDetailIds.length ? [] : item.keyDialogues.filter(dialogue =>
       [dialogue.messageId, ...dialogue.evidence.map(evidence => evidence.messageId)].some(id => sources.has(id))) : item.keyDialogues)
       .filter(dialogue => !storyOnly || !options.storySupportAtomIds.has(`dialogue:${dialogue.id}`));
-    const selectedDetails = details.slice(0, role === "continuity" ? dialogues.length ? 2 : 3 : dialogues.length ? 1 : 2);
+    const extra = role === "continuity" && policy.continuityIds.has(item.id) && (options.continuityBoost ?? 0) >= .5 ? 1 : 0;
+    const selectedDetails = details.slice(0, (role === "continuity" ? 3 : 2) - Number(dialogues.length > 0) + extra);
     return { ...item, evidence: [],
       details: isFoldedMemory(item) ? selectedDetails : item.details.filter(detail => selectedDetails.includes(detail) || bundleIds.has(detail.id)), keyDialogues: emitsMemoryPlot(item) ? [] : rankedDialogues(item,dialogues,selectedDetails).slice(0, selectedDetails.length ? 1 : 2) };
   };
@@ -235,10 +248,10 @@ export function selectAutomaticPortfolio(options: {
   const longtermMinimum=longtermAnchor?.cost ?? 0;
   const longtermReserved = Math.min(Math.max(activeLongtermFloor,
     longtermMinimum), remainingMemoryBudget,remainingPacketBudget);
-  const budgets = { scene: protectedCost+remainingMemoryBudget * AUTOMATIC_ROLE_SHARES.scene,
-    continuity: remainingMemoryBudget * AUTOMATIC_ROLE_SHARES.continuity,
-    association: remainingMemoryBudget * AUTOMATIC_ROLE_SHARES.association,
-    longterm: Math.max(longtermReserved, remainingMemoryBudget * AUTOMATIC_ROLE_SHARES.longterm) };
+  const budgets = { scene: protectedCost+remainingMemoryBudget * shares.scene,
+    continuity: remainingMemoryBudget * shares.continuity,
+    association: remainingMemoryBudget * shares.association,
+    longterm: Math.max(longtermReserved, remainingMemoryBudget * shares.longterm) };
   // Only unprotected space can fund a bounded whole-unit expansion.
   let floorCost = Math.max(0, budgets.longterm - remainingMemoryBudget * AUTOMATIC_ROLE_SHARES.longterm);
   for (const lane of ["scene","association","continuity"] as const) {

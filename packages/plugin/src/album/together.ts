@@ -1,3 +1,4 @@
+import { escapeHtml as esc } from "../dashboard/film/ui.js";
 import { availableTogetherCards, type AlbumBlock, type AlbumTogetherCardId, type AlbumTogetherRecords } from "@rcm/shared";
 
 export const TOGETHER_LABELS: Record<AlbumTogetherCardId, string> = {
@@ -46,4 +47,39 @@ export function togetherStreakRows(r: AlbumTogetherRecords): Array<{ label: stri
 export function visibleTogetherCards(block: AlbumBlock): AlbumTogetherCardId[] {
   const available = new Set(block.together ? availableTogetherCards(block.together) : []);
   return block.items.filter(i => !i.hidden && available.has(i.id as AlbumTogetherCardId)).map(i => i.id as AlbumTogetherCardId);
+}
+
+export function readingTogetherDays(r: AlbumTogetherRecords): string {
+  const DAY = 86_400_000, stamp = (date: string) => Date.parse(`${date}T00:00:00Z`);
+  const today = togetherLocal(r, r.asOf).date, end = stamp(today), cutoff = new Date(end); cutoff.setUTCFullYear(cutoff.getUTCFullYear() - 1);
+  const first = r.firstAt === undefined ? r.days?.[0]?.[0] ?? today : togetherLocal(r, r.firstAt).date;
+  // Draw at least 39 weeks so a young chat keeps the calendar's cell size; days before the first chat stay empty.
+  const MIN_WEEKS = 39;
+  const start = Math.max(stamp(first), cutoff.getTime()), shown = Math.min(start, end - (MIN_WEEKS * 7 - 1) * DAY);
+  const monday = shown - ((new Date(shown).getUTCDay() + 6) % 7) * DAY;
+  const weeks = Math.max(1, Math.ceil((end - monday + DAY) / (7 * DAY))), days = new Map(r.days);
+  const values = (r.days ?? []).filter(([date, count]) => stamp(date) >= start && stamp(date) <= end && count > 0).map(([, n]) => n).sort((a, b) => a - b);
+  const quartiles = [.25, .5, .75].map(p => values[Math.max(0, Math.ceil(values.length * p) - 1)] ?? 0);
+  const labels: { column: number; label: string }[] = [], cells: string[] = [];
+  let month = "";
+  for (let i = 0; i < weeks * 7; i++) {
+    const time = monday + i * DAY, date = new Date(time).toISOString().slice(0, 10), count = days.get(date) ?? 0;
+    if (time < shown || time > end) { cells.push('<i class="z"></i>'); continue; }
+    if (date.slice(0, 7) !== month) {
+      month = date.slice(0, 7);
+      const column = Math.floor(i / 7) + 1, label = `<span style="grid-column:${column}">${Number(date.slice(5, 7))}월</span>`;
+      // A month that starts within two columns of the next label would overlap it; keep the later month.
+      if (labels.length && column - labels.at(-1)!.column < 3) labels.pop();
+      labels.push({ column, label });
+    }
+    const level = count ? 1 + quartiles.filter(q => count > q).length : 0;
+    cells.push(`<i class="l${level}${r.topDay?.date === date ? " top" : ""}" title="${esc(togetherDay(date, true))} · ${togetherNumber(count)}번"></i>`);
+  }
+  const startMonth = Number(new Date(shown).getUTCMonth()) + 1, endMonth = Number(today.slice(5, 7));
+  const top = r.topDay ? ` 가장 많이 만난 날은 ${Number(r.topDay.date.slice(5, 7))}월 ${Number(r.topDay.date.slice(8))}일, ${togetherNumber(r.topDay.turns)}번.` : "";
+  return `<div class="rd-days" style="--weeks:${weeks}" role="img" aria-label="${esc(`${startMonth}월부터 ${endMonth}월까지 날마다 만난 양.${top}`)}"><div class="rd-together-months">${labels.map(l => l.label).join("")}</div><div class="rd-together-cells">${cells.join("")}</div></div>${r.topDay ? `<p class="rd-note">가장 많이 만난 날 <b>${esc(togetherDay(r.topDay.date))}</b> · ${togetherNumber(r.topDay.turns)}번</p>` : ""}`;
+}
+export function readingTogetherHours(r: AlbumTogetherRecords): string {
+  const max = Math.max(1, ...(r.hours ?? []));
+  return `<div class="rd-hours" role="img" aria-label="${esc(`시간대별로 만난 양. ${togetherHour(r.peakHour!)}대가 가장 많음.`)}"><div class="rd-together-bars">${(r.hours ?? []).map((n, hour) => `<i style="--h:${n / max}"${hour === r.peakHour ? ' class="pk"' : ""}></i>`).join("")}</div><div class="rd-together-ticks"><span>자정</span><span>오전 6시</span><span>정오</span><span>오후 6시</span></div></div><p class="rd-note">주로 <b>${esc(togetherHour(r.peakHour!))}</b>쯤 만났어요</p>`;
 }

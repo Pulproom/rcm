@@ -109,6 +109,9 @@ export interface PluginSettings {
   translationServerMaxOutput: number;
   translationTemperature: number;
   translationThinking: import("@rcm/shared").ThinkingLevel;
+  translationUseCardNote: boolean;
+  translationUseLoreNote: boolean;
+  translationLoreNoteName: string;
   translationBackground: boolean;
   translationDisplay: TranslationDisplay;
   autoTranslate: boolean;
@@ -209,7 +212,12 @@ export interface RuntimeState {
   cache: Record<string, CachedChatState>;
   /** First kept chat message ID per chat for the cache-friendly history cut. */
   historyCutAnchors?: Record<string, string>;
+  historyCutHint?: {
+    chatId: string; requestId: string; beforeId?: string; replyId?: string;
+    forecast: import("./history-cut.js").CutForecast;
+  };
   logs: RuntimeLog[];
+  replyTimings?: import("./support-diagnostics.js").ReplyTiming[];
   prepareFailures?: import("./prepare-diagnostics.js").PrepareFailure[];
   prepareFailuresStorageError?: boolean;
   memoryToolRegistration?: {
@@ -240,6 +248,7 @@ export interface RuntimeState {
   pairProgress?: boolean;
     requestedBudget: number;
     promptSourceMessageIds: string[];
+    historyCutBridges?: import("@rcm/shared").TurnPrepareRequest["historyCutBridges"];
     latestMessageId?: string;
     response: TurnPrepareResponse;
   };
@@ -251,7 +260,7 @@ export interface RuntimeState {
     preparedTokens: number;
     injectedTokens: number;
     removedTokens: number;
-    historyCut?: { thresholdTokens: number; estimatedTokens: number; removedMessages: number; moved: boolean };
+    historyCut?: { thresholdTokens: number; estimatedTokens: number; removedMessages: number; moved: boolean; roomTurns?: number };
     reused: boolean;
     prepareElapsedMs?: number;
     prepareTimeoutMs?: number;
@@ -297,7 +306,9 @@ export interface RuntimeState {
   mainRequest?: { id: string; signal: AbortSignal; preparing: boolean; cancel: () => void };
   pendingPrepare?: { requestId: string; chatId: string; startedAt: number; visible: boolean; choose: (choice: "omit" | "block") => void };
   upgradeBlocked?: {chatId:string;lock:import('./api-client.js').UpgradeLock};
+  writingLetter?: boolean;
   activeModelRequest?: {
+    embeddedGuidance?: boolean;
     chatId: string; characterId?: string; requestId?: string; turnKey?: string; referenceTurnKey?: string;
     latestMessageId?: string; promptSourceMessageIds?: string[]; mcpRequestTimeoutMs?: number;
     startedAt?: number; packet?: string; plannedTools?: string[];

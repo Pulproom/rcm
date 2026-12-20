@@ -1,7 +1,7 @@
 import { buildCanonicalTranslationJob, replanCanonicalTranslationJob } from './canonical-translation.js';
 import { isSupportedEntityType } from "./entity-cleanup.js";
 import { beginProcessingAttempt, endProcessingAttempt } from './processing-records.js';
-import { modelEntityIdentityContext } from '@rcm/shared';
+import { historyCutBatchTurns, modelEntityIdentityContext } from '@rcm/shared';
 import { originalTurnKeySql, responseTurns, sourceTurnMembership, sourceTurns, editProtectedMessageIds } from './turn-clock.js';
 import { assertSourceSnapshotAccepted, isSourceSnapshotHeld, sourceSnapshotHeldSql } from './source-snapshot.js';
 import { recordIncident } from './incidents.js';
@@ -572,6 +572,7 @@ export function enqueueExtractionJobs(
   postExtractionReview?: boolean,
   sourceMessageIds?: string[],
   requestedBackfillRunId?: string,
+  historyCutRoomTurns?: number,
 ): number {
   assertChatUnlocked(db,chatId);
   if (force) assertSourceSnapshotAccepted(db,chatId);
@@ -609,12 +610,15 @@ export function enqueueExtractionJobs(
   const historicalUnits = extractionUnits(pending.filter(message => message.ordinal <= appliedEnd), includeUserMessages);
   const units = extractionUnits(pending.filter(message => message.ordinal > appliedEnd), includeUserMessages);
   const targetTurns = Math.min(50, Math.max(1, Math.round(extractionGroupTurns)));
-  const completeUnitCount = force ? units.length : Math.floor(units.length / targetTurns) * targetTurns;
+  // Only align the live tail. A cut never overrides edit protection, the input
+  // budget or the grouping of backfills and older accumulated work.
+  const batchTurns = force || sourceMessageIds ? targetTurns : historyCutBatchTurns(targetTurns, units.length, historyCutRoomTurns);
+  const completeUnitCount = force ? units.length : Math.floor(units.length / batchTurns) * batchTurns;
   // Reserve room for instructions, JSON wrapping and selected references. The
   // provider-ready prompt receives a second exact full-envelope guard.
   const maxSourceTokens = Math.max(512, Math.floor(configuredAuxiliaryInputBudget(db) * .7));
   const groups = [...adaptiveExtractionGroups(historicalUnits, targetTurns, maxSourceTokens),
-    ...adaptiveExtractionGroups(units.slice(0, completeUnitCount), targetTurns, maxSourceTokens)];
+    ...adaptiveExtractionGroups(units.slice(0, completeUnitCount), batchTurns, maxSourceTokens)];
   const inputBudget = configuredAuxiliaryInputBudget(db);
   const refined: Array<{ messages: PendingMessage[]; promptTokens: number }> = [];
   const pendingGroups = [...groups];

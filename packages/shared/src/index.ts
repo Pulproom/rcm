@@ -55,6 +55,13 @@ export { SETTINGS_FAILURE_GUIDANCE, settingsFailureCode, settingsFailureMessage 
 export const EntityColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/, "색상은 #RRGGBB 형식이어야 해요.").nullable();
 
 export const RCM_API_REVISION = 107;
+export interface WallpaperPosition { x: number; y: number }
+export interface HomePhoto {
+  id: string;
+  desktop: WallpaperPosition;
+  mobile: WallpaperPosition;
+  active: boolean;
+}
 export const CHAT_WORK_HELD_MESSAGE = "이 채팅의 RCM이 꺼져 있어 멈춰 있어요";
 export const UserCorrectionEditSchema = z.object({ locked: z.boolean().optional() });
 export const PromiseEditOptionsSchema = z.object({
@@ -497,6 +504,13 @@ export const TurnPrepareRequestSchema = z.object({
   upcomingOccasions: z.boolean().optional(),
   pairProgress: z.boolean().optional(),
   extractionGroupTurns: z.number().int().min(1).max(50).optional(),
+  // Transient scheduling hint for routine extraction, never a stored setting.
+  historyCutRoomTurns: z.number().int().min(0).max(2).optional(),
+  // Closest omitted reply first. The server may need to keep more unprocessed turns.
+  historyCutBridges: z.array(z.object({
+    throughId: z.string().min(1).max(128),
+    strength: z.number().positive().max(1),
+  })).max(6).optional(),
   editProtectionTurns: z.number().int().min(1).max(5).optional(),
   canonicalizationPolicy: CanonicalizationPolicySchema.optional(),
   memoryLanguage: MemoryLanguageSchema.optional(),
@@ -512,6 +526,14 @@ export const TurnPrepareRequestSchema = z.object({
   traceContext: RetrievalTraceContextSchema.optional(),
 });
 export type TurnPrepareRequest = z.infer<typeof TurnPrepareRequestSchema>;
+
+/** Align one live batch with a near cut, without letting a moving estimate
+ * postpone extraction more than two turns past the configured size. */
+export function historyCutBatchTurns(target: number, ready: number, room?: number): number {
+  if (room === undefined || ready === 0) return target;
+  const atCut = ready + room;
+  return atCut <= Math.min(target + 2, 50) ? atCut : target;
+}
 
 export const MemoryDetailSchema = z.enum(["clear", "gist", "fragment", "deja_vu", "unrecalled"]);
 export type MemoryDetail = z.infer<typeof MemoryDetailSchema>;
@@ -2548,3 +2570,5 @@ export * from './translation-cache.js';
 export * from './dashboard-translations.js';
 
 export * from "./memory-compression.js";
+
+export type { ChristmasLetter, LetterHeader, LetterContext } from "./christmas-mail.js";

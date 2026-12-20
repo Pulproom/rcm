@@ -454,10 +454,19 @@ function statusButtonLabel(current: FloatingWidgetState, observedAt: number): st
   return `RCM ${current.label}${current.startedAt ? ` · ${statusElapsedLabel(current.startedAt, observedAt)}` : ""}`;
 }
 
-function statusButton(current: FloatingWidgetState, skin: ChipSkin, label: string): string {
+const cutNotice = "✂️ 다음 턴에 채팅 자르기가 예상돼요.";
+
+function showCutHint(state: RuntimeState): boolean {
+  const hint = state.historyCutHint;
+  return state.settings.historyCutEnabled && !!hint?.replyId && hint.chatId === state.current?.chatId
+    && (!state.current.snapshot || state.current.snapshot.at(-1)?.id === hint.replyId);
+}
+
+function statusButton(current: FloatingWidgetState, skin: ChipSkin, label: string, cutting: boolean): string {
   const { tone, color } = statusWidgetVisual(current, skin);
-  const name = escapeHtml(label);
-  return `<button type="button" data-rcm-toggle="true" aria-expanded="false" aria-label="${name}" title="${name}" style="color:${tone === "bad" ? "#fff" : color}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${tone === "bad" ? 2 : 1.9}" stroke-linecap="round" stroke-linejoin="round">${STATUS_ICON_PATHS[tone]}</svg></button>`;
+  const name = escapeHtml(cutting ? `${label} · ${cutNotice}` : label);
+  const badge = cutting ? `<span aria-hidden="true" style="position:absolute;right:-5px;top:-5px;width:16px;height:16px;border-radius:50%;font-size:11px;line-height:16px;background:${skin.screen};pointer-events:none">✂️</span>` : "";
+  return `<button type="button" data-rcm-toggle="true" aria-expanded="false" aria-label="${name}" title="${name}" style="color:${tone === "bad" ? "#fff" : color}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${tone === "bad" ? 2 : 1.9}" stroke-linecap="round" stroke-linejoin="round">${STATUS_ICON_PATHS[tone]}</svg>${badge}</button>`;
 }
 
 export const statusWidgetSurface = (skin: ChipSkin): Record<string, string> => ({
@@ -487,12 +496,13 @@ export function renderStatusWidget(state: RuntimeState, options: {
   if (!expanded) {
     const progress = upgrade?.phase === 1 ? Math.min(1, Math.max(0, upgrade.done / Math.max(1, upgrade.total))) : undefined;
     const ring = progress === undefined ? "" : `<span aria-hidden="true" data-rcm-ring style="background:conic-gradient(${skin.accent} ${progress * 360}deg,${skin.rule} 0)"></span>`;
-    return `<span data-rcm-status-elapsed="true" data-rcm-tone="${tone}"${tone === "wait" && !ring ? " data-rcm-breath" : ""}>${statusButton(current, skin, statusButtonLabel(current, observedAt))}</span>${ring}`;
+    return `<span data-rcm-status-elapsed="true" data-rcm-tone="${tone}"${tone === "wait" && !ring ? " data-rcm-breath" : ""}>${statusButton(current, skin, statusButtonLabel(current, observedAt), showCutHint(state))}</span>${ring}`;
   }
   const compactButtonStyle = `min-width:0;min-height:32px;border:0;border-radius:${skin.buttonRadius};background:${skin.button};color:${skin.ink};cursor:pointer;text-align:${skin.buttonAlign};font-family:inherit;font-size:12px;font-weight:600;line-height:1.5;white-space:normal;word-break:keep-all;overflow-wrap:anywhere;padding:6px 10px`;
   const activeRows = activeStatusTimingRows(state);
   const showDetail = !activeRows.some(event => event.label === current.detail);
   let body = showDetail ? `<div data-rcm-status-detail="true" style="color:${skin.ink2}">${escapeHtml(current.detail)}</div>` : "";
+  if (showCutHint(state)) body += `<div>${cutNotice}</div>`;
   if (current.kind === 'upgrade' && upgrade) {
     if (upgrade.phase === 1) body += `<div style="display:flex;align-items:center;gap:8px"><progress aria-label="다시 만들기 진행" max="${Math.max(1,upgrade.total)}" value="${upgrade.done}" style="flex:1;min-width:0;accent-color:${skin.accent}"></progress><span style="font-variant-numeric:tabular-nums">${upgrade.done}/${upgrade.total}</span></div><button type="button" data-rcm-upgrade-cancel="true" style="${compactButtonStyle};width:100%">취소하고 이전 기억으로 계속</button>`;
   }
@@ -646,7 +656,7 @@ export async function installStatusWidget(state: RuntimeState, client: ServerCli
         if (label !== buttonLabel && !press && !await marker.querySelector("button:active")) {
           const focused = await marker.querySelector("button:focus");
           buttonLabel = label;
-          await marker.setInnerHTML(statusButton(current, chipSkin(state.settings), label));
+          await marker.setInnerHTML(statusButton(current, chipSkin(state.settings), label, showCutHint(state)));
           if (focused) await focusToggle(marker);
         }
       } else if (elapsedLabelElement) updates.push(elapsedLabelElement.setTextContent(startedAt ? ` · ${statusElapsedLabel(startedAt, observedAt)}` : ""));
@@ -749,7 +759,7 @@ export async function installStatusWidget(state: RuntimeState, client: ServerCli
       scheduleElapsedTick();
     };
     const renderKey = (current: FloatingWidgetState) => [
-      statusVisualKey(current), statusTimingKey(state), chipSkinKey(state.settings), state.serverWorker?.embeddingConfigured,
+      statusVisualKey(current), statusTimingKey(state), chipSkinKey(state.settings), state.serverWorker?.embeddingConfigured, showCutHint(state),
       sourceRecoverySummary(state.statusSummary?.lastJobSourceRecovery), quizOn(), shouldShowStatusWidget(state, dashboardHidden),
     ].join("\u0002");
     const render = () => scheduleLayout(async () => {

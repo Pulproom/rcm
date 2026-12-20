@@ -23,7 +23,7 @@ const labels: Record<string, [string, string]> = {
   bond: ["관계", "마음의 흐름과 크게 바뀐 순간"], hearts: ["서로에게", "서로를 어떻게 보는지"], progress: ["함께한 걸음", "두 사람이 함께 지나온 단계"],
   gallery: ["사진", "삽화와 올린 사진"], intimacy: ["가까워진 순간", "스킨십의 처음 기록. 필요할 때만 켜요"],
 };
-const themes = { book: ["한 권의 책", "천으로 싼 양장본에 담은 이야기"], program: ["프로그램북", "장마다 색이 바뀌는 공연 프로그램"], lp: ["가요 LP", "재킷 색 위에 장마다 한 곡씩 담은 음반"], film: ["갱지", "오래된 소책자처럼 거친 종이에 찍은 이야기"] };
+const themes = { book: ["한 권의 책", "천으로 싼 양장본에 담은 이야기"], program: ["프로그램북", "장마다 색이 바뀌는 공연 프로그램"], lp: ["가요 LP", "재킷 색 위에 장마다 한 곡씩 담은 음반"], film: ["갱지", "오래된 소책자처럼 거친 종이에 찍은 이야기"], holiday: ["홀리데이 팝", "빨간 틴케이스에 담은 둘만의 크리스마스"] };
 export const ALBUM_TINT_LABELS: Record<string, string> = { plum: "자두", ink: "먹", pine: "솔잎", navy: "남색", brick: "벽돌", primary: "원색", sea: "바다", dusk: "노을", forest: "숲", mustard: "겨자", tomato: "토마토", sky: "하늘", pink: "분홍", black: "검정", seal: "인주", grass: "풀빛", gray: "회색", kraft: "크라프트" };
 export function albumMaterialPhotoCount(m: AlbumMaterials): number {
   const ids = new Set<string>();

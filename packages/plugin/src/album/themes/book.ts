@@ -96,6 +96,43 @@ ${B} .rd-line p{font:400 21px/1.75 var(--display);letter-spacing:-.01em;text-wra
 ${B} :is(.rd-line,.rd-said li) cite{display:inline-flex;align-items:center;gap:8px;margin-top:8px;font:500 13px/1.4 var(--sans);font-style:normal;color:var(--ink-3)}
 ${B} :is(.rd-line,.rd-said li) cite::before{content:"";width:18px;height:1px;background:currentColor}
 
+` + readingExtras(B) + String.raw`
+@container (max-width:940px){
+ ${B}{font-size:16.5px;line-height:1.9;--pad:24px;--sec:88px}
+ ${B} .rd-cover{padding:56px 24px 48px;min-height:min(calc(100svh - 148px),760px)}
+ ${B} .rd-cover::after{inset:10px}
+ ${B} .rd-cover.has-photo{grid-template-columns:1fr;grid-template-rows:auto auto auto 1fr;row-gap:0}
+ ${B} .rd-cover.has-photo .rd-epigraph{grid-row:4;margin-top:28px}
+ ${B} .rd-cover.has-photo .rd-cover-photo{grid-row:3;margin-top:28px}
+ ${B} .rd-cover-photo{grid-column:1;grid-row:auto;width:74%}
+ ${B} .rd-cover-photo .alb-photo{aspect-ratio:4/5}
+ ${B} .rd-row{grid-template-columns:minmax(0,var(--measure))}
+ ${B} .rd-row>.rd-note,${B} .rd-row>.rd-text{grid-column:1}
+ ${B} .rd-row>.rd-note{text-align:left}
+ ${B} .rd-toc{padding-top:88px}
+ ${B} .rd-num{font-size:56px}
+ ${B} .rd-chapter h2{padding-top:10px}
+ ${B} .rd-lede{font-size:18px}
+ ${B} .rd-scene{padding-top:44px}
+ ${B} .rd-scene>.rd-note{display:none}
+ ${B} .rd-inline-note{display:block;margin-bottom:8px;font:400 13px/1.6 var(--sans);color:var(--ink-3);font-variant-numeric:tabular-nums}
+ ${B} .rd-scene+.rd-scene>.rd-text{padding-top:44px}
+ ${B} .rd-line{padding-left:26px}
+ ${B} .rd-line::before{font-size:44px;left:-4px;top:-8px}
+ ${B} .rd-line p{font-size:19.5px}
+ ${B} .rd-said p{font-size:21px}
+ ${B} .rd-said li{max-width:92%}
+ ${B} .rd-letter{padding:24px 22px 26px}
+ ${B} .rd-ledger>div{grid-template-columns:1fr}
+ ${B} .rd-ledger dd+dd{grid-column:1}
+ ${B} .rd-plates.n5,${B} .rd-shots{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (prefers-reduced-motion:reduce){${B} *{scroll-behavior:auto!important}}
+` + albumTogetherCss("book", B);
+
+/** Shared photo, letter, ledger and edit layouts for single-column reading. */
+export function readingExtras(B: string) {
+  return String.raw`
 /* photos inside a scene: one at full measure keeps its own shape; two or more share fixed frames */
 ${B} .rd-plates{display:grid;gap:12px;margin-top:24px}
 ${B} .rd-plates .ph{display:block;width:100%;height:auto}
@@ -159,35 +196,5 @@ ${B} .alb-block-tools{max-width:calc(var(--margin) + var(--gap) + var(--measure)
 ${B} .alb-block--hidden{opacity:.55}
 ${B} .xp-slot{display:grid;place-items:center;width:100%;min-height:72px;margin-top:24px;border:1.5px dashed var(--ink-3);background:none;color:var(--ink-3);font:500 13px/1 var(--sans)}
 
-@container (max-width:940px){
- ${B}{font-size:16.5px;line-height:1.9;--pad:24px;--sec:88px}
- ${B} .rd-cover{padding:56px 24px 48px;min-height:min(calc(100svh - 148px),760px)}
- ${B} .rd-cover::after{inset:10px}
- ${B} .rd-cover.has-photo{grid-template-columns:1fr;grid-template-rows:auto auto auto 1fr;row-gap:0}
- ${B} .rd-cover.has-photo .rd-epigraph{grid-row:4;margin-top:28px}
- ${B} .rd-cover.has-photo .rd-cover-photo{grid-row:3;margin-top:28px}
- ${B} .rd-cover-photo{grid-column:1;grid-row:auto;width:74%}
- ${B} .rd-cover-photo .alb-photo{aspect-ratio:4/5}
- ${B} .rd-row{grid-template-columns:minmax(0,var(--measure))}
- ${B} .rd-row>.rd-note,${B} .rd-row>.rd-text{grid-column:1}
- ${B} .rd-row>.rd-note{text-align:left}
- ${B} .rd-toc{padding-top:88px}
- ${B} .rd-num{font-size:56px}
- ${B} .rd-chapter h2{padding-top:10px}
- ${B} .rd-lede{font-size:18px}
- ${B} .rd-scene{padding-top:44px}
- ${B} .rd-scene>.rd-note{display:none}
- ${B} .rd-inline-note{display:block;margin-bottom:8px;font:400 13px/1.6 var(--sans);color:var(--ink-3);font-variant-numeric:tabular-nums}
- ${B} .rd-scene+.rd-scene>.rd-text{padding-top:44px}
- ${B} .rd-line{padding-left:26px}
- ${B} .rd-line::before{font-size:44px;left:-4px;top:-8px}
- ${B} .rd-line p{font-size:19.5px}
- ${B} .rd-said p{font-size:21px}
- ${B} .rd-said li{max-width:92%}
- ${B} .rd-letter{padding:24px 22px 26px}
- ${B} .rd-ledger>div{grid-template-columns:1fr}
- ${B} .rd-ledger dd+dd{grid-column:1}
- ${B} .rd-plates.n5,${B} .rd-shots{grid-template-columns:repeat(2,minmax(0,1fr))}
+`;
 }
-@media (prefers-reduced-motion:reduce){${B} *{scroll-behavior:auto!important}}
-` + albumTogetherCss("book", B);

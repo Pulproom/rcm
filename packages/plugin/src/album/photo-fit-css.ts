@@ -1,5 +1,8 @@
+import { ALBUM_THEMES } from "@rcm/shared";
+
 /** The same covered frame and source-orientation rows are used by the editor, reader and file. */
-const R = ".alb-album:is(.alb-theme--book,.alb-theme--program,.alb-theme--lp,.alb-theme--film)";
+export const albumThemeSelector = (themes: readonly string[]) => `.alb-album:is(${themes.map(theme => `.alb-theme--${theme}`).join(",")})`;
+const R = albumThemeSelector(ALBUM_THEMES);
 export const ALBUM_PHOTO_FIT_CSS = `
 ${R} .alb-upload-tile{min-height:140px;display:flex;align-items:center;justify-content:center;gap:10px;background:transparent;border:1.5px dashed var(--ink-2);color:var(--ink-2);font:500 13px/1.5 var(--sans);padding:18px}
 ${R} .alb-photo-frame{position:relative;display:block;width:100%;overflow:hidden}
@@ -16,7 +19,7 @@ ${R} .alb-photo-justified>.alb-photo-cell{flex:var(--album-photo-ratio) 1 0%;mar
 .alb-album.alb-theme--film .alb-photo-justified>.alb-photo-cell{flex-basis:18px}
 ${R} .alb-photo-justified>.alb-photo-break{flex:0 0 100%;height:0;border:0;margin:0;padding:0}
 ${R} :is(.n2,.n4,[data-set-columns="2"]).alb-photo-justified>.alb-break-two,${R} :is(.n3,.n5,[data-set-columns="3"]).alb-photo-justified>.alb-break-three,${R} [data-set-columns="1"].alb-photo-justified>.alb-photo-break{display:block}
-@container(max-width:940px){.alb-album.alb-theme--book .n5.alb-photo-justified>.alb-photo-break{display:none}.alb-album.alb-theme--book .n5.alb-photo-justified>.alb-break-two{display:block}}
+@container(max-width:940px){.alb-album:is(.alb-theme--book,.alb-theme--holiday) .n5.alb-photo-justified>.alb-photo-break{display:none}.alb-album:is(.alb-theme--book,.alb-theme--holiday) .n5.alb-photo-justified>.alb-break-two{display:block}}
 @container(max-width:900px){.alb-album.alb-theme--program .n5.alb-photo-justified>.alb-photo-break{display:none}.alb-album.alb-theme--program .n5.alb-photo-justified>.alb-break-two{display:block}}
 @container(max-width:860px){.alb-album.alb-theme--lp .n5.alb-photo-justified>.alb-photo-break{display:none}.alb-album.alb-theme--lp .n5.alb-photo-justified>.alb-break-two{display:block}}
 @container(max-width:700px){.alb-album.alb-theme--film .n5.alb-photo-justified>.alb-photo-break{display:none}.alb-album.alb-theme--film .n5.alb-photo-justified>.alb-break-two{display:block}}

@@ -1,4 +1,5 @@
 import { isSupportedEntityType } from "./entity-cleanup.js";
+import { responseTurns, type SourceTurnRow } from "./turn-clock.js";
 import { assertChatUnlocked } from './upgrade-lock.js';
 import { escapeMemoryText, escapeMemoryAttribute as escapeXml } from "@rcm/shared";
 import { backfillLegacyParticipantAccess } from "./access-migration.js";
@@ -1222,6 +1223,7 @@ export interface RetrieveOptions {
   deferReinforcement?: boolean;
   followAllDetails?: boolean;
   promptSourceMessageIds?: string[];
+  cutBridge?: CutBridge;
   aspects?: string[];
   excludeMemoryIds?: string[];
   excludeMemorySignatures?: string[];
@@ -1288,14 +1290,41 @@ function renderRelevantNameHints(db: RcmDatabase, chatId: string, memories: Memo
   return `<name_hints>\n${rows.slice(0, 12).map((entity) => `<name archive_name="${escapeXml(entity.name)}" preferred_name="${escapeXml(entity.displayName)}" />`).join("\n")}\n</name_hints>`;
 }
 
-/** Processing positions are diagnostics, not story dates or character knowledge. */
-export function processedHistoryCoverage(db: RcmDatabase, chatId: string): { processedThrough: number | null; processedThroughMessageId: string | null; latestProcessed: number | null } {
-  const processing = db.prepare("SELECT ordinal,message_id,extraction_state FROM messages WHERE chat_id=? AND lifecycle='committed' AND memory_excluded=0 ORDER BY ordinal").all(chatId) as Array<{ ordinal: number; message_id: string; extraction_state: string }>;
+interface CutBridge { throughOrdinal: number; strength: number }
+
+/** Contiguous source coverage for prompt trimming and diagnostics. */
+export function processedHistoryCoverage(db: RcmDatabase, chatId: string,
+  bridges?: import("@rcm/shared").TurnPrepareRequest["historyCutBridges"]
+): { processedThrough: number | null; processedThroughMessageId: string | null; latestProcessed: number | null; cutBridge?: CutBridge } {
+  const rows = db.prepare(`SELECT ordinal,message_id,role,lifecycle,extraction_state,memory_excluded FROM messages
+    WHERE chat_id=? AND lifecycle IN ('committed','client_pruned')
+      AND host_visibility IN ('active','all_before') ORDER BY ordinal,message_id`).all(chatId) as
+    Pick<SourceTurnRow, "ordinal" | "message_id" | "role" | "lifecycle" | "extraction_state" | "memory_excluded">[];
+  // Like extraction, form the original turns before excluding replies. Their
+  // inputs have no extraction job, but remain pending if the exclusion is undone.
+  const excluded = new Set(rows.filter(row => row.memory_excluded));
+  if (excluded.size) {
+    for (const turn of responseTurns(rows)) {
+      if (excluded.has(turn.at(-1)!)) for (const row of turn) excluded.add(row);
+    }
+  }
+  const processing = rows.filter(row => row.lifecycle === "committed" && !excluded.has(row));
   const complete = new Set(["done", "encapsulated", "skipped_policy"]);
   let processedThrough: number | null = null;
   let processedThroughMessageId: string | null = null;
-  for (const row of processing) { if (!complete.has(row.extraction_state)) break; processedThrough = row.ordinal; processedThroughMessageId = row.message_id; }
-  return { processedThrough, processedThroughMessageId, latestProcessed: processing.filter(row => complete.has(row.extraction_state)).at(-1)?.ordinal ?? null };
+  // Use the latest proposed whole-turn boundary inside the same committed prefix
+  // that will authorize the plugin's cut. A gap may leave more raw turns intact.
+  let cutBridge: CutBridge | undefined;
+  const hints = bridges?.length ? new Map(bridges.map(hint => [hint.throughId, hint.strength])) : undefined;
+  for (const row of processing) {
+    if (!complete.has(row.extraction_state)) break;
+    processedThrough = row.ordinal;
+    processedThroughMessageId = row.message_id;
+    const strength = hints?.get(row.message_id);
+    if (strength && row.role === "assistant") cutBridge = { throughOrdinal: row.ordinal, strength };
+  }
+  return { processedThrough, processedThroughMessageId, latestProcessed: processing.filter(row => complete.has(row.extraction_state)).at(-1)?.ordinal ?? null,
+    ...(cutBridge && { cutBridge }) };
 }
 
 export function consolidateMemoryPacket(
@@ -1548,12 +1577,14 @@ export function retrieve(db: RcmDatabase, options: RetrieveOptions): {
   }
   const promptBoundary = coverage ? (db.prepare(`SELECT MIN(ordinal) AS ordinal FROM messages WHERE chat_id=? AND message_id IN (${[...coveredIds].map(() => "?").join(",")})`)
     .get(options.chatId, ...coveredIds) as { ordinal: number | null } | undefined)?.ordinal ?? null : null;
-  const bridgeCandidateIds = !mcpAnswerMode && intent === "recall" && promptBoundary !== null
+  const cutBridge = options.deferAutomaticBudget && !mcpAnswerMode ? options.cutBridge : undefined;
+  const bridgeBoundary = cutBridge ? Math.min(promptBoundary ?? Infinity, cutBridge.throughOrdinal + 1) : promptBoundary;
+  const bridgeCandidateIds = !mcpAnswerMode && intent === "recall" && bridgeBoundary !== null
     ? (db.prepare(`SELECT memories.id,
         COALESCE((SELECT MAX(msg.ordinal) FROM json_each(memories.evidence_json) ev CROSS JOIN messages msg ON msg.chat_id=memories.chat_id AND msg.message_id=json_extract(ev.value,'$.messageId')),memories.created_revision) AS source_ordinal
         FROM memories WHERE chat_id=? AND active=1 AND ${searchableMemoryParentSql()} AND type='episode'
         AND COALESCE((SELECT MAX(msg.ordinal) FROM json_each(memories.evidence_json) ev CROSS JOIN messages msg ON msg.chat_id=memories.chat_id AND msg.message_id=json_extract(ev.value,'$.messageId')),memories.created_revision) < ?
-        ORDER BY source_ordinal DESC LIMIT 12`).all(options.chatId, promptBoundary) as Array<{ id: string; source_ordinal: number }>).map((row) => row.id)
+        ORDER BY source_ordinal DESC LIMIT 12`).all(options.chatId, bridgeBoundary) as Array<{ id: string; source_ordinal: number }>).map((row) => row.id)
     : [];
   for (const id of bridgeCandidateIds) {
     directCandidateIds.add(id);
@@ -2101,9 +2132,10 @@ export function retrieve(db: RcmDatabase, options: RetrieveOptions): {
     : item.candidateClass !== "unclassified"));
   eligible.sort((a, b) => b.score - a.score || (b.raw.source_ordinal ?? b.raw.created_revision) - (a.raw.source_ordinal ?? a.raw.created_revision));
   const similaritySignatures = new Map(ranked.map((item) => [item.id, similaritySignature(item,normalize)]));
-  const recentContinuity = !mcpAnswerMode
-    ? bridgeCandidateIds.map((id) => eligible.find((item) => item.id === id)).find((item): item is Ranked => Boolean(item))
-    : undefined;
+  const bridges = bridgeCandidateIds.map(id => eligible.find(item => item.id === id))
+    .filter((item): item is Ranked => !!item)
+    .slice(0, 1 + Math.ceil(2 * (cutBridge?.strength ?? 0)));
+  const continuityMemoryIds = new Set(bridges.map(item => item.id));
   const historicalDetail = [...eligible].filter((item) => (mcpAnswerMode ? item.detailSignal : item.directDetailSignal) >= 0.08)
     .sort((left, right) => (mcpAnswerMode ? right.detailSignal - left.detailSignal : right.directDetailSignal - left.directDetailSignal)
       || (left.raw.source_ordinal ?? left.raw.created_revision) - (right.raw.source_ordinal ?? right.raw.created_revision)).slice(0, 2);
@@ -2223,11 +2255,12 @@ export function retrieve(db: RcmDatabase, options: RetrieveOptions): {
   const laneCandidates = mcpAnswerMode
     ? [...aspectMatches.values()].flatMap(matches => matches.filter(match => match.direct).map(match => match.item))
         .sort((left, right) => Number(right.id === options.seedMemoryId) - Number(left.id === options.seedMemoryId))
-    : [...weaveCoreAndAssociative(automaticCoreCandidates, automaticAssociations), ...(recentContinuity ? [recentContinuity] : [])];
+    : [...weaveCoreAndAssociative(automaticCoreCandidates, automaticAssociations), ...bridges];
   const orderedCandidates = laneCandidates.filter((item, index, items) => items.findIndex(candidate => candidate.id === item.id) === index);
-  if (recentContinuity && !mcpAnswerMode) recentContinuity.candidateClass = "continuity";
+  // Supplemental bridges retain their direct scene route when they already qualify.
+  if (bridges[0]) bridges[0].candidateClass = "continuity";
   const selectionRoleFor = (item: Ranked): RetrievalSelectionRole => focusLeaderIdSet.has(item.id) ? "focus"
-    : item.id === recentContinuity?.id ? "continuity"
+    : continuityMemoryIds.has(item.id) && item.candidateClass !== "core" ? "continuity"
       : item.id === serendipityCandidate?.id ? "serendipity"
         : item.candidateClass === "core" ? "core"
           : item.candidateClass === "associative" ? "association" : "filler";
@@ -2315,7 +2348,7 @@ export function retrieve(db: RcmDatabase, options: RetrieveOptions): {
       continue;
     }
     const reservedFocus = !mcpAnswerMode && focusLeaderIdSet.has(item.id);
-    const reservedContinuity = !mcpAnswerMode && recentContinuity?.id === item.id;
+    const reservedContinuity = continuityMemoryIds.has(item.id);
     const reserved = reservedFocus || reservedContinuity;
     if (!mcpAnswerMode && !options.deferAutomaticBudget && item.candidateClass === "associative" && selectedAssociativeTokens + itemCharge(isFoldedMemory(atomFilteredItem) ? atomFilteredItem : item) > associativeTokenBudget) {
       selectionOutcomes.set(item.id, "association_cap");
@@ -2389,8 +2422,7 @@ export function retrieve(db: RcmDatabase, options: RetrieveOptions): {
     selectionOutcomes.set(item.id, "selected");
   }
 
-  const continuityMemoryIds = new Set<string>(recentContinuity ? [recentContinuity.id] : []);
-  const continuitySupplementIds = new Set<string>();
+  const continuitySupplementIds = new Set(bridges.slice(1).map(item => item.id));
 
   let perspectiveData = [spine, stable].filter(Boolean).join("\n");
   const packetMode = mcpAnswerMode ? "deep_recall" : "context";
@@ -2411,7 +2443,7 @@ export function retrieve(db: RcmDatabase, options: RetrieveOptions): {
   };
   const packetCharge = (value: string) => author && !mcpAnswerMode ? chargedPacketTokens(value, emissionPlan, pricing) : estimateTokens(value);
   let packet = rebuildPacket();
-  const reservedFinalIds = new Set([...focusLeaderIdSet, ...(recentContinuity ? [recentContinuity.id] : [])]);
+  const reservedFinalIds = new Set([...focusLeaderIdSet, ...continuityMemoryIds]);
   while (!options.deferAutomaticBudget && selected.length > 0 && packetCharge(packet) > options.tokenBudget) {
     const removableIndex = lastIndexWhere(selected, (item) => !reservedFinalIds.has(item.id));
     if (removableIndex < 0) break;
@@ -2648,7 +2680,7 @@ export function retrieve(db: RcmDatabase, options: RetrieveOptions): {
     selected:emittedMemoryRecords(emissionPlan!), coverage: coverageItems, alreadyProvidedIds,
     recentMemoryIds: recentMemoryIds.filter((id) => selectedIdSet.has(id)),
     focusLeaderIds: focusLeaders.map((item) => item.id).filter((id) => selectedIdSet.has(id)),
-    continuityBridgeIds: recentContinuity && selectedIdSet.has(recentContinuity.id) ? [recentContinuity.id] : [],
+    continuityBridgeIds: recentMemoryIds.filter(id => selectedIdSet.has(id)),
     selectedCandidateClasses,
     selectedRoles: selectedRoleMap,
     activationObservations,
@@ -2667,7 +2699,7 @@ export function retrieve(db: RcmDatabase, options: RetrieveOptions): {
   markLane("direct", directHits);
   markLane("historical_detail", historicalDetail);
   markLane("event_cluster", eventExpansion);
-  markLane("recent_bridge", recentContinuity ? [recentContinuity] : []);
+  markLane("recent_bridge", bridges);
   markLane("lexical_view", lexicalViewLeaders);
   markLane("semantic_view", [...semanticViewLeaders, ...fusedSemanticLeaders]);
   markLane("focus_lexical", focusLeaders.filter((item) => focusLeaderSources.get(item.id)?.has("lexical")));
@@ -2705,11 +2737,11 @@ export function retrieve(db: RcmDatabase, options: RetrieveOptions): {
           : question === options.query ? options.semanticAtomHits?.get(match.item.id) ?? (options.semanticHits?.get(match.item.id) ? [options.semanticHits.get(match.item.id)!] : []) : []),
     }))}))} : {}),
     focusLeaderIds: focusLeaders.map((item) => item.id).filter((id) => selectedIdSet.has(id)),
-    continuityBridgeIds: recentContinuity && selectedIdSet.has(recentContinuity.id) ? [recentContinuity.id] : [],
+    continuityBridgeIds: recentMemoryIds.filter(id => selectedIdSet.has(id)),
     overflowTokens: Math.max(0, (packet ? estimateTokens(packet) : 0) - options.tokenBudget),
     overflowSlotUsed: selected.length > memoryLimit,
     recentMemoryIds: recentMemoryIds.filter((id) => selectedIdSet.has(id)),
-    bridgeMemoryIds: recentContinuity && selectedIdSet.has(recentContinuity.id) ? [recentContinuity.id] : [],
+    bridgeMemoryIds: recentMemoryIds.filter(id => selectedIdSet.has(id)),
     continuitySupplementIds: [...continuitySupplementIds].filter((id) => selectedIdSet.has(id)),
     selectedClassCounts,
     selectedRoleCounts,

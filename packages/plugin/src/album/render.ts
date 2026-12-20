@@ -1,8 +1,8 @@
 import { ALBUM_THEMES, albumDay, albumDayDots, albumPeriod, albumPeriodDots, albumPromiseDay, albumDateFormat, albumLine, albumLyricLines, albumParticle, albumPromiseStatus, albumStatusLabel, parseStoryTime, resolveAlbumTint, albumCoverQuote, sortAlbumItemsByDate, sortAlbumFirsts, type AlbumBlock, type AlbumBlockKind, type AlbumDocument, type AlbumItem, albumGalleryLayout, albumDefaultFit, albumImageRatio, albumPhotoRatio, albumPhotoGroupLayout, type AlbumPhotoFit, type AlbumPhotoShape, type AlbumImageSize, type AlbumTheme } from "@rcm/shared";
 import { escapeHtml as esc, icon } from "../dashboard/film/ui.js";
 import { albumThemeCss, albumThemeVoice } from "./themes/index.js";
-import { togetherAsOf, togetherCardText, togetherDay, togetherHour, togetherLocal, togetherNumber, togetherStreakRows, visibleTogetherCards } from "./together.js";
-import type { AlbumTogetherRecords } from "@rcm/shared";
+import { holidayCover } from "./themes/holiday-cover.js";
+import { togetherAsOf, togetherCardText, readingTogetherDays, readingTogetherHours, togetherNumber, togetherStreakRows, visibleTogetherCards } from "./together.js";
 
 export interface AlbumSection { id: string; blockId: string; label: string; number: string }
 export interface AlbumRenderOptions {
@@ -112,6 +112,7 @@ const READING_SKINS: Record<AlbumTheme, { rail: boolean; callsSection: boolean; 
   book: { rail: false, callsSection: false, sides: false, lyricColumn: false, disc: false, paper: false },
   program: { rail: true, callsSection: true, sides: false, lyricColumn: false, disc: false, paper: false },
   lp: { rail: false, callsSection: true, sides: true, lyricColumn: true, disc: true, paper: false },
+  holiday: { rail: false, callsSection: false, sides: false, lyricColumn: false, disc: false, paper: false },
   film: { rail: false, callsSection: false, sides: false, lyricColumn: false, disc: false, paper: true },
 };
 const readingSkin = (c: Context) => READING_SKINS[c.theme];
@@ -145,7 +146,6 @@ function editableDirection(i: AlbumItem, c: Context): string {
 const RECORD_KINDS: readonly AlbumBlockKind[] = ["nicknames", "firsts", "bond", "progress", "intimacy"];
 const RECORDS_LABEL = "기록";
 const isLoose = (i: AlbumItem) => i.id.startsWith("unassigned:") || Boolean(i.origin?.sourceId.startsWith("unassigned:"));
-const lineKey = (i: AlbumItem) => i.origin?.sourceId ?? albumLine(i).trim();
 const readingTitle = (block: AlbumBlock, c: Context) => block.title ?? albumThemeVoice(c.theme).blocks[block.kind].title;
 function sceneDates(chapter: AlbumItem): string[] {
   return sortAlbumItemsByDate(scenes(chapter)).map(s => s.fields.date).filter((v): v is string => Boolean(v));
@@ -224,12 +224,20 @@ function readingTrack(n: number, c: Context): string {
   return n <= half ? `A${n}` : `B${n - half}`;
 }
 function readingChapter(chapter: AlbumItem, n: number, id: string, c: Context): string {
-  if (!isChapter(chapter)) return readingScene(chapter, c);
+  if (!isChapter(chapter)) {
+    const scene = readingScene(chapter, c);
+    return c.theme === "holiday" && c.options.mode !== "edit" ? `<div id="${id}" tabindex="-1">${scene}</div>` : scene;
+  }
   const f = fields(chapter, c), rows = scenes(chapter).filter(s => c.options.mode === "edit" || !s.hidden);
   const title = (tag: string) => isLoose(chapter) && !chapter.edited.title && c.options.mode === "edit"
     ? f.get("title", tag, "", "").replace('data-placeholder="제목 쓰기"', `data-placeholder="${esc(chapterTitle(chapter))}"`)
     : f.get("title", tag, "", chapterTitle(chapter));
   const span = [isLoose(chapter) ? "" : readingSpan(chapter), `장면 ${rows.length}`].filter(Boolean).join(" · ");
+  if (c.theme === "holiday") {
+    const head = `<header class="hp-heading"><div><small>${["첫 번째", "두 번째", "세 번째"][n - 1] ?? `${n}번째`} 선물</small>${title("h2")}</div></header>`;
+    const lede = chapter.fields.summary?.trim() || c.options.mode === "edit" ? f.get("summary", "p", "rd-lede") : "";
+    return `<section class="rd-chapter alb-item hp-ch-${(n - 1) % 3}"${editAttr("item", chapter.id, c)}${c.options.mode === "edit" ? "" : ` id="${id}" tabindex="-1"`}>${head}${lede}${chapter.photos.length ? `<div class="rd-chapter-art">${readingPhotos(chapter, c)}</div>` : ""}${rows.map(s => readingScene(s, c)).join("")}</section>`;
+  }
   if (readingSkin(c).paper) {
     const head = `<header><h2><i aria-hidden="true">${n}</i>${title("span")}</h2><p class="rd-span">${esc(span)}</p>${chapter.fields.summary?.trim() || c.options.mode === "edit" ? f.get("summary", "p", "rd-lede") : ""}</header>`;
     return `<section class="rd-chapter rd-col alb-item"${editAttr("item", chapter.id, c)}${c.options.mode === "edit" ? "" : ` id="${id}" tabindex="-1"`}><div class="rd-dbl"></div>${head}${chapter.photos.length ? `<div class="rd-chapter-art">${readingPhotos(chapter, c)}</div>` : ""}${rows.map(s => readingScene(s, c)).join("")}</section>`;
@@ -242,15 +250,20 @@ function readingChapter(chapter: AlbumItem, n: number, id: string, c: Context): 
   const head = `<div class="rd-row"><div class="rd-note rd-num" aria-hidden="true">${n}</div><header class="rd-text">${title("h2")}<p class="rd-span">${esc(span)}</p>${chapter.fields.summary?.trim() || c.options.mode === "edit" ? f.get("summary", "p", "rd-lede") : ""}</header></div>`;
   return `<section class="rd-chapter alb-item"${editAttr("item", chapter.id, c)}${c.options.mode === "edit" ? "" : ` id="${id}" tabindex="-1"`}>${head}${chapter.photos.length ? `<div class="rd-chapter-art">${readingPhotos(chapter, c)}</div>` : ""}${rows.map(s => readingScene(s, c)).join("")}</section>`;
 }
-function readingCover(c: Context): string {
+function readingCover(c: Context, together?: AlbumBlock): string {
   const { doc } = c, period = albumPeriod(doc.periodLabel), line = albumCoverQuote(doc);
   const coverPhoto = photo(doc.coverPhotoId, doc.title, c, "coverPhotoId");
   const title = c.options.mode === "edit" ? docField("h1", "title", doc.title, c, [...doc.title].length > 22 ? "long" : "")
     : `<h1 class="alb-field ${[...doc.title].length > 22 ? "long" : ""}">${esc(doc.title).replaceAll(" &amp; ", ' <i class="rd-amp">&amp;</i> ')}</h1>`;
-  const periodText = period.text ? `${period.text}${period.days > 1 ? `${readingSkin(c).callsSection ? " · " : ", "}${period.days}일` : ""}` : "";
+  const periodText = period.text ? `${period.text}${period.days > 1 ? `${readingSkin(c).callsSection || c.theme === "holiday" ? " · " : ", "}${period.days}일` : ""}` : "";
   const who = c.options.mode === "edit" ? `<p class="rd-who"${editAttr("scope", "document", c)}>${field("span", "periodLabel", periodText, c)}</p>` : periodText ? `<p class="rd-who">${esc(periodText)}</p>` : "";
   const card = doc.subtitle || c.options.mode === "edit" ? docField("p", "subtitle", doc.subtitle, c, "rd-card") : "";
   const epigraph = line || c.options.mode === "edit" ? `<blockquote class="rd-epigraph"${c.options.mode === "edit" ? ' data-album-field="coverLineId" data-pick="coverLineId" data-album-scope="document"' : ""}><p>${line ? esc(albumLine(line)) : "표지 대사 고르기"}</p>${line?.fields.speaker ? `<cite>${esc(line.fields.speaker)}</cite>` : ""}</blockquote>` : "";
+  if (c.theme === "holiday") {
+    return holidayCover(doc, { together, title, period: who, photo: coverPhoto, subtitle: card, quote: epigraph,
+      chapters: c.chapters.filter(i => !i.hidden).length,
+      jump: c.options.mode === "edit" ? undefined : (id, text) => jump(id, text, c) });
+  }
   if (readingSkin(c).paper) {
     const stamp = albumPeriodDots(doc.periodLabel);
     const periodHtml = stamp || c.options.mode === "edit" ? `<span class="rd-stamp"${editAttr("scope", "document", c)}>${field("span", "periodLabel", stamp, c)}</span>` : "";
@@ -262,12 +275,20 @@ function readingCover(c: Context): string {
   }
   return `<header class="rd-cover${coverPhoto ? " has-photo" : ""}"><div class="rd-cover-title">${title}</div>${coverPhoto ? `<div class="rd-cover-photo">${coverPhoto}</div>` : ""}<div class="rd-cover-foot"><div class="rd-cover-meta">${who}${card}</div>${epigraph}</div></header>`;
 }
-function readingQuotes(items: AlbumItem[], _shown: Set<string>, c: Context): string {
-  const rows = items.filter(i => c.options.mode === "edit" || !i.hidden && Boolean(albumLine(i).trim()));
+function readingQuotes(items: AlbumItem[], c: Context): string {
+  const edit = c.options.mode === "edit", holiday = c.theme === "holiday";
+  const rows = items.filter(i => edit || !i.hidden && Boolean(albumLine(i).trim()));
   if (!rows.length) return "";
-  return `<div class="rd-inter${rows.length > 1 ? " two" : ""}">${rows.map(i => {
+  const layout = holiday ? "hp-dialogue" : rows.length > 1 ? "rd-inter two" : "rd-inter";
+  return `<div class="${layout}">${rows.map(i => {
     const f = fields(i, c), day = albumDay(i.fields.date);
-    return wrap(i, "", `${f.get(textKey(i), "p")}<cite>${f.get("speaker", "span")}${day || c.options.mode === "edit" ? ` · ${f.get("date", "span", "", day)}` : ""}</cite>`, c, "blockquote");
+    const text = f.get(textKey(i), "p"), date = day || edit ? f.get("date", "span", "", day) : "";
+    if (holiday) {
+      const name = i.fields.speaker?.trim();
+      const label = name || edit ? `<cite>${f.get("speaker", "span")}</cite>` : "";
+      return wrap(i, name && name === c.doc.people.me.name.trim() ? "hp-reply" : "", label + text + date, c, "blockquote");
+    }
+    return wrap(i, "", `${text}<cite>${f.get("speaker", "span")}${date ? ` · ${date}` : ""}</cite>`, c, "blockquote");
   }).join("")}</div>`;
 }
 function readingPromises(items: AlbumItem[], c: Context): string {
@@ -336,36 +357,6 @@ function readingPeople(c: Context): string {
   });
   return `<div class="rd-people">${cards.join("")}</div>`;
 }
-function readingTogetherDays(r: AlbumTogetherRecords): string {
-  const DAY = 86_400_000, stamp = (date: string) => Date.parse(`${date}T00:00:00Z`);
-  const today = togetherLocal(r, r.asOf).date, end = stamp(today), cutoff = new Date(end); cutoff.setUTCFullYear(cutoff.getUTCFullYear() - 1);
-  const first = r.firstAt === undefined ? r.days?.[0]?.[0] ?? today : togetherLocal(r, r.firstAt).date;
-  // Draw at least 39 weeks so a young chat keeps the calendar's cell size; days before the first chat stay empty.
-  const MIN_WEEKS = 39;
-  const start = Math.max(stamp(first), cutoff.getTime()), shown = Math.min(start, end - (MIN_WEEKS * 7 - 1) * DAY);
-  const monday = shown - ((new Date(shown).getUTCDay() + 6) % 7) * DAY;
-  const weeks = Math.max(1, Math.ceil((end - monday + DAY) / (7 * DAY))), days = new Map(r.days);
-  const values = (r.days ?? []).filter(([date, count]) => stamp(date) >= start && stamp(date) <= end && count > 0).map(([, n]) => n).sort((a, b) => a - b);
-  const quartiles = [.25, .5, .75].map(p => values[Math.max(0, Math.ceil(values.length * p) - 1)] ?? 0);
-  const labels: { column: number; label: string }[] = [], cells: string[] = [];
-  let month = "";
-  for (let i = 0; i < weeks * 7; i++) {
-    const time = monday + i * DAY, date = new Date(time).toISOString().slice(0, 10), count = days.get(date) ?? 0;
-    if (time < shown || time > end) { cells.push('<i class="z"></i>'); continue; }
-    if (date.slice(0, 7) !== month) {
-      month = date.slice(0, 7);
-      const column = Math.floor(i / 7) + 1, label = `<span style="grid-column:${column}">${Number(date.slice(5, 7))}월</span>`;
-      // A month that starts within two columns of the next label would overlap it; keep the later month.
-      if (labels.length && column - labels.at(-1)!.column < 3) labels.pop();
-      labels.push({ column, label });
-    }
-    const level = count ? 1 + quartiles.filter(q => count > q).length : 0;
-    cells.push(`<i class="l${level}${r.topDay?.date === date ? " top" : ""}" title="${esc(togetherDay(date, true))} · ${togetherNumber(count)}번"></i>`);
-  }
-  const startMonth = Number(new Date(shown).getUTCMonth()) + 1, endMonth = Number(today.slice(5, 7));
-  const top = r.topDay ? ` 가장 많이 만난 날은 ${Number(r.topDay.date.slice(5, 7))}월 ${Number(r.topDay.date.slice(8))}일, ${togetherNumber(r.topDay.turns)}번.` : "";
-  return `<div class="rd-days" style="--weeks:${weeks}" role="img" aria-label="${esc(`${startMonth}월부터 ${endMonth}월까지 날마다 만난 양.${top}`)}"><div class="rd-together-months">${labels.map(l => l.label).join("")}</div><div class="rd-together-cells">${cells.join("")}</div></div>${r.topDay ? `<p class="rd-note">가장 많이 만난 날 <b>${esc(togetherDay(r.topDay.date))}</b> · ${togetherNumber(r.topDay.turns)}번</p>` : ""}`;
-}
 function readingTogether(block: AlbumBlock, c: Context): string {
   const r = block.together;
   if (!r) return "";
@@ -380,10 +371,7 @@ function readingTogether(block: AlbumBlock, c: Context): string {
     }
     let body = "";
     if (card === "days") body = readingTogetherDays(r);
-    if (card === "hours") {
-      const max = Math.max(1, ...(r.hours ?? []));
-      body = `<div class="rd-hours" role="img" aria-label="${esc(`시간대별로 만난 양. ${togetherHour(r.peakHour!)}대가 가장 많음.`)}"><div class="rd-together-bars">${(r.hours ?? []).map((n, hour) => `<i style="--h:${n / max}"${hour === r.peakHour ? ' class="pk"' : ""}></i>`).join("")}</div><div class="rd-together-ticks"><span>자정</span><span>오전 6시</span><span>정오</span><span>오후 6시</span></div></div><p class="rd-note">주로 <b>${esc(togetherHour(r.peakHour!))}</b>쯤 만났어요</p>`;
-    }
+    if (card === "hours") body = readingTogetherHours(r);
     if (card === "streak") body = `<dl class="rd-ledger rd-together-ledger">${togetherStreakRows(r).map(text =>
       row(text.label, `<b>${esc(text.lead)}</b>${esc(text.value.slice(text.lead.length))}<small>${esc(text.note)}</small>`)).join("")}</dl>`;
     if (card === "quiz") body = `<p class="rd-quiz"><b>${togetherNumber(r.quiz!.answered)}문제</b> 중 ${togetherNumber(r.quiz!.correct)}개 맞힘</p><p class="rd-note">${esc(text.note)}</p>`;
@@ -403,7 +391,9 @@ function renderReading(doc: AlbumDocument, c: Context): { html: string; sections
   const isRecord = (kind: AlbumBlockKind) => RECORD_KINDS.includes(kind) && !(skin.callsSection && kind === "nicknames");
   const alignAfter = (part: string) => skin.rail ? `<div class="rd-shell rd-shell--after"><div aria-hidden="true"></div><div class="rd-main">${part}</div></div>` : part;
   const blocks = doc.blocks.map((block, index) => ({ block, index })).filter(({ block }) => edit || !block.hidden);
-  const shown = new Set(c.chapters.flatMap(scenes).flatMap(s => (s.children ?? []).filter(q => !q.hidden).flatMap(q => [lineKey(q), albumLine(q).trim()])));
+  // A holiday cover owns the recap in reading modes. Keep the source block in the editor and in coverless albums.
+  const recap = c.theme === "holiday" && blocks.some(({ block }) => block.kind === "cover")
+    ? blocks.find(({ block }) => !block.hidden && block.kind === "together" && visibleTogetherCards(block).length)?.block : undefined;
   const sections: AlbumSection[] = [], sectionLinks: { id: string; label: string }[] = [];
   const push = (id: string, blockId: string, label: string) => sections.push({ id, blockId, label, number: two(sections.length + 1) });
   let chapterNo = 0, html = "", toc = "", storyOpen = false;
@@ -413,7 +403,13 @@ function renderReading(doc: AlbumDocument, c: Context): { html: string; sections
     const { block, index } = blocks[n]!, id = `album-section-${index}`, sub = { ...c, index };
     const items = block.items.filter(i => edit || !i.hidden);
     if (storyOpen && block.kind !== "story") { parts.push("</div></div>"); storyOpen = false; }
-    if (block.kind === "cover") { parts.push(`<div class="alb-block alb-block--cover"${editAttr("block", block.id, c)}${edit ? "" : ` id="${id}" tabindex="-1"`}>${readingCover(sub)}</div>`, "\u0000toc"); push(id, block.id, doc.title); continue; }
+    if (!edit && block === recap) continue;
+    if (block.kind === "cover") {
+      parts.push(`<div class="alb-block alb-block--cover"${editAttr("block", block.id, c)}${edit ? "" : ` id="${id}" tabindex="-1"`}>${readingCover(sub, recap)}</div>`, "\u0000toc");
+      push(id, block.id, doc.title);
+      if (!edit && recap) push("hp-card-0", recap.id, readingTitle(recap, c));
+      continue;
+    }
     if (block.kind === "story") {
       const chapters = items.map(chapter => { const number = ++chapterNo, cid = `album-chapter-${index}-${number}`; push(cid, block.id, chapterTitle(chapter) || `${number}`); return { chapter, number, cid }; });
       const entries = chapters.map(({ chapter, number, cid }) => `<li>${jump(cid, `<i>${readingTrack(number, c)}</i><b>${esc(chapterTitle(chapter))}</b><u class="rd-leader" aria-hidden="true"></u><span>${isLoose(chapter) ? "" : esc(readingSpan(chapter))}</span>`, c)}</li>`);
@@ -447,7 +443,7 @@ function renderReading(doc: AlbumDocument, c: Context): { html: string; sections
     const title = readingTitle(block, c);
     let body = "";
     if (block.kind === "together") { body = readingTogether(block, sub); if (!body && !edit) continue; }
-    else if (block.kind === "quotes") body = readingQuotes(items, shown, sub);
+    else if (block.kind === "quotes") body = readingQuotes(items, sub);
     else if (block.kind === "promises") body = items.length ? readingPromises(items, sub) : "";
     else if (block.kind === "hearts") body = items.length ? readingHearts(items, sub) : "";
     else if (block.kind === "intro") body = readingPeople(sub);
