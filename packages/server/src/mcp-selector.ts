@@ -1,5 +1,5 @@
 import {recordTranslationCall} from './processing-records.js';
-import { withAuxiliaryStoryFraming, ROLEPLAY_ARCHIVE_FRAMING } from "@rcm/shared";
+import { withAuxiliaryStoryFraming, ROLEPLAY_ARCHIVE_FRAMING, type RisuRecallPrompt } from "@rcm/shared";
 import { McpSelectorConfigSchema, defaultMcpSelectorConfig, estimateTokens,
   type McpSelectorConfig, type McpSelectorPublicConfig } from "@rcm/shared";
 import type { RcmDatabase } from "./db.js";
@@ -8,6 +8,7 @@ import { ServerLlmStore, validateEndpoint, normalizeDirectGeminiThinking,
   requestStructuredProvider, testProviderConnection, ProviderRequestError } from "./server-llm.js";
 
 type Config = Omit<McpSelectorConfig,"apiKey">;
+export type AskRisu = (messages: RisuRecallPrompt["messages"], timeoutMs: number, signal: AbortSignal) => Promise<string>;
 export interface SelectorCandidate { id:string; record?:string; time?:string; sourceOrder?:number; text:string; parts?:Array<{key:string;value:Record<string,unknown>}> }
 /** Share exact atoms with identical metadata, never prose from distinct events. */
 export function selectorInput(query:string,candidates:SelectorCandidate[],formatCorrection?:string):string {
@@ -90,11 +91,12 @@ export class McpSelector {
     if(parsed.provider==="vertex"&&parsed.serviceTier!=="standard"&&new URL(parsed.endpoint).hostname!=="aiplatform.googleapis.com")throw new Error("Vertex Flex/Priority requires the global endpoint");
     const {apiKey,...config}=parsed;
     const key=this.credentials.input(config,apiKey);
-    if(config.enabled&&!key)throw new Error("MCP provider credentials are not configured");
+    if(config.enabled&&config.engine==="server"&&!key)throw new Error("MCP provider credentials are not configured");
     return {config,key,saveKey:Boolean(apiKey)};
   }
   async testConnection(input:unknown,signal:AbortSignal):Promise<void> {
     const {config,key}=this.prepareConfig(input);
+    if(config.engine==="risu")throw new Error("Risu runs in the plugin");
     await testProviderConnection(this.llm,config,key,signal);
   }
   update(input:unknown):McpSelectorPublicConfig {
@@ -104,15 +106,40 @@ export class McpSelector {
     this.config=config;return this.publicConfig;
   }
   clearDedicatedKey():void {this.credentials.save(this.config,null);}
-  async select(query:string,candidates:SelectorCandidate[],signal:AbortSignal,answerTokenBudget?:number,chatId?:string):Promise<{ids?:string[];answer?:string;diagnostic:SelectorDiagnostic}> {
-    const config={...this.config}, apiKey=this.credentials.resolve(config), started=performance.now();
-    const diagnostic:SelectorDiagnostic={enabled:config.enabled,outcome:"disabled",provider:config.provider,model:config.model,calls:0,elapsedMs:0,candidates:candidates.length,inputTokens:0,selectedIds:[]};
+  async select(query:string,candidates:SelectorCandidate[],signal:AbortSignal,answerTokenBudget?:number,chatId?:string,askRisu?:AskRisu):Promise<{ids?:string[];answer?:string;diagnostic:SelectorDiagnostic}> {
+    const config={...this.config}, started=performance.now();
+    const risu=config.engine==="risu";
+    const diagnostic:SelectorDiagnostic={enabled:config.enabled,outcome:"disabled",provider:risu?"risu":config.provider,model:risu?"submodel":config.model,calls:0,elapsedMs:0,candidates:candidates.length,inputTokens:0,selectedIds:[]};
     if(!config.enabled)return {diagnostic};
     const inputStarted=performance.now();
     const messages:Array<{role:"system"|"user";content:string}>=withAuxiliaryStoryFraming([{role:"system",content:selectorSystemPrompt},{role:"user",content:selectorInput(query,candidates)}],this.llm.config.relaxAuxiliaryCensorship===true);
     diagnostic.inputTokens=estimateTokens(JSON.stringify(messages));
     diagnostic.inputSerializationMs=performance.now()-inputStarted;
-    if(!apiKey||!candidates.length||diagnostic.inputTokens>config.maxInputTokens){diagnostic.outcome="fallback";diagnostic.failure=!apiKey?"credentials":!candidates.length?"no_candidates":"input_budget";return {diagnostic};}
+    if(!candidates.length||diagnostic.inputTokens>config.maxInputTokens){diagnostic.outcome="fallback";diagnostic.failure=!candidates.length?"no_candidates":"input_budget";return {diagnostic};}
+    const selected=(raw:string)=>{
+      const ids=citedBundleIds(raw,new Set(candidates.map(candidate=>candidate.id)));
+      diagnostic.selectedIds=ids;diagnostic.answerChars=raw.length;diagnostic.outcome="selected";delete diagnostic.failure;
+      return {ids,answer:raw,diagnostic};
+    };
+    if(risu){
+      diagnostic.outcome="fallback";
+      if(!askRisu||signal.aborted){diagnostic.failure="unavailable";return {diagnostic};}
+      const start=Date.now();
+      try {
+        const raw=(await askRisu(messages,config.llmTimeoutMs,signal)).trim();
+        diagnostic.calls=1;
+        if(raw && !signal.aborted)return selected(raw);
+        diagnostic.failure="risu_failed";
+      } catch {
+        diagnostic.failure=signal.aborted?"cancelled":"timeout";
+      } finally {
+        diagnostic.elapsedMs=performance.now()-started;
+        if(chatId&&diagnostic.calls)recordTranslationCall(this.db,{chatId,purpose:"mcp_selector",site:"risu",slot:"submodel",startedAt:start,durationMs:Date.now()-start,itemCount:0,outcome:diagnostic.failure?"failed":"succeeded"});
+      }
+      return {diagnostic};
+    }
+    const apiKey=this.credentials.resolve(config);
+    if(!apiKey){diagnostic.outcome="fallback";diagnostic.failure="credentials";return {diagnostic};}
     let ids:string[]|undefined, answer:string|undefined;
     for(let attempt=0;attempt<=config.retries;attempt++) {
       if(estimateTokens(JSON.stringify(messages))>config.maxInputTokens){diagnostic.outcome="fallback";diagnostic.failure="input_budget";break;}
@@ -128,11 +155,9 @@ export class McpSelector {
         const usage=result.usage;callUsage=usage;
         for(const [field,value] of [["promptTokens",usage?.prompt_tokens??usage?.promptTokenCount],["completionTokens",usage?.completion_tokens??usage?.candidatesTokenCount],["cost",usage?.cost]] as const)
           if(typeof value==="number"&&Number.isFinite(value))diagnostic[field]=(diagnostic[field]??0)+value;
-        const allowed=new Set(candidates.map(candidate=>candidate.id));
         if(["length","MAX_TOKENS"].includes(String(result.finishReason)))throw new ProviderRequestError("json");
         const raw=result.content.trim();if(!raw)throw new ProviderRequestError("json");
-        ids=citedBundleIds(raw,allowed);answer=raw;diagnostic.selectedIds=ids;diagnostic.answerChars=answer.length;
-        diagnostic.outcome=answer.length?"selected":"empty";delete diagnostic.failure;break;
+        ({ids,answer}=selected(raw));break;
       } catch(error) {
         callError=error;callUsage??=(error as any)?.usage;
         const failure=controller.signal.aborted?controller.signal.reason:error;

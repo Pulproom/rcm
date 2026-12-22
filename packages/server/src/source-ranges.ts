@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { publicKnowledgeScope } from "./item-access.js";
 import { contiguousSourceRangeSelection, estimateTokens } from "@rcm/shared";
 import type { RcmDatabase } from "./db.js";
-import { editProtectedMessageIds } from "./turn-clock.js";
+import { closedTurnInputSql, editProtectedMessageIds } from "./turn-clock.js";
 import { fingerprintMatches, isOrdinalFallbackMessageId, parseSourceFingerprintJson } from "./source-fingerprint.js";
 import { stripThoughtBlocks } from "./source-text.js";
 
@@ -38,6 +38,16 @@ export function rangeMessages(db: RcmDatabase, chatId: string, messageIds?: stri
     lifecycle,host_visibility AS visibility,extraction_state AS extractionState,memory_excluded AS memoryExcluded
     FROM messages WHERE chat_id=? ${messageIds === undefined ? '' : 'AND message_id IN (SELECT value FROM json_each(?))'}
     ORDER BY ordinal,message_id`).all(chatId, ...(messageIds === undefined ? [] : [JSON.stringify(messageIds)])) as RangeMessage[];
+}
+
+/** Apply today's input policy to a new call without changing the original batch or its evidence. */
+export function modelRangeSources(db:RcmDatabase,chatId:string,messageIds:string[]) {
+  const chat=db.prepare('SELECT include_user_messages FROM chats WHERE id=?').get(chatId) as {include_user_messages:number};
+  const rows=rangeMessages(db,chatId,messageIds).filter(row=>!row.memoryExcluded &&
+    (row.role==='assistant' || (chat.include_user_messages && row.role==='user' && row.extractionState!=='skipped_policy')));
+  if (!rows.length) throw failure('현재 설정으로 정리할 원문이 없어요');
+  const rawTokens=rows.reduce((sum,row)=>sum+estimateTokens(stripThoughtBlocks(row.content ?? '')),0);
+  return {rows,rawTokens};
 }
 
 /** Additions need settled source, independently of batch replay/range eligibility. */
@@ -163,6 +173,15 @@ export function listSourceRanges(db: RcmDatabase, chatId: string, matchingMessag
       memoryIds: memories.filter((memory) => memory.source_batch_id === row.id || [...relatedEvidence.get(memory.id)!].some((id) => ids.includes(id))).map((memory) => memory.id), groupIds };
   });
   const covered = new Set(ranges.flatMap((row) => row.sourceMessageIds));
+  // An unbatched input has no independent work after its reply closes. Still
+  // show explicit exclusions so the user can undo them.
+  const unassigned=[...messages.values()].filter(row=>row.role==='user' && !row.memoryExcluded && !covered.has(row.id) && isCurrentRangeMessage(row));
+  if (unassigned.length) {
+    const closed=db.prepare(`SELECT message_id FROM messages m WHERE chat_id=?
+      AND message_id IN (SELECT value FROM json_each(?)) AND ${closedTurnInputSql}`)
+      .all(chatId,JSON.stringify(unassigned.map(row=>row.id))) as {message_id:string}[];
+    for (const row of closed) covered.add(row.message_id);
+  }
   for (const message of messages.values()) {
     if (covered.has(message.id) || !isCurrentRangeMessage(message) || matching && !matching.has(message.id)) continue;
     const exclusionReason = memoryExclusionReason(db,chatId,message);

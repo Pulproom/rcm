@@ -111,7 +111,7 @@ import { dailyMemoryKey, selectDailyMemory, type DailyMemoryView } from "./dashb
 import { holidayForStoryDate } from "./dashboard/holidays.js";
 import { birthdayPeople, birthdaysForStoryDate } from "./dashboard/birthdays.js";
 import { birthdayMark, holidayMark, HOLIDAY_CSS } from "./dashboard/holiday-view.js";
-import { applyWallpaper, selectWallpaper, wallpaperPicker, WALLPAPER_CSS } from "./dashboard/phone/wallpaper.js";
+import { selectWallpaper, wallpaperPicker, WALLPAPER_CSS } from "./dashboard/phone/wallpaper.js";
 import { createHomePhoto } from "./dashboard/phone/home-photo.js";
 import { createHomeSnow, SNOW_CSS } from "./dashboard/snow.js";
 import { renderDailyMemory } from "./dashboard/daily-memory-view.js";
@@ -1414,7 +1414,7 @@ export function overview(state: RuntimeState, data: DashboardData, translations:
   if (!loaded && !data.memories.length) {
     const failed = data.failedDatasets?.some((dataset) => dashboardDatasetsForTab("overview").includes(dataset));
     const body = lineagePanel(data) || (failed ? notice("데이터를 불러오지 못했어요.", { tone: "cut", action: btn("다시 시도", { kind: "quiet", action: "refresh", hit: true }) }) : loading());
-    return `<div class="home"><h1 class="sr-only">홈</h1>${openNotice}<div class="home__poster"><section class="poster is-empty">${body}</section></div></div>`;
+    return `<div class="home home--loading"><h1 class="sr-only">홈</h1>${openNotice}<div class="home__poster"><section class="poster is-empty">${body}</section></div></div>`;
   }
   const canonicalLanguage = dashboardCanonicalLanguage(state, state.current?.chatId, data);
   const translationDisplay: TranslationDisplay = canonicalLanguage === "ko" ? "en" : state.settings.translationDisplay;
@@ -4247,7 +4247,6 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
   document.documentElement.lang = "ko";
   document.documentElement.dataset.theme = filmTheme(state.settings.dashboardTheme);
   document.documentElement.dataset.skin = "phone";
-  applyWallpaper(document,state.settings);
   document.title = "Risu Cognitive Memory";
   if (!document.getElementById("rcm-style")) {
     document.head.innerHTML = `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">${DASHBOARD_FONT_LINKS}<style id="rcm-style">${dashboardStylesheet()}</style>`;
@@ -4269,6 +4268,10 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     render: invalidate => render(invalidate), refresh: () => refresh({ forceApply: true }),
     confirm: confirmDashboard, drainWorker: () => { void drainWorker(state, client); },
   });
+  // Start the authenticated lookup while the host mounts the dashboard.
+  const homePhoto = createHomePhoto(root, client, () => state.settings, () => markSettingsEdited(), () =>
+    confirmDashboard("설정을 저장하면 모든 기기에서 이 사진이 삭제돼요.", false, { title:"배경 사진을 삭제할까요?", confirm:"삭제", danger:true }));
+  void homePhoto.load(isServerConfigured(state.settings));
   await setToastDashboard(state, document);
   let activeTab: Tab = focusSettings ? "settings" : "overview";
   const albumShelf = createAlbumShelfController(root, client, {
@@ -4490,8 +4493,6 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     settingsRevision++;
     formDirty = true;
   };
-  const homePhoto = createHomePhoto(root, client, () => state.settings, markSettingsEdited, () =>
-    confirmDashboard("설정을 저장하면 모든 기기에서 이 사진이 삭제돼요.", false, { title:"배경 사진을 삭제할까요?", confirm:"삭제", danger:true }));
   let newDataAvailable = false;
   let pendingData: DashboardData | undefined;
   let renderedPageTab: Tab | undefined;
@@ -4736,7 +4737,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       throw Object.assign(new Error(SERVER_SETUP_REQUIRED), { code: "SERVER_SETUP_REQUIRED" });
     }
     const nextTranslation=formData.has("translationServerProvider")?readTranslationConnectionSettings(formData):undefined;
-    const nextMcp=formData.has("mcpModel")?readMcpSelectorSettings(formData):undefined;
+    const nextMcp=formData.has("mcpModel")?readMcpSelectorSettings(formData,data.health?.mcpSelector):undefined;
     const chatSettings = readChatSettingsChange(state, form, formData);
     const { chatWasEnabled } = chatSettings;
     const turnLimits = readChatTurnLimits(values);
@@ -4859,7 +4860,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       }
     }
     if(serverConfigured&&nextMcp) {
-      const currentMcp=data.health?.mcpSelector;
+      const currentMcp=data.health?.mcpSelector && {...data.health.mcpSelector, engine:data.health.mcpSelector.engine??"server"};
       const changed=Boolean(nextMcp.apiKey)||!currentMcp||Object.entries(nextMcp).some(([key,value])=>key!=="apiKey"&&(currentMcp as any)[key]!==value);
       if(changed){
         const response=await client.request<{config:McpSelectorPublicConfig}>("/v1/admin/mcp-selector",{method:"PUT",body:JSON.stringify(nextMcp)});
@@ -8386,7 +8387,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       if (staticModel) staticModel.hidden = engine !== "risu" || input.value !== "static";
       return;
     }
-    if(["mcpProvider","mcpEndpoint","mcpCredentialSource"].includes(input.name)) {updateMcpSelectorControls(root,input.name);return;}
+    if(["mcpEngine","mcpProvider","mcpEndpoint","mcpCredentialSource"].includes(input.name)) {updateMcpSelectorControls(root,input.name);return;}
     if (input.name === "serverLlmProvider") {
       maskSecretInputs(root);
       const configured = new Set((input.dataset.configuredProviders ?? "").split(",").filter(Boolean));
@@ -8458,6 +8459,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
   await state.setStatusWidgetHidden?.(true);
   try { await risuai.showContainer("fullscreen"); }
   catch (error) {
+    homePhoto.dispose();
     await state.setStatusWidgetHidden?.(false);
     throw error;
   }
@@ -8469,7 +8471,6 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
   state.dashboardOpen = true;
   state.requestActivityRefresh?.();
   const themeReady = applyDashboardTheme(state.settings.dashboardTheme);
-  void homePhoto.load(isServerConfigured(state.settings));
   lastServerActivitySignature = serverActivitySignature();
   lastLiveDataSignature = dashboardLiveDataSignature(state.statusSummary, state.current);
   const toolRegistrationSignature = () => JSON.stringify([state.memoryToolRegistration?.status, state.memoryToolRegistration?.failures]);

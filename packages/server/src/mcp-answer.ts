@@ -15,7 +15,7 @@ import { type McpRerankDiagnostic } from "./mcp-rerank.js";
 import type { EvidenceReranker } from "./reranker.js";
 import { type McpSourceSpanDiagnostic } from "./mcp-source-span.js";
 import { collectStateEvidence, selectStateEvidence, stateMcpEvidence, type StateEvidence } from "./state-evidence.js";
-import { McpSelector, type SelectorDiagnostic } from "./mcp-selector.js";
+import { McpSelector, type AskRisu, type SelectorDiagnostic } from "./mcp-selector.js";
 import { mcpEvidenceVersion, selectorBundles } from "./mcp-selector-bundles.js";
 
 /** Only a delivered current recognition row replaces the Names pair. */
@@ -40,6 +40,7 @@ export async function finalizeMcpAnswer(db: RcmDatabase, chatId: string, result:
   currentMessageId?: string;
   stateEvidence?: () => StateEvidence[];
   selector?: Pick<McpSelector,"publicConfig"|"select">; signal?:AbortSignal; isCurrent?:()=>boolean;
+  askRisu?: AskRisu;
 }): Promise<{ answers: McpQuestionAnswer[]; rerank: McpRerankDiagnostic; sourceSpans: McpSourceSpanDiagnostic; selector?:SelectorDiagnostic; timings: Record<string, number> }> {
   if (options.audience) options = { ...options, archiveView: options.audience.kind === "author" };
   const sourceStarted = performance.now();
@@ -164,7 +165,7 @@ export async function finalizeMcpAnswer(db: RcmDatabase, chatId: string, result:
     timings.selectorInputBuildMs = performance.now() - stageStarted;
     timings.selectorSourceOrderReadMs = bundles.sourceOrderReadMs;
     stageStarted = performance.now();
-    const selection=await options.selector!.select(options.query,bundles.candidates,options.signal??new AbortController().signal,Math.max(128,options.tokenBudget-200),chatId);
+    const selection=await options.selector!.select(options.query,bundles.candidates,options.signal??new AbortController().signal,Math.max(128,options.tokenBudget-200),chatId,options.askRisu);
     timings.selectorAwaitMs = performance.now() - stageStarted;
     selectorDiagnostic=selection.diagnostic;
     selectorDiagnostic.bundles=[...bundles.manifest].map(([id,evidence])=>({id,atomKeys:evidence.map(e=>e.atomKey)}));

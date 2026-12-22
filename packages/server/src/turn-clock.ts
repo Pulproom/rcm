@@ -24,10 +24,17 @@ export function editProtectedMessageIds(db: RcmDatabase, chatId: string, editPro
 
 
 /** Owned transcript structure only: excluded/processed replies still delimit turns. */
-export const originalTurnKeySql = `CASE WHEN m.role='assistant' THEN m.message_id ELSE (
-  SELECT a.message_id FROM messages a WHERE a.chat_id=m.chat_id AND a.ordinal>=m.ordinal
+const nextReplySql = `FROM messages a WHERE a.chat_id=m.chat_id AND a.ordinal>=m.ordinal
     AND a.role='assistant' AND a.lifecycle IN ('committed','client_pruned') AND a.host_visibility IN ('active','all_before')
-  ORDER BY a.ordinal,a.message_id LIMIT 1) END`;
+  ORDER BY a.ordinal,a.message_id LIMIT 1`;
+export const originalTurnKeySql = `CASE WHEN m.role='assistant' THEN m.message_id ELSE (
+  SELECT a.message_id ${nextReplySql}) END`;
+
+// Inputs never receive a standalone job. Derive this from the live reply so
+// undoing its exclusion immediately reopens the original turn.
+export const closedTurnInputSql = `(CASE WHEN m.role='user' THEN (
+  SELECT a.memory_excluded=1 OR a.extraction_state IN ('done','encapsulated','skipped_policy','excluded_episode')
+  ${nextReplySql}) END IS 1)`;
 
 export function responseTurns<T extends {role:string;turn_key?:string|null}>(messages:T[]):T[][] {
   const turns:T[][]=[];

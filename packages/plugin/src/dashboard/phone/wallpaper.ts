@@ -59,14 +59,15 @@ export const WALLPAPER_CSS = `
 .wp-frame.mobile b::after { top:114%; left:5%; width:90%; height:60%; }
 .wp-editor [role="status"] { color:var(--ink-2); }
 :root { --photo-shade:linear-gradient(180deg,rgba(0,0,0,.28),rgba(0,0,0,.12) 60%); }
-:root[data-scene]:has(.lock) { scrollbar-gutter:auto; scrollbar-width:none; }
-:root[data-scene] body.film:has(.lock) { isolation:isolate; }
-:root[data-scene] body.film:has(.lock)::before { content:""; position:fixed; inset:0; pointer-events:none; z-index:-2;
+:root[data-photo-pending] .app { --lock-wallpaper:var(--house); }
+:root[data-scene]:has(.lock,.home--loading) { scrollbar-gutter:auto; scrollbar-width:none; }
+:root[data-scene] body.film:has(.lock,.home--loading) { isolation:isolate; }
+:root[data-scene] body.film:has(.lock,.home--loading)::before { content:""; position:fixed; inset:0; pointer-events:none; z-index:-2;
   background-image:var(--photo-shade),var(--home-photo); background-size:cover; background-position:var(--photo-desktop); }
 @media(max-width:899px) {
-  :root[data-scene] body.film:has(.lock)::before { background-position:var(--photo-mobile); }
+  :root[data-scene] body.film:has(.lock,.home--loading)::before { background-position:var(--photo-mobile); }
 }
-:root[data-scene] .app:has(.lock):not(:has(.album-shelf,.album-wizard,.album-view)) { background:transparent; color:var(--ink); }
+:root[data-scene] .app:has(.lock,.home--loading):not(:has(.album-shelf,.album-wizard,.album-view)) { background:transparent; color:var(--ink); }
 :root[data-scene] .lock { --lock-glass:var(--glass-strong); --date-ink:var(--avatar-light-ink); --date-shadow:0 2px 12px var(--avatar-dark-ink); }
 :root[data-scene] .lock__time { position:relative; }
 :root[data-scene] :is(.lock__date,.lock__day) { color:var(--date-ink); text-shadow:var(--date-shadow); }

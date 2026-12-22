@@ -10,8 +10,12 @@ export function mcpSelectorSettings(config?:McpSelectorPublicConfig,configuredPr
   const options=(values:ReadonlyArray<readonly [string,string]>,selected:string)=>values.map(([value,label])=>`<option value="${value}" ${value===selected?"selected":""}>${label}</option>`).join("");
   return `<div class="setting-group" data-mcp-selector data-key-provider="${escape(c.provider)}" data-key-endpoint="${escape(c.endpoint)}" data-key-saved="${c.dedicatedKeyConfigured}"><h3 class="model-section-title">기억 검색 (MCP)</h3>
     <div class="form__row">
-    <label class="field field--check"><span><input type="checkbox" name="mcpEnabled" ${c.enabled?"checked":""}> 검색 보조 모델 사용</span><small class="sub">기억 도구가 불릴 때 필요한 기억을 골라 줘요. Gemini Flash 계열을 권장해요.</small></label>
-
+    <label class="field field--check"><span><input type="checkbox" name="mcpEnabled" ${c.enabled?"checked":""}> 검색 보조 모델 사용</span><small class="sub">메인 모델이 기억을 물으면 보조 모델이 검색 결과를 읽고 질문에 맞게 정리해요. 꺼도 RCM이 관련 기억을 직접 찾아 전달해요.</small></label>
+    ${c.engine ? `<label class="field"><span>호출 방식</span><select name="mcpEngine">${options([["server","서버 직접 연결"],["risu","Risu 보조 모델"]],c.engine)}</select></label>` : ""}
+    </div>
+    <p class="sub" data-mcp-risu ${c.engine==="risu"?"":"hidden"}>현재 Risu에 지정한 보조 모델로 질문과 검색한 기억을 보내요. Provider Manager 등 외부 플러그인을 쓰면 보조 모델의 도구 사용을 꺼주세요. 도구를 다시 호출해 비용이 늘 수 있어요.</p>
+    <div data-mcp-server ${c.engine==="risu"?"hidden":""}>
+    <div class="form__row">
       <label class="field"><span>모델 ID</span><input name="mcpModel" placeholder="${capability.defaultModel || "사용할 모델 ID"}" value="${escape(c.model)}"></label>
       <label class="field" ${capability.serviceTier ? "" : "hidden"}><span>처리 등급</span><select name="mcpServiceTier">${options([["standard","Standard"],["flex","Flex"],["priority","Priority"]],c.serviceTier)}</select></label>
     </div>
@@ -23,26 +27,37 @@ export function mcpSelectorSettings(config?:McpSelectorPublicConfig,configuredPr
       <label class="field" ${capability.temperature ? "" : "hidden"}><span>Temperature</span><input name="mcpTemperature" type="number" min="0" max="2" step="0.05" value="${c.temperature}"></label>
       <label class="field" ${capability.thinking ? "" : "hidden"}><span>Thinking</span><select name="mcpThinking">${options([["default","기본값"],["off","Off"],["low","Low"],["medium","Medium"],["high","High"]],c.thinking)}</select></label>
     ${connectionCheck("mcp", `<span class="settings-action__end" data-remove-mcp-row ${c.dedicatedKeyConfigured&&c.credentialSource==="dedicated"?"":"hidden"}><button class="btn btn--danger" type="button" data-action="remove-mcp-key">저장된 키 제거</button></span>`)}</div></details>
-    <details class="settings-advanced"><summary>처리량과 재시도</summary><div class="form__row">
+    </div>
+    <details class="settings-advanced"><summary>호출 한도</summary><div class="form__row">
       <label class="field"><span>호출당 최대 입력 토큰</span><input name="mcpMaxInputTokens" type="number" min="1024" max="128000" value="${c.maxInputTokens}"></label>
-      <label class="field"><span>호출당 최대 출력 토큰</span><input name="mcpMaxOutputTokens" type="number" min="256" max="32000" value="${c.maxOutputTokens}"></label>
+      <label class="field" data-mcp-server ${c.engine==="risu"?"hidden":""}><span>호출당 최대 출력 토큰</span><input name="mcpMaxOutputTokens" type="number" min="256" max="32000" value="${c.maxOutputTokens}"></label>
       <label class="field"><span>호출 대기 시간 · 초</span><input name="mcpTimeoutSeconds" type="number" min="5" max="300" value="${c.llmTimeoutMs/1000}"></label>
-      <label class="field"><span>최대 재시도 횟수</span><input name="mcpRetries" type="number" min="0" max="2" value="${c.retries}"><small class="sub">시간 초과·인증 오류는 재시도하지 않아요.</small></label>
+      <label class="field" data-mcp-server ${c.engine==="risu"?"hidden":""}><span>최대 재시도 횟수</span><input name="mcpRetries" type="number" min="0" max="2" value="${c.retries}"><small class="sub">시간 초과·인증 오류는 재시도하지 않아요.</small></label>
     </div></details>
   </div>`;
 }
 
-export function readMcpSelectorSettings(form:FormData) {
-  return McpSelectorConfigSchema.parse({enabled:form.has("mcpEnabled"),provider:form.get("mcpProvider"),endpoint:form.get("mcpEndpoint"),
+export function readMcpSelectorSettings(form:FormData, current?:McpSelectorPublicConfig) {
+  const limits={enabled:form.has("mcpEnabled"),engine:form.get("mcpEngine")??"server",
+    maxInputTokens:Number(form.get("mcpMaxInputTokens")),llmTimeoutMs:Number(form.get("mcpTimeoutSeconds"))*1000};
+  if(limits.engine==="risu") return McpSelectorConfigSchema.parse({...(current??defaultMcpSelectorConfig),...limits});
+  return McpSelectorConfigSchema.parse({...limits,provider:form.get("mcpProvider"),endpoint:form.get("mcpEndpoint"),
     model:form.get("mcpModel"),credentialSource:form.get("mcpCredentialSource"),temperature:Number(form.get("mcpTemperature")),
-    thinking:form.get("mcpThinking"),serviceTier:providerCapability(String(form.get("mcpProvider"))).serviceTier?form.get("mcpServiceTier"):"standard",maxInputTokens:Number(form.get("mcpMaxInputTokens")),
-    maxOutputTokens:Number(form.get("mcpMaxOutputTokens")),llmTimeoutMs:Number(form.get("mcpTimeoutSeconds"))*1000,retries:Number(form.get("mcpRetries")),
+    thinking:form.get("mcpThinking"),serviceTier:providerCapability(String(form.get("mcpProvider"))).serviceTier?form.get("mcpServiceTier"):"standard",
+    maxOutputTokens:Number(form.get("mcpMaxOutputTokens")),retries:Number(form.get("mcpRetries")),
     ...(form.get("mcpCredentialSource")==="dedicated"&&String(form.get("mcpApiKey")??"").trim()?{apiKey:String(form.get("mcpApiKey")).trim()}:{}),
   });
 }
 
 export function updateMcpSelectorControls(root:HTMLElement,changed:string):void {
   maskSecretInputs(root);
+  if(changed==="mcpEngine"){
+    const risu=root.querySelector<HTMLSelectElement>('[name="mcpEngine"]')?.value==="risu";
+    root.querySelectorAll<HTMLElement>('[data-mcp-server]').forEach(el=>el.hidden=risu);
+    const note=root.querySelector<HTMLElement>('[data-mcp-risu]');
+    if(note)note.hidden=!risu;
+    return;
+  }
   const provider=root.querySelector<HTMLSelectElement>('[name="mcpProvider"]')?.value;
   const mode=root.querySelector<HTMLSelectElement>('[name="mcpCredentialSource"]')?.value;
   const status=root.querySelector<HTMLElement>('[data-mcp-key-status]');

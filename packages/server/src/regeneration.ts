@@ -32,7 +32,7 @@ import { buildPrompt, enqueueExtractionJobs, enqueueInitialCalibration } from ".
 import { createRegenerationShadow } from "./lineage.js";
 import { flushRelationshipProjectionQueue, queueRelationshipProjection } from "./relationship-projections.js";
 import { chatPacketBudgetKey, invalidateStorySpine, markStoryRangesInvalid, maybeEnqueueStorySpine } from "./story-spine.js";
-import { currentMemoryPreview, rangeMessages, listSourceRanges, rangeTargetFingerprint, selectSourceRanges } from "./source-ranges.js";
+import { currentMemoryPreview, modelRangeSources, rangeMessages, listSourceRanges, rangeTargetFingerprint, selectSourceRanges } from "./source-ranges.js";
 import { atomFingerprint, type AtomRelationContext, type RecallAtomReference } from "./atom-relations.js";
 import { loadItemAccess, NARRATOR_ARCHIVE_HOLDER, resolveItemAccess, visibleTo, pruneDetailAccessEdits } from "./item-access.js";
 
@@ -251,7 +251,7 @@ export function startEpisodeRegeneration(db: RcmDatabase, chatId: string, batchI
   const source = batch(db, chatId, batchId);
   const fingerprint = parseSourceFingerprintJson(source.source_fingerprint_json);
   if (!fingerprint || !fingerprintMatches(db, chatId, fingerprint)) throw Object.assign(new Error("Source messages changed; rebuild the batch selection"), { code: "SOURCE_CHANGED" });
-  const ids = JSON.parse(source.source_message_ids_json) as string[];
+  const ids = modelRangeSources(db,chatId,JSON.parse(source.source_message_ids_json)).rows.map(row=>row.id);
   const chat = db.prepare("SELECT memory_language,include_user_messages,extraction_group_turns FROM chats WHERE id=?").get(chatId) as { memory_language: string; include_user_messages: number; extraction_group_turns: number };
   const runId = randomUUID();
   const jobId = randomUUID();
@@ -260,7 +260,8 @@ export function startEpisodeRegeneration(db: RcmDatabase, chatId: string, batchI
     db.prepare(`INSERT INTO jobs(id,chat_id,type,status,payload_json,attempts,created_at,updated_at)
       VALUES(?,?,'extract','queued',?,0,?,?)`).run(jobId, chatId, JSON.stringify({
         sourceMessageIds: ids,
-        sourceFingerprint: fingerprint,
+        // Guard the model input here. The run keeps the full original fingerprint for apply.
+        sourceFingerprint: sourceFingerprint(db,chatId,ids),
         includeUserMessages: chat.include_user_messages !== 0,
         extractionGroupTurns: chat.extraction_group_turns,
         memoryLanguage: chat.memory_language,
@@ -852,14 +853,14 @@ export function previewRegeneration(db: RcmDatabase, chatId: string, batchId: st
   const ranges = canonical ? canonicalRegenerationRanges(db, chatId, batchId) : selectSourceRanges(db, chatId, [batchId]);
   if (canonical) preflightReplaySnapshots(db,chatId,ranges[0]!.startOrdinal);
   const chat = db.prepare("SELECT profile,memory_language FROM chats WHERE id=?").get(chatId) as any;
-  const raw = rangeMessages(db, chatId);
+  const {rows:raw,rawTokens}=modelRangeSources(db,chatId,ranges.flatMap(range=>range.sourceMessageIds));
   const stages = ranges.map((range) => {
     const messages = raw.filter((row) => range.sourceMessageIds.includes(row.id)).map((row) => ({ message_id: row.id, content: row.content!, role: row.role, ordinal: row.ordinal, content_hash: row.canonicalHash }));
     const prompts = buildPrompt(db, chatId, chat.profile, chat.memory_language, messages);
     return estimateTokens(prompts.systemPrompt) + estimateTokens(prompts.userPrompt);
   });
-  return { startOrdinal: ranges[0]!.startOrdinal, batchCount: ranges.length, messageCount: ranges.reduce((n, row) => n + row.sourceMessageIds.length, 0),
-    rawTokens: ranges.reduce((n, row) => n + row.rawTokens, 0), estimatedInputTokens: stages.reduce((a,b) => a+b,0), estimatedExtractionCalls: stages.length,
+  return { startOrdinal: ranges[0]!.startOrdinal, batchCount: ranges.length, messageCount: raw.length,
+    rawTokens, estimatedInputTokens: stages.reduce((a,b) => a+b,0), estimatedExtractionCalls: stages.length,
     ...(canonical ? {estimatedStoryCalls:estimateStoryRebuild(db,chatId),estimatedRelationshipCalls:estimateRelationshipCalls(db,chatId)} : {}) };
 }
 

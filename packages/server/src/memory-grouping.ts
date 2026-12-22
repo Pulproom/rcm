@@ -8,7 +8,7 @@ import { buildSourceUnits, estimateTokens, groupingSystemPrompt, planGroupingInp
   type GroupInputStage, type GroupInputUnit, type LeasedJob, type MemoryGroupingResult, type MemoryLanguage, type RpProfile } from "@rcm/shared";
 import type { RcmDatabase } from "./db.js";
 import { refreshMemoryFts } from "./memory-search-document.js";
-import { sourceAccessFingerprint, memoryTargetFingerprint, rangeMessages, rangeTargetFingerprint, selectSourceRanges } from "./source-ranges.js";
+import { sourceAccessFingerprint, memoryTargetFingerprint, modelRangeSources, rangeTargetFingerprint, selectSourceRanges } from "./source-ranges.js";
 import { fingerprintMatches, sourceFingerprint, type SourceFingerprintItem } from "./source-fingerprint.js";
 import { loadPlotKnowers, loadItemAccess, resolveItemAccess, pruneDetailAccessEdits } from "./item-access.js";
 import { invalidateStorySupports, storyMemorySupportIds } from "./story-spine.js";
@@ -25,11 +25,11 @@ interface GroupPayload {
 const error = (message: string, code = 'GROUP_NOT_READY') => Object.assign(new Error(message), { code });
 const intersection = (scopes: string[][]): string[] => !scopes.length ? [] : scopes[0]!.filter((holder) => scopes.every((scope) => scope.includes(holder)));
 
-function prepareGroup(db: RcmDatabase, chatId: string, batchIds: string[], review: boolean): GroupPayload {
+function prepareGroup(db: RcmDatabase, chatId: string, batchIds: string[], review: boolean) {
   const selected = selectSourceRanges(db, chatId, batchIds, 2);
   const messageIds = selected.flatMap((row) => row.sourceMessageIds);
   const selectedMessages = new Set(messageIds);
-  const rows = rangeMessages(db, chatId).filter((row) => selectedMessages.has(row.id));
+  const {rows,rawTokens} = modelRangeSources(db,chatId,messageIds);
   const sources = buildSourceUnits(rows.map((row) => ({ id: row.id, content: row.content!, canonicalHash: row.canonicalHash })), { granularity: "sentence" });
   const selectedBatches = selected.map((row) => row.id);
   const memories = (db.prepare("SELECT * FROM memories WHERE chat_id=? AND active=1 AND id NOT IN (SELECT memory_id FROM episodes WHERE chat_id=? AND resolution='compression' AND status='capsuled' AND memory_id IS NOT NULL) ORDER BY created_at,id").all(chatId,chatId) as any[])
@@ -74,16 +74,16 @@ function prepareGroup(db: RcmDatabase, chatId: string, batchIds: string[], revie
   const stored = db.prepare("SELECT value FROM server_meta WHERE key='server_llm_config'").get() as { value: string } | undefined;
   const config = JSON.parse(stored?.value ?? "{}");
   const auxiliaryBudget = { maxInputTokens: Number(config.maxInputTokens ?? 80_000), maxOutputTokens: Number(config.maxOutputTokens ?? 24_000), llmTimeoutMs: Number(config.llmTimeoutMs ?? 300_000) };
-  return { auxiliaryBudget, inputLimit: auxiliaryBudget.maxInputTokens, episodeId: randomUUID(), sourceBatchIds: selectedBatches, sourceMessageIds: messageIds,
+  const payload:GroupPayload = { auxiliaryBudget, inputLimit: auxiliaryBudget.maxInputTokens, episodeId: randomUUID(), sourceBatchIds: selectedBatches, sourceMessageIds: messageIds,
     sourceAccessFingerprint: sourceAccessFingerprint(db, chatId, messageIds), sourceFingerprint: sourceFingerprint(db, chatId, messageIds), targetFingerprint: rangeTargetFingerprint(db, chatId, selectedBatches),
     memberIds, partialIds, memoryLanguage: language, stages: planGroupingInputs(units, groupingSystemPrompt(language), estimateTokens, { inputTokens: auxiliaryBudget.maxInputTokens }),
     results: [], cursor: 0, level: 0, priorLevels: [], access, postExtractionReview: review, reviewing: false, originalUnits: units };
+  return {payload,rawTokens,messageCount:rows.length};
 }
 
 export function previewMemoryGroup(db: RcmDatabase, chatId: string, batchIds: string[], review: boolean) {
-  const payload = prepareGroup(db, chatId, batchIds, review);
-  return { sourceBatchIds: payload.sourceBatchIds, messageCount: payload.sourceMessageIds.length,
-    rawTokens: selectSourceRanges(db, chatId, batchIds, 2).reduce((sum, row) => sum + row.rawTokens, 0),
+  const {payload,rawTokens,messageCount} = prepareGroup(db, chatId, batchIds, review);
+  return { sourceBatchIds: payload.sourceBatchIds, messageCount,rawTokens,
     estimatedInputTokens: payload.stages.reduce((sum, stage) => sum + stage.estimatedInputTokens, 0),
     auxiliaryBudget: payload.auxiliaryBudget,
     initialCalls: payload.stages.length, mergeRequired: payload.stages.length > 1, reviewEnabled: review,
@@ -92,13 +92,13 @@ export function previewMemoryGroup(db: RcmDatabase, chatId: string, batchIds: st
 
 export function startMemoryGroup(db: RcmDatabase, chatId: string, batchIds: string[], review: boolean): { runId: string; jobId: string } {
   assertChatUnlocked(db,chatId);
-  const payload = prepareGroup(db, chatId, batchIds, review);
+  const {payload,rawTokens} = prepareGroup(db, chatId, batchIds, review);
   const id = randomUUID(), timestamp = Date.now();
   const fingerprint = payload.sourceFingerprint;
   db.transaction(() => {
     db.prepare(`INSERT INTO episodes(id,chat_id,title,summary,start_revision,status,start_ordinal,end_ordinal,source_tokens,resolution,created_at,updated_at)
       VALUES(?,?,'','',0,'pending',?,?,?,'group',?,?)`).run(payload.episodeId, chatId, fingerprint[0]!.ordinal, fingerprint.at(-1)!.ordinal,
-      selectSourceRanges(db, chatId, batchIds, 2).reduce((sum, row) => sum + row.rawTokens, 0), timestamp, timestamp);
+      rawTokens, timestamp, timestamp);
     for (const item of fingerprint) db.prepare("INSERT INTO episode_messages(episode_id,chat_id,message_id,ordinal,turn_index) VALUES(?,?,?,?,0)").run(payload.episodeId, chatId, item.messageId, item.ordinal);
     db.prepare("INSERT INTO jobs(id,chat_id,type,status,payload_json,attempts,created_at,updated_at) VALUES(?,?,'memory_group','queued',?,0,?,?)").run(id, chatId, JSON.stringify(payload), timestamp, timestamp);
   })();

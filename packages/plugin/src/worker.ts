@@ -176,6 +176,27 @@ function risuResponseMetadata(response: any) {
   };
 }
 
+// Plain-text replies for the mailbox and recall can include host reasoning tags.
+export function visibleModelText(raw: string): string {
+  const tags = /<(\/?)(thoughts?|think(?:ing)?)(?:\s[^<>]*)?\/?>/gi;
+  const stack: string[] = [];
+  const visible: string[] = [];
+  let start = 0;
+  for (const tag of raw.matchAll(tags)) {
+    const name = tag[2]!.toLowerCase();
+    if (!stack.length) visible.push(raw.slice(start, tag.index));
+    if (tag[1]) {
+      if (stack.at(-1) === name) stack.pop();
+    } else if (!tag[0].endsWith("/>")) {
+      stack.push(name);
+    }
+    start = tag.index + tag[0].length;
+  }
+  // A truncated model response may end inside a thought.
+  if (!stack.length) visible.push(raw.slice(start));
+  return visible.join("").trim();
+}
+
 export async function responseText(response: any, signal?: AbortSignal): Promise<string> {
   if (typeof response === "string") return response;
   if (response?.type === "fail") throw risuAuxiliaryError(Object.assign(new Error(`Auxiliary model failed: ${failureText(response.result)}`), {

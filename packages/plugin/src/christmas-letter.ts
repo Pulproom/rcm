@@ -2,7 +2,7 @@ import { canonicalizeSourceText, defaultCanonicalizationPolicy, estimateTokens, 
 import { hostVisibility, messageRole, readExactHostTranslation } from "./context.js";
 import { messageDisplay, resolveMessageSource } from "./message-source.js";
 import type { RuntimeState } from "./types.js";
-import { mainGenerationOpen, responseText, runRisuModel } from "./worker.js";
+import { mainGenerationOpen, responseText, runRisuModel, visibleModelText } from "./worker.js";
 
 export function letterLimit(database: { maxContext?: number; maxResponse?: number }): number {
   const context = Number(database.maxContext);
@@ -120,26 +120,7 @@ export const LETTER_TIMEOUT_MINUTES = 10;
 
 export class EmptyLetterError extends Error {}
 
-// Only the mailbox treats these four tags as hidden model output.
-export function visibleLetterBody(raw: string): string {
-  const tags = /<(\/?)(thoughts?|think(?:ing)?)(?:\s[^<>]*)?\/?>/gi;
-  const stack: string[] = [];
-  const visible: string[] = [];
-  let start = 0;
-  for (const tag of raw.matchAll(tags)) {
-    const name = tag[2]!.toLowerCase();
-    if (!stack.length) visible.push(raw.slice(start, tag.index));
-    if (tag[1]) {
-      if (stack.at(-1) === name) stack.pop();
-    } else if (!tag[0].endsWith("/>")) {
-      stack.push(name);
-    }
-    start = tag.index + tag[0].length;
-  }
-  // A truncated model response may end inside a thought.
-  if (!stack.length) visible.push(raw.slice(start));
-  return visible.join("").trim();
-}
+export const visibleLetterBody = visibleModelText;
 
 export async function writeChristmasLetter(state: RuntimeState, draft: ReturnType<typeof composeLetter>): Promise<string> {
   if (draft.tooLarge || state.writingLetter || mainGenerationOpen(state)) throw new Error("Letter request unavailable");

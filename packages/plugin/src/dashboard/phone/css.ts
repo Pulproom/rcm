@@ -2790,9 +2790,9 @@ button.say:hover .say__bub { filter: brightness(.97); }
 .src-range-btn:active { transform: scale(.96); }
 
 /* UX Polish: Person inline row menus, Timeline selection grid, Settings scope groups & clean topbar */
-.person .entries--flat > .entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; column-gap: 8px; }
+.person .entries--flat > .entry:has(> .entry__v) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; column-gap: 8px; }
 .person .entries--flat > .entry > .entry__v { grid-column: 1; grid-row: 1; min-width: 0; }
-.person .entries--flat > .entry > .entry__src { grid-column: 2; grid-row: 1; display: inline-flex; align-items: center; gap: 2px; justify-self: end; }
+.person .entries--flat > .entry > .entry__v + .entry__src { grid-column: 2; grid-row: 1; display: inline-flex; align-items: center; gap: 2px; justify-self: end; }
 .person .entry__src > .menu { margin-block: -8px; margin-right: -8px; }
 /* Keep timeline selection rows identical to normal 2-row timeline cards */
 #memory-rows .row.retry-pick { align-items: center; padding: 10px 14px; gap: 10px; }

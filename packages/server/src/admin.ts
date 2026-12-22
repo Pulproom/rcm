@@ -1,4 +1,5 @@
 import { jobLastServedKey } from "./jobs.js";
+import { closedTurnInputSql } from "./turn-clock.js";
 import { countBlockingExtractionAudits } from "./evidence-review.js";
 import { listDashboardConflicts } from "./conflicts.js";
 import { countPendingSmallReviews } from "./small-review.js";
@@ -94,8 +95,8 @@ export function listAdminChats(db: RcmDatabase, includeRetrievalDiagnostics = fa
       (SELECT count(*) FROM embedding_items e WHERE e.chat_id=c.id) AS embeddings,
       (SELECT count(*) FROM jobs j WHERE j.chat_id=c.id) AS jobs,
       (SELECT count(*) FROM server_meta s WHERE s.key='retrieval_trace_chat:' || c.id AND s.value='1') AS retrieval_diagnostics_enabled,
-      (SELECT count(*) FROM messages m WHERE m.chat_id=c.id AND m.lifecycle IN ('committed','client_pruned') AND m.host_visibility IN ('active','all_before') AND m.memory_excluded=0 AND m.content IS NOT NULL AND m.extraction_state IN ('pending','cancelled')) AS reprocessable_messages,
-      (SELECT count(*) FROM messages m WHERE m.chat_id=c.id AND m.lifecycle='committed' AND m.host_visibility IN ('active','all_before') AND m.memory_excluded=0 AND m.content IS NOT NULL AND m.extraction_state='pending') AS buffered_messages,
+      (SELECT count(*) FROM messages m WHERE m.chat_id=c.id AND m.lifecycle IN ('committed','client_pruned') AND m.host_visibility IN ('active','all_before') AND m.memory_excluded=0 AND m.content IS NOT NULL AND m.extraction_state IN ('pending','cancelled') AND NOT ${closedTurnInputSql}) AS reprocessable_messages,
+      (SELECT count(*) FROM messages m WHERE m.chat_id=c.id AND m.lifecycle='committed' AND m.host_visibility IN ('active','all_before') AND m.memory_excluded=0 AND m.content IS NOT NULL AND m.extraction_state='pending' AND NOT ${closedTurnInputSql}) AS buffered_messages,
       (SELECT count(*) FROM messages m WHERE m.chat_id=c.id AND m.role='user' AND m.lifecycle='committed' AND m.host_visibility IN ('active','all_before') AND m.memory_excluded=0 AND m.extraction_state='pending' AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.chat_id=m.chat_id AND a.role='assistant' AND a.lifecycle='committed' AND a.host_visibility IN ('active','all_before') AND a.ordinal>m.ordinal)) AS waiting_for_assistant,
       (SELECT count(*) FROM messages m WHERE m.chat_id=c.id AND m.lifecycle IN ('committed','client_pruned') AND m.host_visibility IN ('active','all_before') AND m.memory_excluded=0 AND m.content IS NOT NULL AND m.extraction_state='cancelled') AS recoverable_messages,
       COALESCE((SELECT sum(length(CAST(content AS BLOB))) FROM messages m WHERE m.chat_id=c.id),0)

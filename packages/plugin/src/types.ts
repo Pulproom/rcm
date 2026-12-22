@@ -307,6 +307,7 @@ export interface RuntimeState {
   pendingPrepare?: { requestId: string; chatId: string; startedAt: number; visible: boolean; choose: (choice: "omit" | "block") => void };
   upgradeBlocked?: {chatId:string;lock:import('./api-client.js').UpgradeLock};
   writingLetter?: boolean;
+  runningRisuRecall?: boolean;
   activeModelRequest?: {
     embeddedGuidance?: boolean;
     chatId: string; characterId?: string; requestId?: string; turnKey?: string; referenceTurnKey?: string;

@@ -2148,6 +2148,7 @@ export function initialTranslationConnection(extraction: Pick<ServerLlmPublicCon
 }
 
 export const McpSelectorConfigSchema = ServerLlmConfigSchema.omit({ engine:true, embeddingTimeoutMs:true, rerankTimeoutMs:true, relaxAuxiliaryCensorship:true, sourcePdf:true }).extend({
+  engine: z.enum(["server", "risu"]).default("server"),
   enabled: z.boolean().default(true),
   credentialSource: z.enum(["shared", "dedicated"]).default("shared"),
   maxInputTokens: z.number().int().min(1024).max(128000).default(24000),
@@ -2158,11 +2159,18 @@ export const McpSelectorConfigSchema = ServerLlmConfigSchema.omit({ engine:true,
 export type McpSelectorConfig = z.output<typeof McpSelectorConfigSchema>;
 export type McpSelectorPublicConfig = Omit<McpSelectorConfig,"apiKey"> & { keyConfigured:boolean; dedicatedKeyConfigured:boolean };
 export const defaultMcpSelectorConfig: Omit<McpSelectorConfig,"apiKey"> = {
-  ...defaultAuxiliaryModelConfig, enabled:true, serviceTier:"standard", credentialSource:"shared",
+  ...defaultAuxiliaryModelConfig, engine:"server", enabled:true, serviceTier:"standard", credentialSource:"shared",
   maxInputTokens:24000, maxOutputTokens:2048, llmTimeoutMs:30000, retries:1,
 };
-export const mcpRequestTimeoutMs = (config: Pick<McpSelectorConfig,"enabled"|"llmTimeoutMs"|"retries">):number =>
-  config.enabled ? config.llmTimeoutMs * (config.retries + 1) + config.retries * 2000 + 15000 : 15000;
+export const mcpRequestTimeoutMs = (config: Pick<McpSelectorConfig,"enabled"|"llmTimeoutMs"|"retries"> & {engine?:McpSelectorConfig["engine"]}):number => {
+  const retries = config.engine === "risu" ? 0 : config.retries;
+  return config.enabled ? config.llmTimeoutMs * (retries + 1) + retries * 2000 + 15000 : 15000;
+};
+export interface RisuRecallPrompt {
+  id: string;
+  messages: Array<{role:"system"|"user"; content:string}>;
+  timeoutMs: number;
+}
 export const MCP_MAX_REQUEST_TIMEOUT_MS = 920000;
 
 export const WorkerControlSchema = z.object({ ...chatWorkPolicy, workerId: z.string().min(1).max(200), chatId: z.string().min(1).max(500).optional() });
@@ -2355,6 +2363,7 @@ export const McpSourceRangeSchema = z.object({
 
 // Legacy perspective arguments are unknown fields: strip them without validating their value.
 export const RecallRequestSchema = z.object({
+  acceptRisuSelector: z.boolean().optional(),
   memoryOnlyInjection: z.boolean().optional(),
   memoryGeneration: z.string().min(1).max(120).optional(),
   query: z.string().min(1),

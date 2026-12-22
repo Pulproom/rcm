@@ -1,6 +1,8 @@
 declare const __RCM_DISTRIBUTION__: boolean;
 import { INVALID_MEMORY_REF_MESSAGE, MCP_MAX_REQUEST_TIMEOUT_MS, RCM_PLUGIN_VERSION, type McpQuestionAnswer, type McpSourceRange, estimateTokens, initialMemoryGuidanceBlock, memoryGuidanceBlock } from "@rcm/shared";
 import type { ServerClient } from "./api-client.js";
+import type { RisuRecallPrompt } from "@rcm/shared";
+import { runRisuModel, responseText, visibleModelText } from "./worker.js";
 import { readCurrentChatScope } from "./context.js";
 import { resolveChatSetting, isChatMemoryEnabled } from "./settings.js";
 import mcpContract from "./mcp-contract.json" with { type: "json" };
@@ -18,7 +20,7 @@ export function currentTurnMemoryToolNames(state: RuntimeState, chatId?: string,
   const opportunity = state.memoryToolOpportunity;
   const active = state.activeModelRequest;
   const currentChatId = chatId ?? (active?.referenceTurnKey !== undefined ? active.chatId : state.current?.chatId);
-  if (state.writingLetter || !state.settings.memoryToolsEnabled || !opportunity || opportunity.chatId !== currentChatId) return [];
+  if (state.writingLetter || state.runningRisuRecall || !state.settings.memoryToolsEnabled || !opportunity || opportunity.chatId !== currentChatId) return [];
   if (opportunity.requestId && (opportunity.referenceTurnKey !== state.mcpTurnKey
     || (!registering && (active?.requestId !== opportunity.requestId || active.chatId !== currentChatId)))) return [];
   const names: MemoryToolName[] = [];
@@ -70,6 +72,7 @@ export function traceMemoryToolExposure(
 export function beginMemoryReferenceTurn(state: RuntimeState, turnKey: string): void {
   if (state.mcpTurnKey === turnKey) return;
   state.mcpTurnKey = turnKey;
+  state.runningRisuRecall = false;
   state.lastTurnSearches = undefined;
   state.mcpTraceCalls = 0;
   state.mcpReturnedMemoryIds = [];
@@ -115,7 +118,7 @@ export async function executeMemoryTool(
   signal?: AbortSignal,
 ): Promise<string> {
   // Provider bridges can retain previously advertised tools even on an auxiliary request.
-  if (state.writingLetter) return "<rp_memory_result>Memory tools are unavailable. Use the supplied context. Do not retry.</rp_memory_result>";
+  if (state.writingLetter || state.runningRisuRecall) return "<rp_memory_result>Memory tools are unavailable. Use the supplied context. Do not retry.</rp_memory_result>";
   const toolStarted = performance.now();
   const toolStartedAt = Date.now();
   const generation = state.mcpTurnKey;
@@ -241,13 +244,42 @@ export async function executeMemoryTool(
       opportunityMemoryIds: opportunity?.chatId === chatId ? opportunity.value.recallCandidateMemoryIds : [],
       opportunityAtomKeys: opportunity?.chatId === chatId ? opportunity.value.recallCandidateAtomKeys : [],
       traceContext };
-    const body = { ...shared, memoryGeneration: generation, ...(expanding ? { ref, ...(query ? { focus: query } : {}) } : { query }) };
+    const body = { ...shared, memoryGeneration: generation, ...(expanding ? { ref, ...(query ? { focus: query } : {}) } : { query, acceptRisuSelector: true }) };
     const requestStarted = performance.now();
-    const result = await client.request<{ answers: McpQuestionAnswer[]; error?: string; code?: string; timings?: Record<string, number>; packet?: string; selected?: Array<{ id: string; signature?: string }>; coverage?: Array<{ aspect: string; status: string; memoryIds?: string[]; detailIds?: string[]; targetStatus?: string; targetMemoryIds?: string[]; targetDetailIds?: string[] }>; alreadyProvidedIds?: string[]; deliveredAtomKeys?: string[]; deliveredSourceRanges?: McpSourceRange[]; deliverySource?: string; newAtomCount?: number; opportunityError?: string }>(
-      path,
-      { method: "POST", body: JSON.stringify(body), signal: callSignal },
-      expanding ? 15000 : (bound ? bound.mcpRequestTimeoutMs : state.lastPrepare?.mcpRequestTimeoutMs) ?? MCP_REQUEST_TIMEOUT_MS,
-    ).catch(() => null);
+    const { serverUrl, serverToken } = state.settings;
+    const timeoutMs = expanding ? 15000 : (bound ? bound.mcpRequestTimeoutMs : state.lastPrepare?.mcpRequestTimeoutMs) ?? MCP_REQUEST_TIMEOUT_MS;
+    type ToolResult = { answers: McpQuestionAnswer[]; error?: string; code?: string; timings?: Record<string, number>; packet?: string; selected?: Array<{ id: string; signature?: string }>; coverage?: Array<{ aspect: string; status: string; memoryIds?: string[]; detailIds?: string[]; targetStatus?: string; targetMemoryIds?: string[]; targetDetailIds?: string[] }>; alreadyProvidedIds?: string[]; deliveredAtomKeys?: string[]; deliveredSourceRanges?: McpSourceRange[]; deliverySource?: string; newAtomCount?: number; opportunityError?: string };
+    const post = (url:string, data:unknown, timeout:number) =>
+      client.request<ToolResult & { risuSelector?:RisuRecallPrompt }>(url,
+        { method:"POST", body:JSON.stringify(data), signal:callSignal }, timeout).catch(()=>null);
+    let result = await post(path, body, timeoutMs);
+    if (!expanding && result?.risuSelector) {
+      const {id,messages,timeoutMs:limit}=result.risuSelector;
+      const current=()=>!state.unloaded && !earlierGeneration() && !state.mainRequest?.preparing && !callSignal?.aborted
+        && state.settings.memoryToolsEnabled && state.settings.serverUrl===serverUrl && state.settings.serverToken===serverToken;
+      if (callSignal?.aborted) return cancelled();
+      if (!current()) return stale();
+      let text="";
+      // The main request is waiting for this answer. Never enqueue it behind the main generation.
+      const remaining = Math.min(limit, timeoutMs - (performance.now()-requestStarted) - 2000);
+      if (!state.runningRisuRecall && remaining>0) {
+        state.runningRisuRecall=true;
+        try {
+          const response=await runRisuModel(state,{messages,mode:"submodel",allowPlugins:true},undefined,remaining);
+          const finish = response?.finish_reason ?? response?.finishReason ?? response?.choices?.[0]?.finish_reason ?? response?.candidates?.[0]?.finishReason;
+          if (!["LENGTH","MAX_TOKENS","MAX_OUTPUT_TOKENS"].includes(String(finish).toUpperCase())) {
+            text = visibleModelText(await responseText(response));
+          }
+        } catch {
+          // An empty answer resumes the same search with local evidence only.
+        } finally {
+          if (state.mcpTurnKey === generation) state.runningRisuRecall=false;
+        }
+      }
+      if (callSignal?.aborted) return cancelled();
+      if (!current()) return stale();
+      result=await post(path+"/answer",{id,text:text.length<=256_000?text:""},Math.max(1,timeoutMs-(performance.now()-requestStarted)));
+    }
     requestMs = performance.now() - requestStarted;
     serverTimings = result?.timings;
     signal?.throwIfAborted();

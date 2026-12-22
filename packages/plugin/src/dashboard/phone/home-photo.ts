@@ -8,7 +8,19 @@ const path = "/v1/wallpaper";
 type Result = { photo: HomePhoto | null };
 type Connection = Pick<PluginSettings, "serverUrl" | "serverToken">;
 // One compressed image per running plugin. Always revalidate the id with the authenticated server.
-let cache: { server: string; id: string; blob: Blob } | undefined;
+let cache: { server: string; id: string; blob: Blob; url?: string } | undefined;
+
+function clearCache() {
+  if (cache?.url) URL.revokeObjectURL(cache.url);
+  cache = undefined;
+}
+
+function remember(server: string, id: string, blob: Blob) {
+  if (cache?.server === server && cache.id === id) return cache;
+  clearCache();
+  cache = { server, id, blob };
+  return cache;
+}
 
 // Editing one screen must not undo a newer position saved on the other device.
 function changedPlacement(previous: HomePhoto, next: HomePhoto) {
@@ -25,26 +37,21 @@ export function createHomePhoto(root: HTMLElement, client: ServerClient, setting
   let saved: HomePhoto | null = null;
   let draft: HomePhoto | null = null;
   let replacement: Blob | undefined;
-  let url: string | undefined;
   let ready = false, busy = false, message = "";
   let generation = 0, editSession = 0;
   let server = settings().serverUrl;
   const html = document.documentElement;
 
   function clearPhoto() {
-    if (url) URL.revokeObjectURL(url);
-    url = undefined;
     html.style.removeProperty("--home-photo");
     delete html.dataset.scene;
+    delete html.dataset.photoPending;
   }
 
   async function download(id: string) {
     if (cache?.server === server && cache.id === id) return cache.blob;
     const response = await client.raw(path + "/" + encodeURIComponent(id));
-    const blob = await response.blob();
-    const bitmap = await createImageBitmap(blob);
-    bitmap.close();
-    return blob;
+    return response.blob();
   }
 
   async function display() {
@@ -54,15 +61,29 @@ export function createHomePhoto(root: HTMLElement, client: ServerClient, setting
     try {
       const blob = await download(photo.id);
       if (current !== generation || saved !== photo) return;
-      cache = { server, id: photo.id, blob };
-      clearPhoto();
-      url = URL.createObjectURL(blob);
-      html.style.setProperty("--home-photo", `url("${url}")`);
+      const entry = remember(server, photo.id, blob);
+      if (!entry.url) {
+        // Decode the same resource CSS will paint, not a separate throwaway bitmap.
+        const image = new Image();
+        const url = URL.createObjectURL(blob);
+        try {
+          image.src = url;
+          await image.decode();
+          if (current !== generation || saved !== photo || cache !== entry) return;
+          entry.url = url;
+        } finally {
+          if (entry.url !== url) URL.revokeObjectURL(url);
+        }
+      }
+      html.style.setProperty("--home-photo", `url("${entry.url}")`);
       html.style.setProperty("--photo-desktop", photoPosition(photo.desktop));
       html.style.setProperty("--photo-mobile", photoPosition(photo.mobile));
       html.dataset.scene = "photo";
+      delete html.dataset.photoPending;
     } catch {
       if (current !== generation || saved !== photo) return;
+      clearCache();
+      clearPhoto();
       message = "사진을 불러오지 못해 색상 배경으로 표시해요.";
       sync();
     }
@@ -98,16 +119,19 @@ export function createHomePhoto(root: HTMLElement, client: ServerClient, setting
     server = settings().serverUrl;
     message = "";
     sync();
-    if (!configured) return;
+    if (!configured) { clearCache(); return; }
+    html.dataset.photoPending = "";
     try {
       const result = await client.request<Result>(path);
       if (current !== generation) return;
       saved = draft = result.photo;
       ready = true;
-      if (cache?.id !== saved?.id || cache?.server !== server) cache = undefined;
+      if (cache?.id !== saved?.id || cache?.server !== server) clearCache();
       void display();
     } catch (error) {
       if (current !== generation) return;
+      clearCache();
+      clearPhoto();
       message = (error as {status?:number}).status === 404 ? "사진을 사용하려면 RCM 서버를 업데이트해 주세요." : "서버에서 배경 설정을 읽지 못했어요.";
     }
     sync();
@@ -134,7 +158,7 @@ export function createHomePhoto(root: HTMLElement, client: ServerClient, setting
         if (!photo || current !== editSession) return;
         draft = photo;
         if (file) replacement = blob;
-        else if (!replacement) cache = { server, id:photo.id, blob };
+        else if (!replacement) remember(server, photo.id, blob);
       }
       edited();
     } catch {
@@ -171,8 +195,8 @@ export function createHomePhoto(root: HTMLElement, client: ServerClient, setting
       const result = await client.request<Result>(route, init, 30000);
       if (current !== generation) return;
       saved = draft = result.photo;
-      if (replacement && saved) cache = { server, id:saved.id, blob:replacement };
-      if (!saved) cache = undefined;
+      if (replacement && saved) remember(server, saved.id, replacement);
+      if (!saved) clearCache();
       replacement = undefined;
       void display();
     } catch (error) {

@@ -1,6 +1,6 @@
 import { StoryNowSchema, storyNowTime } from "@rcm/shared";
 import { dashboardTranslations } from "./dashboard-translations.js";
-import { sourceTurnMembership } from "./turn-clock.js";
+import { closedTurnInputSql, sourceTurnMembership } from "./turn-clock.js";
 import { DashboardServerTiming } from "./dashboard-timing.js";
 import * as DashboardReadModel from "@rcm/shared";
 import {timelineRowSearchText} from "@rcm/shared";
@@ -57,7 +57,7 @@ import { committedEditOrdinal, correctionView } from "./user-corrections.js";
 import { answerQuiz, completeQuizJob, disableAllQuizzes, nextQuiz, quizStatus, regenerateQuizzes, resetQuizStats, setQuizEnabled } from "./quiz.js";
 import { TranslationLegacySettingsSchema } from "@rcm/shared";
 import { TranslationConnection } from "./translation-connection.js";
-import { McpSelector } from "./mcp-selector.js";
+import { McpSelector, type AskRisu } from "./mcp-selector.js";
 import { INVALID_MEMORY_REF_MESSAGE, mcpRequestTimeoutMs, storedStoryTimeEnd } from "@rcm/shared";
 import { resolveAssertionHolders } from "./state-evidence.js";
 import { stateEvidenceReader } from "./state-search-index.js";
@@ -81,7 +81,7 @@ import { createAlbumExportStore, registerAlbumExportReadRoute } from "./album-ex
 import { registerChristmasMail } from "./christmas-mail.js";
 import { registerAlbumRoutes } from "./album-api.js";
 import { registerWallpaperRoutes } from "./wallpaper.js";
-import { Hono } from "hono";
+import { Hono, type Context, type Env } from "hono";
 import { cors } from "hono/cors";
 import { methodOverride } from "hono/method-override";
 import {
@@ -541,7 +541,8 @@ export function createApp(dependencies: Dependencies): Hono {
     if (cached?.version === version)
       return cached;
     const read = () => db.prepare(`SELECT message_id,message_id id,ordinal,event_time time,role,source_kind,lifecycle,host_visibility,completed_turn_seq,
-      extraction_state,memory_excluded,content IS NOT NULL available FROM messages WHERE chat_id=?`).all(chatId) as any[];
+      extraction_state,memory_excluded,content IS NOT NULL available,
+      CASE WHEN extraction_state='pending' THEN ${closedTurnInputSql} ELSE 0 END closed_input FROM messages m WHERE chat_id=?`).all(chatId) as any[];
     const sources = timing ? timing.measure("sources", read) : read();
     const order = () => {
       const ordinals = new Map(sources.map(row => [row.id, row.ordinal]));
@@ -2766,7 +2767,39 @@ export function createApp(dependencies: Dependencies): Hono {
     });
   });
 
-  app.post("/v1/chats/:id/recall", async (context) => {
+  // A Risu client returns the model text on a second POST. Keep the original
+  // evidence and its revision checks on the server, never in the client's reply.
+  const pendingRecalls = new Map<string, {chatId:string; resume:(text:string)=>void; result:Promise<Response>}>();
+  app.post("/v1/chats/:id/recall/answer", async context => {
+    const {id,text}=z.object({id:z.string().uuid(),text:z.string().max(256_000)}).parse(await context.req.json());
+    const pending=pendingRecalls.get(id);
+    if(!pending || pending.chatId!==context.req.param("id")) return context.json({code:"RECALL_EXPIRED"},409);
+    pendingRecalls.delete(id);
+    pending.resume(text);
+    return pending.result;
+  });
+  app.post("/v1/chats/:id/recall", context => {
+    const config=mcpSelector.publicConfig;
+    if(!config.enabled || config.engine!=="risu") return recall(context);
+    const end = performance.now() + mcpRequestTimeoutMs(config) - 5_000;
+    let offer!: (response:Response)=>void;
+    const prompt=new Promise<Response>(resolve=>{offer=resolve;});
+    const result = recall(context,(messages,limit,signal)=>new Promise<string>((resolve,reject)=>{
+      signal.throwIfAborted();
+      // Leave time to resume with local evidence even after a slow embedding.
+      const timeoutMs = Math.min(limit, Math.floor(end - performance.now()) - 3_000);
+      if (pendingRecalls.size >= 32 || timeoutMs <= 0) return resolve("");
+      const id=randomUUID();
+      const deadline=AbortSignal.any([signal,AbortSignal.timeout(timeoutMs+3000)]);
+      const expire=()=>{pendingRecalls.delete(id);reject(deadline.reason);};
+      deadline.addEventListener("abort",expire,{once:true});
+      const resume=(text:string)=>{deadline.removeEventListener("abort",expire);resolve(text);};
+      pendingRecalls.set(id,{chatId:context.req.param("id"),resume,result});
+      offer(Response.json({risuSelector:{id,messages,timeoutMs}}));
+    }));
+    return Promise.race([result,prompt]);
+  });
+  async function recall(context: Context<Env, "/v1/chats/:id/recall">, askRisu?: AskRisu): Promise<Response> {
     const recallSignal=AbortSignal.any([context.req.raw.signal,AbortSignal.timeout(mcpRequestTimeoutMs(mcpSelector.publicConfig)-5_000)]);
     const handlerStarted = performance.now();
     const body = RecallRequestSchema.parse(await context.req.json());
@@ -2826,7 +2859,7 @@ export function createApp(dependencies: Dependencies): Hono {
         promptIds: body.promptSourceMessageIds, excludedAtoms: [...(body.alreadyPresentAtomKeys ?? []), ...(body.excludeAtomKeys ?? [])],
         excludedSourceRanges: body.excludeSourceRanges, currentMessageId: body.traceContext?.latestMessageId,
         semantic: semanticResults, referenceMemoryId: undefined,
-        selector:mcpSelector, signal:recallSignal,
+        selector:mcpSelector, signal:recallSignal, askRisu:body.acceptRisuSelector ? askRisu : undefined,
         isCurrent:()=>!body.memoryGeneration||memoryReferences.current(context.req.param("id"),body.memoryGeneration),
       });
     } catch (error) {
@@ -2916,7 +2949,7 @@ export function createApp(dependencies: Dependencies): Hono {
     if (body.memoryGeneration && !memoryReferences.current(context.req.param("id"),body.memoryGeneration)) return staleResponse();
     if (retrievalTrace.enabled) response.headers.set("Server-Timing", `rcm-trace;dur=${(performance.now() - traceStarted).toFixed(2)}`);
     return response;
-  });
+  }
   app.post("/v1/chats/:id/expand", async (context) => {
     const started = performance.now();
     const body = ExpandRequestSchema.parse(await context.req.json());

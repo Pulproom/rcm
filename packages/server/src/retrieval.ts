@@ -1,5 +1,4 @@
 import { isSupportedEntityType } from "./entity-cleanup.js";
-import { responseTurns, type SourceTurnRow } from "./turn-clock.js";
 import { assertChatUnlocked } from './upgrade-lock.js';
 import { escapeMemoryText, escapeMemoryAttribute as escapeXml } from "@rcm/shared";
 import { backfillLegacyParticipantAccess } from "./access-migration.js";
@@ -1296,19 +1295,12 @@ interface CutBridge { throughOrdinal: number; strength: number }
 export function processedHistoryCoverage(db: RcmDatabase, chatId: string,
   bridges?: import("@rcm/shared").TurnPrepareRequest["historyCutBridges"]
 ): { processedThrough: number | null; processedThroughMessageId: string | null; latestProcessed: number | null; cutBridge?: CutBridge } {
-  const rows = db.prepare(`SELECT ordinal,message_id,role,lifecycle,extraction_state,memory_excluded FROM messages
-    WHERE chat_id=? AND lifecycle IN ('committed','client_pruned')
+  // Only replies can close a turn. A skipped input may not even exist in the
+  // outgoing prompt, and restoring it cannot reopen a completed response.
+  const processing = db.prepare(`SELECT ordinal,message_id,extraction_state FROM messages
+    WHERE chat_id=? AND lifecycle='committed' AND role='assistant' AND memory_excluded=0
       AND host_visibility IN ('active','all_before') ORDER BY ordinal,message_id`).all(chatId) as
-    Pick<SourceTurnRow, "ordinal" | "message_id" | "role" | "lifecycle" | "extraction_state" | "memory_excluded">[];
-  // Like extraction, form the original turns before excluding replies. Their
-  // inputs have no extraction job, but remain pending if the exclusion is undone.
-  const excluded = new Set(rows.filter(row => row.memory_excluded));
-  if (excluded.size) {
-    for (const turn of responseTurns(rows)) {
-      if (excluded.has(turn.at(-1)!)) for (const row of turn) excluded.add(row);
-    }
-  }
-  const processing = rows.filter(row => row.lifecycle === "committed" && !excluded.has(row));
+    Array<{ordinal:number;message_id:string;extraction_state:string}>;
   const complete = new Set(["done", "encapsulated", "skipped_policy"]);
   let processedThrough: number | null = null;
   let processedThroughMessageId: string | null = null;
@@ -1321,7 +1313,7 @@ export function processedHistoryCoverage(db: RcmDatabase, chatId: string,
     processedThrough = row.ordinal;
     processedThroughMessageId = row.message_id;
     const strength = hints?.get(row.message_id);
-    if (strength && row.role === "assistant") cutBridge = { throughOrdinal: row.ordinal, strength };
+    if (strength) cutBridge = { throughOrdinal: row.ordinal, strength };
   }
   return { processedThrough, processedThroughMessageId, latestProcessed: processing.filter(row => complete.has(row.extraction_state)).at(-1)?.ordinal ?? null,
     ...(cutBridge && { cutBridge }) };

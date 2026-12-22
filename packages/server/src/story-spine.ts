@@ -23,20 +23,39 @@ import { hasActiveBackfillBarrier } from "./backfill-barrier.js";
 import { loadItemAccess, resolveItemAccess } from "./item-access.js";
 import { UNCORRECTED_SQL } from "./user-correction-sql.js";
 import { appliedSourceBoundsSql } from './source-processing.js';
+import { closedTurnInputSql } from './turn-clock.js';
 
 const SEGMENT_BATCH_TARGET = 4;
 const ARC_SEGMENT_TARGET = 4;
 
-function storySourceRows(db:RcmDatabase,chatId:string,start:number,end:number): Array<{content:string|null}> {
+function storySourceRows(db:RcmDatabase,chatId:string,start:number,end:number,batchIds:string[]): Array<{content:string|null}> {
   return db.prepare(`SELECT content FROM messages WHERE chat_id=? AND memory_excluded=0
+    AND message_id IN (SELECT s.value FROM extraction_batches b,json_each(b.source_message_ids_json) s
+      WHERE b.id IN (SELECT value FROM json_each(?)))
+    AND extraction_state NOT IN ('skipped_policy','excluded_episode')
     AND lifecycle IN ('committed','client_pruned') AND host_visibility IN ('active','all_before') AND ordinal BETWEEN ? AND ?`)
-    .all(chatId,start,end) as Array<{content:string|null}>;
+    .all(chatId,JSON.stringify(batchIds),start,end) as Array<{content:string|null}>;
 }
 
 function currentStoryBatches(db:RcmDatabase,chatId:string): Array<Record<string,any>> {
   return db.prepare(`SELECT b.id,current.start_ordinal,current.end_ordinal,b.updated_at
     FROM (${appliedSourceBoundsSql}) current JOIN extraction_batches b ON b.id=current.batch_id
     ORDER BY current.start_ordinal,b.id`).all(chatId) as Array<Record<string,any>>;
+}
+
+// Batch bounds use host ordinals. Only cross a gap when every position is
+// accounted for and no message there requires independent processing.
+function createStoryContinuityCheck(db:RcmDatabase,chatId:string) {
+  const gap=db.prepare(`SELECT COUNT(DISTINCT ordinal) AS positions,
+    MIN(memory_excluded=1 OR host_visibility IN ('disabled','comment')
+      OR extraction_state IN ('skipped_policy','excluded_episode') OR ${closedTurnInputSql}) AS omitted
+    FROM messages m WHERE chat_id=? AND ordinal>? AND ordinal<?
+      AND lifecycle IN ('pending','committed','client_pruned')`);
+  return (end:number,start:number) => {
+    if (start<=end+1) return true;
+    const row=gap.get(chatId,end,start) as {positions:number;omitted:number|null};
+    return row.positions===start-end-1 && row.omitted===1;
+  };
 }
 
 // The fingerprint includes the full extraction results in current source order.
@@ -50,10 +69,12 @@ function segmentSources(db: RcmDatabase, chatId: string, ids: string[]) {
 /** Baseline scheduling estimate; model output paging and repairs are additional. */
 export function estimateStoryRebuild(db:RcmDatabase,chatId:string) {
   const batches=currentStoryBatches(db,chatId);
+  const contiguous=createStoryContinuityCheck(db,chatId);
   let segment=0,count=0,end=-1;
   for(const batch of batches) {
-    if(batch.start_ordinal>end+1) count=0;
-    count++;end=batch.end_ordinal;
+    if(count && !contiguous(end,batch.start_ordinal)) count=0;
+    end=count ? Math.max(end,batch.end_ordinal) : batch.end_ordinal;
+    count++;
     if(count>=SEGMENT_BATCH_TARGET) {segment++;count=0;}
   }
   const arc=Math.floor(segment/ARC_SEGMENT_TARGET);
@@ -558,11 +579,13 @@ function storyInputAtoms(db: RcmDatabase, chatId: string, payload: SpinePayload,
 }
 
 function storySourceSetIsComplete(db: RcmDatabase, chatId: string, payload: SpinePayload): boolean {
+  // A previously excluded message may have returned to the extraction queue.
+  if ((payload.level==='segment' || payload.replaceNodeIds?.length) && rewriteBlocked(db,chatId,payload)) return false;
   if (payload.replaceNodeIds?.length) {
     const targets=db.prepare(`SELECT id FROM story_spine_nodes WHERE chat_id=? AND generation_id=? AND status='pending'
       AND level=? AND start_ordinal=? AND end_ordinal=? AND id IN (SELECT value FROM json_each(?))`)
       .all(chatId,payload.generationId,payload.level,payload.startOrdinal,payload.endOrdinal,JSON.stringify(payload.replaceNodeIds));
-    if (targets.length !== payload.replaceNodeIds.length || rewriteBlocked(db,chatId,payload)) return false;
+    if (targets.length !== payload.replaceNodeIds.length) return false;
     const sources=rewriteSources(db,chatId,payload);
     if (fingerprint(sources)!==payload.sourceFingerprint
       || JSON.stringify(sources.map(row=>row.id))!==JSON.stringify(payload.level==='segment'?payload.sourceBatchIds:payload.sourceNodeIds)) return false;
@@ -672,6 +695,7 @@ function maybeEnqueueSegment(db: RcmDatabase, chatId: string, backfillRunId?: st
       .sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
   }
   const considered=new Set<Candidate>();
+  const contiguous=createStoryContinuityCheck(db,chatId);
   for (const first of candidates) {
     if (considered.has(first)) continue;
     if (!storyInputAtoms(db,chatId,{level:'segment',generationId:'active',startOrdinal:first.start,
@@ -682,7 +706,8 @@ function maybeEnqueueSegment(db: RcmDatabase, chatId: string, backfillRunId?: st
     let startOrdinal=first.start, endOrdinal=first.end;
     const selected: typeof batches = [];
     for (const candidate of candidates.filter(part=>part.start>=first.start && JSON.stringify(part.outputScopes)===JSON.stringify(first.outputScopes))) {
-      if (candidate.start>endOrdinal+1) break;
+      if (!contiguous(endOrdinal,candidate.start)) break;
+      if (candidate.start>endOrdinal+1 && coverage.some(node=>node.start_ordinal<candidate.start && node.end_ordinal>endOrdinal)) break;
       considered.add(candidate);
       endOrdinal=Math.max(endOrdinal,candidate.end);
       const rangeBatches=batches.filter(batch=>batch.end_ordinal>=startOrdinal && batch.start_ordinal<=endOrdinal);
@@ -690,8 +715,8 @@ function maybeEnqueueSegment(db: RcmDatabase, chatId: string, backfillRunId?: st
       if (selected.length >= SEGMENT_BATCH_TARGET) break;
     }
     if (!selected.length || (!flushTail && selected.length < SEGMENT_BATCH_TARGET)) continue;
-    const tokens=storySourceRows(db,chatId,startOrdinal,endOrdinal).reduce((sum,row)=>sum+estimateTokens(row.content ?? ''),0);
     const sourceBatchIds = selected.map(row => String(row.id));
+    const tokens=storySourceRows(db,chatId,startOrdinal,endOrdinal,sourceBatchIds).reduce((sum,row)=>sum+estimateTokens(row.content ?? ''),0);
     const payload: SpinePayload={level:'segment',generationId:'active',startOrdinal,endOrdinal,outputScopes:first.outputScopes,
       sourceBatchIds,sourceTokens:tokens,sourceFingerprint:fingerprint(segmentSources(db,chatId,sourceBatchIds)),backfillRunId,trigger};
     if (enqueue(db,chatId,payload)) return true;
@@ -836,9 +861,9 @@ function rewriteBlocked(db: RcmDatabase, chatId: string, payload: SpinePayload):
   if (payload.level==='segment') {
     // Replacements may be in edit protection or not yet queued. Wait for their
     // canonical extraction to apply, even if old batches are still applied.
-    return !!db.prepare(`SELECT 1 FROM messages WHERE chat_id=? AND ordinal BETWEEN ? AND ?
+    return !!db.prepare(`SELECT 1 FROM messages m WHERE chat_id=? AND ordinal BETWEEN ? AND ?
       AND lifecycle IN ('pending','committed') AND memory_excluded=0 AND host_visibility IN ('active','all_before')
-      AND extraction_state IN ('pending','queued') LIMIT 1`).get(chatId,payload.startOrdinal,payload.endOrdinal);
+      AND extraction_state IN ('pending','queued') AND NOT ${closedTurnInputSql} LIMIT 1`).get(chatId,payload.startOrdinal,payload.endOrdinal);
   }
   return !!db.prepare(`SELECT 1 FROM story_spine_nodes WHERE chat_id=? AND generation_id='active' AND status='pending'
     AND level IN (${payload.level==='arc'?"'segment'":"'segment','arc'"})
