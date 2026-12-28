@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import type { ServerLlmProvider } from "@rcm/shared";
-import { saveSecret } from "./admin.js";
+import { saveSecret } from "./config.js";
 import { parseVertexServiceAccount, type ServerLlmStore } from "./server-llm.js";
 
 type Connection = { provider:ServerLlmProvider; endpoint:string; credentialSource:"shared"|"dedicated" };

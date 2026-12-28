@@ -2,15 +2,12 @@ import { storyNowTime } from './calendar.js';
 import { compareParsedStoryTimes, parseStoryTime } from './story-time.js';
 import type { PromiseFirstMade } from './promise-time.js';
 import type { DashboardModel as DashboardData } from './dashboard-model.js';
-import { entityProminence } from './dashboard-pairs.js';
+import { entityProminence, normalizeName } from './dashboard-pairs.js';
 import { buildRecordChains, liveChainKey, type RecordChain } from './dashboard-records.js';
-type CalendarViewState = any;
 export type NowFilter = "all" | "seed" | "promise" | "belief" | "condition" | "goal" | "secret";
 export type NowSort = "recent" | "stale";
 /** 현재 lists live records; 지난 기록 lists chains that ended; 달력 shows the unified story calendar. */
 export type NowMode = "now" | "past" | "calendar";
-/** `listOnly`: on a wide screen the reader is closed and the list stands alone. */
-type NowView = { mode: NowMode; selected: string; mobileDetail: boolean; listOnly?: boolean; accessEditing?: string; selection?: Set<string>; selectionBusy?: boolean; calendar?: CalendarViewState };
 export type NowGroup = { owner: string | null; isPersona: boolean; rank: number; rows: NowRow[]; always?: boolean };
 export type NowRow = {
   seed?: NonNullable<DashboardData["seeds"]>[number];
@@ -45,10 +42,6 @@ export type NowRow = {
 type OwnedNowRow = NowRow & { owner: string | null; ownerRank: number };
 
 const FILTERS: NowFilter[] = ["all", "seed", "promise", "belief", "condition", "goal", "secret"];
-const normalizeName = (value: unknown): string => String(value ?? "").normalize("NFKC").trim().toLocaleLowerCase();
-const escapeHtml = (value: unknown): string => String(value ?? "")
-  .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
-  .replaceAll('"', "&quot;").replaceAll("'", "&#039;");
 
 const entityName = (entity: any): string => String(entity?.name ?? entity?.displayName ?? "").trim();
 const entityNames = (entity: any): string[] => [entityName(entity), ...(Array.isArray(entity?.aliases) ? entity.aliases : [])]
@@ -208,4 +201,3 @@ export function overduePromiseEntries(page: ReturnType<typeof buildNowPage>): Ar
     .filter((row) => row.type === "promise" && row.overdue && !row.alwaysInject)
     .map((row) => ({ row, owner: group.owner })));
 }
-

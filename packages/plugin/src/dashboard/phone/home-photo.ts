@@ -207,6 +207,7 @@ export function createHomePhoto(root: HTMLElement, client: ServerClient, setting
 
   return {
     sync, load, save,
+    changed: () => draft !== saved || Boolean(replacement),
     color(value: string) {
       html.dataset.wallpaper = value;
       if (draft?.active) draft = { ...draft, active:false };

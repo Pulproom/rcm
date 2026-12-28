@@ -1,12 +1,10 @@
-import { latestStoryTime } from "@rcm/shared";
 import type { DashboardData } from "../dashboard.js";
 import type { RuntimeState, TranslationDisplay } from "../types.js";
-import { displayText, memoryLocationTranslationRecords } from "../translation.js";
-import { buildAnniversaries, daysSinceFirstMet } from "./diary.js";
-import { recentScenes, storyScenes } from "./scenes.js";
+import { displayText } from "../translation.js";
+import { recentScenes } from "./scenes.js";
 import { buildNowPage, overduePromiseEntries } from "./now.js";
-import { buildPairs, pairKey, normalizeName, type PairSummary } from "./pairs.js";
-import { formatStoryTime, type TurnPrepareResponse } from "@rcm/shared";
+import { pairKey } from "./pairs.js";
+import { type TurnPrepareResponse } from "@rcm/shared";
 
 export type InjectionManifest = NonNullable<RuntimeState["cache"][string]["lastInjectionManifest"]>;
 export type HomeTranslationRecord = { kind: string; itemId: string; text: string };

@@ -14,7 +14,7 @@ import {
 import type { DashboardData } from "../dashboard.js";
 import { displayText } from "../translation.js";
 import type { RuntimeState, TranslationDisplay } from "../types.js";
-import { btn, escapeHtml, icon, empty } from "./film/ui.js";
+import { btn, editScreen, empty, escapeHtml, field, formBar, formCard, icon, segField } from "./film/ui.js";
 import { nameHtml } from "./film/names.js";
 
 export type CalendarItemKind = "event" | "anniversary" | "birthday" | "schedule";
@@ -133,7 +133,6 @@ export function syncCalendarInput(input: HTMLInputElement): void {
   if (input.dataset.action === "calendar-allday-toggle") {
     const time = form.querySelector<HTMLInputElement>('input[name="time"]');
     if (time) time.disabled = input.checked;
-    form.querySelector(".cal-form__time-field")?.toggleAttribute("data-all-day", input.checked);
   }
   if (input.name === "participant") {
     const privacy = form.querySelector<HTMLInputElement>('input[name="privateToParticipants"]');
@@ -260,21 +259,25 @@ function renderCalendarForm(draft: CalendarEditorDraft, people: string[], busy: 
     return `<label class="cal-chip"><input type="checkbox" name="participant" value="${escapeHtml(name)}"${checked ? " checked" : ""}><span>${escapeHtml(name)}</span></label>`;
   }).join("");
   const hasSelected = draft.participants.length > 0;
-  return `<form id="calendar-event-form" class="form cal-form" data-event-id="${escapeHtml(draft.id ?? "")}" data-chat-id="${escapeHtml(draft.chatId ?? "")}" data-server-url="${escapeHtml(draft.serverUrl ?? "")}">
-    <div class="cal-form__head"><h3>${draft.id ? "일정 수정" : "새 일정 추가"}</h3>${btn("닫기", { kind: "quiet", action: "cancel-calendar-event", disabled: busy })}</div>
-    <label class="field"><span class="label">제목</span><input class="input" name="title" maxlength="120" required value="${escapeHtml(draft.title)}" placeholder="예: 치과 예약, 저녁 약속"></label>
-    <div class="form__row">
-      <label class="field"><span class="label">날짜</span><input class="input" type="date" name="date" required value="${escapeHtml(draft.date)}"></label>
-      <label class="field cal-form__time-field"${draft.allDay ? ' data-all-day="true"' : ""}><span class="label">시간</span><input class="input" type="time" name="time" value="${escapeHtml(draft.time || "14:00")}"${draft.allDay ? " disabled" : ""}></label>
-    </div>
-    <label class="check cal-form__allday"><input type="checkbox" name="allDay" data-action="calendar-allday-toggle"${draft.allDay ? " checked" : ""}><span>하루종일</span></label>
-    <fieldset class="field"><legend class="label">반복</legend><div class="seg cal-recur" role="radiogroup">${(["once", "monthly", "yearly"] as const).map((r) => `<label class="cal-recur__opt"><input type="radio" name="recurrence" value="${r}"${draft.recurrence === r ? " checked" : ""}><span>${RECURRENCE_LABELS[r]}</span></label>`).join("")}</div></fieldset>
-    <fieldset class="field"><legend class="label">누구의 일정인가요? <small class="sub">선택 안 하면 공통 일정</small></legend><div class="cal-chips">${peopleChips || '<span class="sub">등록된 등장인물이 아직 없어요.</span>'}</div></fieldset>
-    <label class="check cal-form__private"><input type="checkbox" name="privateToParticipants"${draft.privateToParticipants && hasSelected ? " checked" : ""}${hasSelected ? "" : " disabled"}><span>선택한 인물만 아는 일정<small>체크하면 다른 인물은 모르는 비밀 일정으로 전달돼요.</small></span></label>
-    <label class="field"><span class="label">메모 (선택)</span><input class="input" name="note" maxlength="500" value="${escapeHtml(draft.note)}" placeholder="장소나 간단한 메모"></label>
-    <p class="sub cal-form__hint">${icon("calendar")}작중 마지막 정리 날짜 기준 7일 전부터 메인 모델에게 자연스럽게 전달돼요.</p>
-    <div class="form__bar">${btn("취소", { kind: "quiet", action: "cancel-calendar-event", disabled: busy })}${btn(draft.id ? "저장" : "추가", { kind: "primary", action: "submit-form", data: { formId: "calendar-event-form" }, disabled: busy })}</div>
-  </form>`;
+  const input = (name: string, label: string, attrs: string) => field({ id: `calendar-${name}`, label, control: `<input id="calendar-${name}" class="input" name="${name}"${attrs}>` });
+  const when = input("date", "날짜", ` type="date" required value="${escapeHtml(draft.date)}"`);
+  const time = input("time", "시간", ` type="time" value="${escapeHtml(draft.time || "14:00")}"${draft.allDay ? " disabled" : ""}`);
+  const form = `<form id="calendar-event-form" class="form" data-event-id="${escapeHtml(draft.id ?? "")}" data-chat-id="${escapeHtml(draft.chatId ?? "")}" data-server-url="${escapeHtml(draft.serverUrl ?? "")}">`
+    + formCard([
+      input("title", "제목", ` maxlength="120" required value="${escapeHtml(draft.title)}" placeholder="예: 저녁 약속"`),
+      input("note", "메모 (선택)", ` maxlength="500" value="${escapeHtml(draft.note)}" placeholder="장소나 간단한 메모"`),
+    ])
+    + formCard([
+      `<div class="form__row">${when}${time}</div>`,
+      `<label class="check"><input type="checkbox" name="allDay" data-action="calendar-allday-toggle"${draft.allDay ? " checked" : ""}><span>하루종일</span></label>`,
+      segField("반복", "recurrence", (["once", "monthly", "yearly"] as const).map((value) => [value, RECURRENCE_LABELS[value]] as const), draft.recurrence),
+    ], { foot: "작중 마지막 정리 날짜 기준 7일 전부터 메인 모델에게 자연스럽게 전달돼요." })
+    + formCard([
+      `<div class="cal-chips">${peopleChips || '<span class="sub">등록된 등장인물이 아직 없어요.</span>'}</div>`,
+      `<label class="check"><input type="checkbox" name="privateToParticipants"${draft.privateToParticipants && hasSelected ? " checked" : ""}${hasSelected ? "" : " disabled"}><span>선택한 인물만 아는 일정<small>다른 인물은 모르는 비밀 일정으로 전달돼요.</small></span></label>`,
+    ], { title: "누구의 일정인가요?", foot: "아무도 고르지 않으면 공통 일정이에요." })
+    + formBar({ cancel: "cancel-calendar-event", save: draft.id ? "저장" : "추가", formId: "calendar-event-form", disabled: busy }) + "</form>";
+  return editScreen({ back: { label: "달력", action: "cancel-calendar-event" }, title: draft.id ? "일정 수정" : "일정 추가", form });
 }
 
 /** Full iOS-style Calendar screen inside the 현재 tab (`현재 | 지난 기록 | 달력`). */
@@ -376,10 +379,10 @@ export function renderCalendarTab(
       </div>
       ${selectedEntries.length
         ? `<div class="cal-cards">${selectedEntries.map(renderAgendaCard).join("")}</div>`
-        : empty("이 날의 일정이 없어요", "위의 ‘이 날에 추가’ 버튼으로 일정을 기록할 수 있어요.")}
+        : empty("이 날의 일정이 없어요", canEdit ? "위의 ‘이 날에 추가’로 일정을 기록할 수 있어요." : "")}
       ${selectedScenes.length
         ? `<section class="cal-scenes"><h4 class="sec">이 날의 기억 <span class="n">${selectedScenes.length}</span></h4><div class="cal-scenes__list">${selectedScenes.map((scene) => `<button type="button" class="cal-scene-row" data-action="open-timeline-memory" data-memory-id="${escapeHtml(scene.id)}"><span class="cal-scene-row__no">${scene.no > 0 ? `S#${scene.no}` : "기억"}</span><span class="cal-scene-row__t">${scene.titleHtml}</span>${scene.time ? `<span class="cal-scene-row__tm">${escapeHtml(scene.time)}</span>` : ""}${icon("chevron")}</button>`).join("")}</div></section>`
         : ""}`;
 
-  return `<div class="worldbook nowbook calbook"><h1 class="pagetitle">현재</h1><div class="now-bar">${modeBarHtml}</div><div class="cal-layout"><section class="cal-pane">${monthHeader}${legend}${grid}</section><section class="cal-agenda">${agendaBody}</section></div></div>`;
+  return `<div class="worldbook nowbook calbook${view.editing ? " is-detail" : ""}"><h1 class="pagetitle">현재</h1><div class="now-bar">${modeBarHtml}</div><div class="cal-layout"><section class="cal-pane">${monthHeader}${legend}${grid}</section><section class="cal-agenda">${agendaBody}</section></div></div>`;
 }

@@ -1,4 +1,4 @@
-import { ExtractionAggregateSchema, ExtractionDraftResultSchema, type ExtractionAuditPatch, type ExtractionDraftResult } from "./index.js";
+import { ExtractionAggregateSchema, ExtractionDraftResultSchema, type ExtractionAuditPatch, type ExtractionDraftResult } from "./contracts.js";
 import { applySourceAccessPatch } from "./source-access-patch.js";
 import { ModelContentValidationError } from "./structured-repair.js";
 type Evidence = { messageId: string; quote?: string };
@@ -181,4 +181,3 @@ export function applyExtractionAuditPatchToDraft(sourceIds: string[], draft: Ext
   result.physicalIntimacy = [...(result.physicalIntimacy ?? []), ...(additions.physicalIntimacy ?? [])];
   return { result: ExtractionAggregateSchema.parse(result), pendingRefs: [...new Set([...patch.keepPendingItemRefs, ...pendingSourceRefs])] };
 }
-

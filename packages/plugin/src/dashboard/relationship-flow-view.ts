@@ -38,7 +38,7 @@ const changesOf = (series: readonly Record<FlowAxis, AxisFlow>[], axis?: FlowAxi
 
 export function renderFlowReadout(data: DashboardData, names: readonly [string, string], axis: FlowAxis, scene: number | undefined, copy: Copy): string {
   if (scene === undefined) return '<p class="duet-hint">그래프를 누르거나 밀어 봐 주세요. 그 장면에서 두 사람의 마음이 어떻게 바뀌었는지 보여줘요.</p>';
-  const { series, range, numbers } = pairFlows(data, ...names);
+  const { series, numbers } = pairFlows(data, ...names);
   const displayNames = names.map(personLabels(data.entities ?? []));
   // That scene's own changes; when it has none, the nearest change within two scenes, so a near miss still answers.
   const all = changesOf(series, axis);

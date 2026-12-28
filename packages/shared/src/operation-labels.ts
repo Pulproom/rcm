@@ -1,3 +1,4 @@
+// Stored job and call history still uses the retired canonical translation labels.
 export const JOB_KIND_VALUES = ["extract", "audit_retry", "episode", "memory_group", "canonical_translation", "social_backfill", "initial_calibration", "relationship_projection", "story_consolidation", "ledger_consistency", "quiz"] as const;
 export type JobKind = typeof JOB_KIND_VALUES[number];
 export const JOB_PIPELINE_STAGE_VALUES = ["queued", "retrying", "first_extraction", "post_extraction_audit", "state_reconciliation", "ledger_consistency", "relationship_projection", "story_consolidation", "storing", "complete", "failed"] as const;

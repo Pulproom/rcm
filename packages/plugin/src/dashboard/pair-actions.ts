@@ -36,7 +36,7 @@ export interface AnniversaryMutationContext {
   getChatId(): string;
   queue: MemoryLandmarkPatchQueue<StoredLandmarkKind>;
   currentLandmarks(memoryId: string): StoredLandmarkKind[];
-  confirmDelete(message: string): Promise<boolean>;
+  confirmDelete(label: string): Promise<boolean>;
 }
 
 export interface PairController {
@@ -132,7 +132,7 @@ export function createPairController(view: PairViewState, root: HTMLElement,
       let appliedIndex = index;
       if (deleting) {
         if (landmark.kind !== "anniversary_basis" && !landmark.userDefined) throw new Error("사용자가 지정한 기념일만 삭제할 수 있어요.");
-        if (!await confirmDelete(`기념일 '${String(landmark.label ?? "")}'을 삭제할까요?`)) return;
+        if (!await confirmDelete(String(landmark.label ?? ""))) return;
       }
       await queue.enqueue(memoryId,
         () => currentLandmarks(memoryId),

@@ -102,12 +102,6 @@ function photo(id: string | undefined, caption: string, c: Context, key = "photo
   const coverAction = edit && usable && key === "coverPhotoId" ? ' tabindex="0" role="button" aria-label="표지 사진 꾸미기" data-album-action="cover-tools"' : "";
   return `<figure class="alb-photo${key.startsWith("people.") ? " alb-person-photo" : ""}${tools ? " xp-has" : ""}"${coverAction}${c.options.mode === "view" && id && !key.startsWith("people.") ? ` tabindex="0" role="button" aria-label="${esc(caption || "사진 크게 보기")}" data-album-action="album-photo-open" data-photo-id="${esc(id)}"` : exportedAction}${key === "coverPhotoId" || key.startsWith("people.") ? editAttr("scope", "document", c) : ""}>${tools ? `<div class="alb-photo-image">${image}${tools}</div>` : image}${captionHtml}</figure>`;
 }
-function count(c: Context) {
-  const blocks = visible(c.doc), intro = blocks.find(b => b.kind === "intro")?.items[0]?.fields;
-  const read = (key: string, fallback: number) => /^\d+$/.test(intro?.[key] ?? "") ? Number(intro![key]) : fallback;
-  const promises = blocks.filter(b => b.kind === "promises").flatMap(b => b.items);
-  return { scenes: read("scenes", c.chapters.flatMap(scenes).length), chapters: read("chapters", c.chapters.length), promises: read("promises", promises.length), kept: promises.filter(i => albumPromiseStatus(i.fields.status) === "kept").length };
-}
 const READING_SKINS: Record<AlbumTheme, { rail: boolean; callsSection: boolean; sides: boolean; lyricColumn: boolean; disc: boolean; paper: boolean }> = {
   book: { rail: false, callsSection: false, sides: false, lyricColumn: false, disc: false, paper: false },
   program: { rail: true, callsSection: true, sides: false, lyricColumn: false, disc: false, paper: false },

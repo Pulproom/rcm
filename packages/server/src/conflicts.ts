@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { ExtractionResultSchema } from "@rcm/shared";
 import type { RcmDatabase } from "./db.js";
 import { normalizeLedgerPredicate, normalizeLedgerText } from "./normalization.js";
-import { parseSocialRelation, resolveSocialRelation, resolveStateDetailLinks, sameSocialRelationScope } from "./social-relations.js";
+import { resolveSocialRelation, resolveStateDetailLinks, sameSocialRelationScope } from "./social-relations.js";
 import { EVERYONE_HOLDER } from "./item-access.js";
 import { preserveLinkedAssertionAccess } from "./ingest.js";
 import { listRecordedSocialKnowledge, protectedRecognitionChanges, setManualSocialKnowledge } from "./social-knowledge.js";

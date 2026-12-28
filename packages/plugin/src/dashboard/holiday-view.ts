@@ -2,13 +2,13 @@ import { escapeHtml } from "./film/ui.js";
 import type { StoryHoliday } from "./holidays.js";
 import type { BirthdayPerson } from "./birthdays.js";
 
-export function birthdayMark(people: readonly BirthdayPerson[], namesOnly = false): string {
+export function birthdayMark(people: readonly BirthdayPerson[]): string {
   if (!people.length) return "";
   const names = people.map(person => person.name).join(" · ");
-  return `<span class="holiday-pill" data-holiday="birthday"><span aria-hidden="true">🎂</span>${escapeHtml(names)}${namesOnly ? "" : " 생일"}</span>`;
+  return `<span class="holiday-pill" data-holiday="birthday"><span aria-hidden="true">🎂</span>${escapeHtml(names)} 생일</span>`;
 }
 
-export function holidayMark(holiday: StoryHoliday | undefined): string {
+export function holidayMark(holiday: Pick<StoryHoliday, "tone" | "emoji"> & { label: string } | undefined): string {
   if (!holiday) return "";
   return `<span class="holiday-pill" data-holiday="${holiday.tone}"><span aria-hidden="true">${holiday.emoji}</span>${escapeHtml(holiday.label)}</span>`;
 }
@@ -19,8 +19,6 @@ export const HOLIDAY_CSS = `
 :root[data-theme^="day"] [data-holiday="birthday"] { --holiday-bg: #ffe8df; --holiday-ink: #b23f17; --holiday-film: #9a4a2e; }
 .person__chips { display: flex; justify-content: center; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 .person__chips .person__role { margin: 0; }
-.birthday-fields { display: grid; grid-template-columns: 1fr 1fr 1.3fr; gap: 8px; }
-.birthday-fields > * { min-width: 0; width: 100%; }
 .daily-memory__credit[data-holiday="birthday"] { color: var(--holiday-film); }
 .daily-memory__occasions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 .holiday-pill { max-width: 100%; overflow-wrap: anywhere; }
@@ -43,14 +41,8 @@ export const HOLIDAY_CSS = `
 .holiday-credit { color: var(--holiday-film); }
 .day:has(.holiday-pill), .day:has(.holiday-credit) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 :root[data-skin="film"] .day:has(.holiday-credit) { font-family: var(--credit); font-size: var(--t-credit); letter-spacing: .12em; }
-.daily-memory--phone .daily-memory__top:has(.holiday-pill) { justify-content: flex-start; gap: 6px; }
-.daily-memory__top:has(.holiday-pill) > .i { margin-left: auto; }
-.daily-memory__top:has(.holiday-pill) { flex-wrap: wrap; }
-.daily-memory__top > .holiday-pill { flex: 0 0 auto; }
 .daily-memory--phone .daily-memory__top:has(.holiday-pill) { align-items: center; }
 .daily-memory--phone .daily-memory__top:has(.holiday-pill) > .i { margin-top: 0; }
 .daily-memory--phone .daily-memory__top > .holiday-pill { gap: 5px; padding: 6px 12px; border-radius: 14px; font-size: var(--t-cap); line-height: 1.2; }
 .daily-memory--phone .daily-memory__top > .holiday-pill > [aria-hidden] { font-size: 1em; line-height: 1; }
-.daily-memory--phone .daily-memory__reason[data-holiday] { background: var(--holiday-bg); color: var(--holiday-ink); }
-.daily-memory--phone .daily-memory__reason[data-holiday-gradient] { background: linear-gradient(135deg, #237b42, #ba303e); color: #fff; }
 `;

@@ -1,52 +1,20 @@
-import { formatStoryTime, compareParsedStoryTimes, parseStoryTime, formatPromiseTime, type PromiseFirstMade } from "@rcm/shared";
+import { buildNowPage, formatStoryTime, overduePromiseEntries, parseStoryTime, type NowFilter, type NowSort, type NowMode, type NowRow } from "@rcm/shared";
 import type { DashboardData } from "../dashboard.js";
 import { displayText } from "../translation.js";
 import type { TranslationDisplay } from "../types.js";
-import { entityProminence, pairKey } from "./pairs.js";
+import { pairKey } from "./pairs.js";
 import { sceneLocator, type SceneRef } from "./scenes.js";
-import { btn, empty, fold, icon, menu, signalIcon, type MenuItem } from "./film/ui.js";
+import { btn, cells, empty, icon, menu, selectionBar, signalIcon, type MenuItem } from "./film/ui.js";
 import type { ServerClient } from "../api-client.js";
-import { assertionChainKey, buildRecordChains, liveChainKey, renderRecordDetail, type RecordChain } from "./record-history.js";
+import { assertionChainKey, renderRecordDetail, type RecordChain } from "./record-history.js";
 import { nameHtml, personLabels } from "./film/names.js";
 import { renderCalendarTab, type CalendarViewState } from "./calendar.js";
 
-export type NowFilter = "all" | "seed" | "promise" | "belief" | "condition" | "goal" | "secret";
-export type NowSort = "recent" | "stale";
-/** 현재 lists live records; 지난 기록 lists chains that ended; 달력 shows the unified story calendar. */
-export type NowMode = "now" | "past" | "calendar";
+export type { NowFilter, NowSort, NowMode, NowGroup, NowRow } from "@rcm/shared";
+export { buildNowPage, overduePromiseEntries, pendingAttentionCount, isPromiseOverdue } from "@rcm/shared";
+
 /** `listOnly`: on a wide screen the reader is closed and the list stands alone. */
 export type NowView = { mode: NowMode; selected: string; mobileDetail: boolean; listOnly?: boolean; accessEditing?: string; selection?: Set<string>; selectionBusy?: boolean; calendar?: CalendarViewState };
-export type NowGroup = { owner: string | null; isPersona: boolean; rank: number; rows: NowRow[]; always?: boolean };
-export type NowRow = {
-  seed?: NonNullable<DashboardData["seeds"]>[number];
-  id: string;
-  /** The record chain this row belongs to (see record-history). */
-  key: string;
-  /** Earlier versions in the chain. */
-  changes: number;
-  /** A past version's own translation key; live rows derive theirs from type and id. */
-  textKey?: string;
-  endedAt?: number | null;
-  deleted?: boolean;
-  type: "seed" | "promise" | "belief" | "condition" | "goal" | "secret";
-  text: string;
-  subject?: string;
-  socialRelation?: { kind: string; target: string };
-  predicate?: string;
-  holder?: string;
-  polarity?: string;
-  promisor?: string;
-  promisee?: string;
-  promiseStatus?: string;
-  scheduledFor?: string;
-  firstMade?: PromiseFirstMade;
-  /** Promise kept in the main-model packet whatever its status ("계속 기억"). */
-  pinned?: boolean;
-  alwaysInject?: boolean;
-  lastMention: { ordinal: number | null; storyTime: string | null };
-  overdue: boolean;
-};
-
 export async function runPromiseStatusMutation(
   inFlight: Set<string>,
   promiseId: string,
@@ -80,23 +48,10 @@ export async function toggleNowAlwaysInject(client: Pick<ServerClient, 'request'
 }
 
 const FILTERS: NowFilter[] = ["all", "seed", "promise", "belief", "condition", "goal", "secret"];
-const normalizeName = (value: unknown): string => String(value ?? "").normalize("NFKC").trim().toLocaleLowerCase();
 const escapeHtml = (value: unknown): string => String(value ?? "")
   .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
   .replaceAll('"', "&quot;").replaceAll("'", "&#039;");
 
-const entityName = (entity: any): string => String(entity?.name ?? entity?.displayName ?? "").trim();
-const entityNames = (entity: any): string[] => [entityName(entity), ...(Array.isArray(entity?.aliases) ? entity.aliases : [])]
-  .map(normalizeName).filter(Boolean);
-const lastMention = (item: any): NowRow["lastMention"] => ({
-  ordinal: Number.isFinite(Number(item?.lastMention?.ordinal)) && item?.lastMention?.ordinal !== null
-    ? Number(item.lastMention.ordinal)
-    : null,
-  storyTime: String(item?.lastMention?.storyTime ?? "").trim() || null,
-});
-
-export { buildNowPage, overduePromiseEntries, pendingAttentionCount, isPromiseOverdue } from "@rcm/shared";
-import { buildNowPage, overduePromiseEntries, pendingAttentionCount, isPromiseOverdue } from "@rcm/shared";
 const FILTER_ICONS: Record<NowFilter, string> = {
   all: "clip", seed: "sprout", promise: "check", belief: "eye", condition: "pencil", goal: "landmark", secret: "inactive",
 };
@@ -127,7 +82,8 @@ function renderSelection(rows: NowRow[], view: NowView): string {
   const selected=rows.filter(row=>view.selection?.has(row.key) && row.type !== 'promise');
   const n=selected.length, past=view.mode === 'past';
   const reopen=n>0 && selected.every(row=>row.type === 'seed');
-  return `<div class="org-sel now-sel" aria-live="polite"><div class="org-sel__sum"><b>${n}개 선택</b><span>${past ? '복선은 다시 열 수 있어요' : '끝내면 지난 기록으로 옮겨요'}</span></div><div class="org-sel__acts">${btn(`${n}개 ${past ? '다시 열기' : '끝내기'}`,{kind:'primary',action:'now-cleanup',data:{operation:past ? 'reopen' : 'end'},disabled:Boolean(view.selectionBusy) || (past ? !reopen : !n)})}${btn('삭제',{kind:'danger',action:'now-cleanup',data:{operation:'delete'},disabled:!n || view.selectionBusy})}</div></div>`;
+  return selectionBar({ title: `${n}개 선택`, verbs: btn("삭제", { kind: "danger", action: "now-cleanup", data: { operation: "delete" }, disabled: !n || view.selectionBusy })
+    + btn(past ? "다시 열기" : "끝내기", { kind: "primary", action: "now-cleanup", data: { operation: past ? "reopen" : "end" }, disabled: Boolean(view.selectionBusy) || (past ? !reopen : !n) }) });
 }
 
 const POLARITY_LABELS: Record<string, string> = { believes: "믿음", suspects: "의심", denies: "부정", knows: "앎", heard: "전해 들음" };
@@ -188,12 +144,12 @@ const renderRow = (
   const endedScene = opts.past && row.endedAt !== undefined && row.endedAt !== null ? opts.sceneAt?.(row.endedAt) ?? null : null;
   const ended = !opts.past ? "" : row.deleted ? "직접 삭제함" : (endedScene?.number !== undefined ? `S#${endedScene.number}에 끝남` : "끝남");
   const changed = row.changes > 0 ? `<span class="chg-n">${icon("clock")}${row.changes}번 바뀜</span>` : "";
-  const origin=row.firstMade ? formatPromiseTime(row.firstMade,'ko') : '';
-  const made=origin ? `처음 약속 · ${escapeHtml(origin)}` : '';
+  // Only a real date fits on the row; "after the storm" waits in the detail.
+  const due = row.scheduledFor && !opts.past && parseStoryTime(row.scheduledFor).calendar !== "unknown" ? `예정 · ${escapeHtml(formatStoryTime(row.scheduledFor))}` : "";
   const relation = !row.socialRelation ? "" : row.socialRelation.kind === "interpersonal"
     ? btn("관계", { kind: "quiet", action: "open-relationship", data: { key: pairKey(row.subject ?? "", row.socialRelation.target) } })
     : btn("관계", { kind: "quiet", action: "open-relationship-person", data: { personName: row.subject ?? "" } });
-  const meta = [polarity, made, row.scheduledFor && !opts.past ? `예정 · ${escapeHtml(formatStoryTime(row.scheduledFor))}` : "", opts.past ? escapeHtml(ended) : renderMention(opts.sceneAt?.(row.lastMention.ordinal) ?? null), row.overdue ? '<span class="is-due">예정 시각 지남</span>' : "", changed].filter(Boolean).join(" · ");
+  const meta = [polarity, due, opts.past ? escapeHtml(ended) : renderMention(opts.sceneAt?.(row.lastMention.ordinal) ?? null), row.overdue ? '<span class="is-due">예정 시각 지남</span>' : "", changed].filter(Boolean).join(" · ");
   // Every row reads the same: kind and who on a small line, then the text, then where it was seen.
   const lead = rowLead(row, owner, translations, display, opts.personLabel);
   const head = `<span class="nr__k">${row.alwaysInject ? signalIcon('pin','항상 전달') : ""}<b class="nr__kind">${TYPE_LABELS[row.type]}</b>${lead ? ` · ${lead}` : ""}</span>`;
@@ -244,26 +200,24 @@ export function renderNowPage(
   const ordered = [...listedGroups.filter(row=>row.alwaysInject), ...due.map(({ row }) => row), ...listedGroups.filter(row=>!row.alwaysInject)];
   // On a wide screen the reader shows the first record until another is chosen, unless the list was asked for alone.
   const selected = view.listOnly ? "" : view.selected || ordered[0]?.key || "";
-  const rowOpts = (row: NowRow, verbsVisible: boolean) => ({ personLabel, verbsVisible, sceneAt, selected: row.key === selected, past, selection:view.selection, selectionBusy:view.selectionBusy });
+  const rowOpts = (row: NowRow, verbsVisible: boolean) => ({ personLabel, verbsVisible, sceneAt, selected: row.key === selected && !view.selection, past, selection:view.selection, selectionBusy:view.selectionBusy });
   const dueSection = due.length
-    ? `<section class="who who--due"><h2 class="who-h">기한 지난 약속<span class="n">${due.length}</span></h2>${due.map(({ row, owner }) => renderRow(row, owner, busy(row), translations, display, rowOpts(row, true))).join("")}</section>`
+    ? `<section class="who who--due"><h2 class="who-h">기한 지난 약속<span class="n">${due.length}</span></h2>${cells(due.map(({ row, owner }) => renderRow(row, owner, busy(row), translations, display, rowOpts(row, true))))}</section>`
     : "";
   const groups = page.groups.map((group) => {
     const rows = group.rows.filter((row) => view.selection || row.alwaysInject || !row.overdue);
     if (!rows.length) return "";
     if (group.always) return "";
-    if (filter === 'seed') return `<section class="who seedbook">${rows.map(row=>renderRow(row,null,false,translations,display,rowOpts(row,false))).join('')}</section>`;
+    if (filter === 'seed') return `<section class="who seedbook">${cells(rows.map(row=>renderRow(row,null,false,translations,display,rowOpts(row,false))))}</section>`;
     const rank = group.owner === null ? "" : [group.isPersona ? "페르소나" : "", RANK_LABELS[group.rank] ?? ""].filter(Boolean).join(" · ");
     // World facts are one more lead in the call sheet, credited like a person.
     const head = nameHtml(group.owner ? personLabel(group.owner) : "World");
     const rendered = rows.map((row) => renderRow(row, group.owner, busy(row), translations, display, rowOpts(row, false)));
-    const rest = rendered.slice(GROUP_LIMIT);
     const keepOpen = rows.slice(GROUP_LIMIT).some((row) => row.key === selected && view.mobileDetail);
-    const more = rest.length ? fold("더 보기", rest.join(""), { role: "more", count: rest.length, open: keepOpen, preserveKey: `now-group:${group.owner ?? "world"}:${filter}:${view.mode}` }) : "";
-    return `<section class="who"><h2 class="who-h">${head}<span class="n">${[rank, `${rows.length}`].filter(Boolean).join(" · ")}</span></h2>${rendered.slice(0, GROUP_LIMIT).join("")}${more}</section>`;
+    return `<section class="who"><h2 class="who-h">${head}<span class="n">${[rank, `${rows.length}`].filter(Boolean).join(" · ")}</span></h2>${cells(rendered, { limit: GROUP_LIMIT, open: keepOpen, preserveKey: `now-group:${group.owner ?? "world"}:${filter}:${view.mode}` })}</section>`;
   }).join("");
   const alwaysGroup=page.groups.find(group=>group.always);
-  const alwaysSection=alwaysGroup ? `<section class="who">${alwaysGroup.rows.map(row=>renderRow(row,null,busy(row),translations,display,rowOpts(row,true))).join('')}</section>` : '';
+  const alwaysSection=alwaysGroup ? `<section class="who">${cells(alwaysGroup.rows.map(row=>renderRow(row,null,busy(row),translations,display,rowOpts(row,true))))}</section>` : '';
   const body = alwaysSection + dueSection + groups;
   const hint = filter === 'seed' ? `<p class="now-hint seed-hint">${past ? '회수됐거나 닫은 복선이에요.' : `${icon('sprout')}<span>열린 복선이 가끔 기억 속에 섞여 떠올라요.</span>`}</p>` : "";
   const emptyList = past ? empty("끝난 기록이 없어요", "상태·인식이 끝나거나 약속이 마무리되면 여기에 모여요.") : empty("표시할 현재 기록이 없어요", "대화에서 약속·인식·상태가 생기면 인물별로 모여요.");
@@ -273,7 +227,7 @@ export function renderNowPage(
   // Title, then the range and kinds as one pinned bar, then the list and the record scrolling on their own.
   const bar = `<div class="now-bar">${modes}${chips}<span class="now-bar__end">${sortControl}${past || view.selection ? "" : ledgerMenu}${btn(view.selection ? "취소" : "선택",{kind:"quiet",action:"now-select",disabled:view.selectionBusy}).replace('class="',`class="now-select${view.selection ? " is-on" : ""} `)}</span></div>`;
   const state = `${view.mobileDetail && (detail || view.selected) ? " is-detail" : ""}${view.listOnly ? " is-list-only" : ""}`;
-  return `<div class="worldbook nowbook${state}"><h1 class="pagetitle">현재</h1>${bar}<div class="split"><div class="listcol"><div class="now-rows" data-preserve-scroll="now-list:${view.mode}">${attention}${hint}${body || (filter === "seed" ? empty(past ? "지난 복선이 없어요" : "열린 복선이 없어요", "대화 속 작은 개인적 순간이 여기에 모여요.") : emptyList)}${view.selection ? renderSelection(ordered,view) : ""}</div></div><div class="readercol" data-preserve-scroll="reader:now:${escapeHtml(selected)}">${detail || (view.selected ? empty("기록이 바뀌었거나 더 이상 없어요", "현재 목록에서 다른 기록을 고를 수 있어요.") : empty("기록을 골라 주세요", "목록에서 기록을 고르면 지금 내용과 변화가 열려요."))}</div></div></div>`;
+  return `<div class="worldbook nowbook${state}"><h1 class="pagetitle">현재</h1>${bar}<div class="split"><div class="listcol"><div class="now-rows" data-preserve-scroll="now-list:${view.mode}">${attention}${hint}${body || (filter === "seed" ? empty(past ? "지난 복선이 없어요" : "열린 복선이 없어요", "대화 속 작은 개인적 순간이 여기에 모여요.") : emptyList)}</div>${view.selection ? renderSelection(ordered,view) : ""}</div><div class="readercol" data-preserve-scroll="reader:now:${escapeHtml(selected)}">${detail || (view.selected ? empty("기록이 바뀌었거나 더 이상 없어요", "현재 목록에서 다른 기록을 고를 수 있어요.") : empty("기록을 골라 주세요", "목록에서 기록을 고르면 지금 내용과 변화가 열려요."))}</div></div></div>`;
 }
 
 /** The verbs of the open record: a live one is edited or ended in place; a finished one can only be deleted when it was wrong. */

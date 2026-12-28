@@ -192,7 +192,7 @@ export interface CurrentContext {
   hostIdentity?: import('@rcm/shared').TurnPrepareRequest['hostIdentity'];
   sourceSnapshot?: import('@rcm/shared').TurnPrepareRequest['sourceSnapshot'];
   snapshot: Array<{ id: string; role: "user" | "assistant" | "system"; content: string; ordinal: number; time?: number; generationId?: string; sourceKind: "risu_display" | "yumi_model"; disabled: boolean }>;
-  messageVisibility?: Array<{ id: string; ordinal: number; visibility: MessageHostVisibility; role?: "user" | "assistant" | "system"; contentHash?: string }>;
+  messageVisibility?: Array<{ id: string; ordinal: number; visibility: MessageHostVisibility; role?: "user" | "assistant" | "system"; contentHash?: string; displayContentHash?: string }>;
   lineageHint?: ChatLineageHint;
   staticProjection: { hash: string; characterName: string };
   query: string;

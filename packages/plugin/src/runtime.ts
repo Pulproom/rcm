@@ -9,7 +9,7 @@ import { estimateTokens, type TurnPrepareResponse } from "@rcm/shared";
 import { cachedSourceReceipt, ServerClient, UpgradeBlockedError, type UpgradeLock, type PrepareClientTimings } from "./api-client.js";
 import { hasRecentPocketSlot, confirmPocketSlotSource, requestPocketSlot, hasUnroutedPocketSlot, maintainPocketSlot, missingPocketSlotReason, pocketSlotEnabled, resolvePocketSlot, stripDisabledPocketSlot } from "./pocket-memory-slot.js";
 import { sha256 } from "./sha256.js";
-import { MEMORY_MARKER, assertHostSelection, confirmCurrentChatScope, injectMemory, inspectMemoryPrompt, makePrepareRequest, protectedPromptSourceMessageIds, readContextMetadata, readCurrentChatScope, readCurrentContext, readHostSelection, readMessageSourceInputs, resolvedSetupProjection, sameMessageSourceInputs, stripRcmPromptContent, observeCurrentHostGeneration, messageRole } from "./context.js";
+import { MEMORY_MARKER, assertHostSelection, confirmCurrentChatScope, historyCutProjection, injectMemory, inspectMemoryPrompt, makePrepareRequest, protectedPromptSourceMessageIds, readContextMetadata, readCurrentChatScope, readCurrentContext, readHostSelection, readMessageSourceInputs, resolvedSetupProjection, sameMessageSourceInputs, stripRcmPromptContent, observeCurrentHostGeneration, messageRole } from "./context.js";
 import { cutHistory, expectsHistoryCut, planHistoryCut } from "./history-cut.js";
 import { resolveChatSetting, CACHE_KEY, HISTORY_CUT_KEY, addLog, isChatMemoryEnabled, loadSettings, loadStoredJson, saveSettings, saveStoredJson } from "./settings.js";
 import type { AutomaticInjectionTimings, ChatScopeTiming, CachedChatState, RuntimeState } from "./types.js";
@@ -769,7 +769,9 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
         const injectionTimingReady = new Promise<void>(resolve => { completeInjectionTiming = resolve; });
         try {
         const historyCutTokens = state.settings.historyCutEnabled ? await historyCutThreshold(state).catch(() => 0) : undefined;
-        const historyWindow = historyCutTokens === undefined ? undefined : {
+        const historyMessages = historyCutTokens ? await historyCutProjection(messages, context.messageVisibility) : messages;
+        const historyWindow = historyCutTokens === undefined || !historyMessages ? undefined : {
+          messages: historyMessages,
           anchorId: state.historyCutAnchors?.[context.chatId],
           messageVisibility: context.messageVisibility,
           thresholdTokens: historyCutTokens,
@@ -812,7 +814,7 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
         let prepareError: string | undefined;
         const previousPacket = state.lastInjection?.chatId === context.chatId ? state.lastInjection.injectedTokens : 0;
         const planCut = (budget: number) => historyWindow?.thresholdTokens
-          ? planHistoryCut({ ...historyWindow, messages }, packetCeiling(budget), previousPacket) : undefined;
+          ? planHistoryCut(historyWindow, packetCeiling(budget), previousPacket) : undefined;
         let cutPlan = planCut(autoBudget);
         let promptSourceMessageIds = protectedPromptSourceMessageIds(cutPlan?.messages ?? messages, sourceProtectionTurns);
         if (autoBudget > 0 || catchUpPending || needsSetupCapture || repairSources) {
@@ -1012,7 +1014,7 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
         // Keep the chat prefix stable across turns so provider prompt caches keep hitting.
         const historyCut = historyWindow && cutHistory({
           ...historyWindow,
-          messages: injected.messages,
+          injectedMessages: injected.messages,
           preview: state.settings.statusWidgetVisible === false ? undefined : { snapshot: context.snapshot, injectedTokens: injected.injectedTokens },
           processedThroughId: response?.assembly?.processedThroughMessageId ?? undefined,
         });

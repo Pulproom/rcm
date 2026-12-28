@@ -1,4 +1,9 @@
+export const LETTER_OCCASIONS = ["christmas", "new-year"] as const;
+export type LetterOccasion = typeof LETTER_OCCASIONS[number];
+
 export interface ChristmasLetter {
+  /** Letters saved before the New Year update are Christmas letters. */
+  occasion?: LetterOccasion;
   id: string;
   bot: string;
   chat: string;

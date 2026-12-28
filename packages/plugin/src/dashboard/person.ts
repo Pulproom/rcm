@@ -5,8 +5,8 @@ import type { DashboardData } from "../dashboard.js";
 import { displayText } from "../translation.js";
 import type { TranslationDisplay } from "../types.js";
 import { buildPairs, entityForName, entityProminence, PERSON_PROMINENCE_OPTIONS, relationshipLabelTranslationKey, type PairSummary } from "./pairs.js";
-import { accessLine, avatar, btn, contactRow, field, fold, icon, iconBtn, menu, promiseEntry, detailAccessLine } from "./film/ui.js";
-import { appListCard, appPromiseRow, pairSceneCount } from "./pair-detail.js";
+import { accessLine, avatar, btn, cellRows, cells, contactRow, editScreen, field, fold, formBar, formCard, icon, iconBtn, menu, promiseEntry, detailAccessLine, sheetHtml } from "./film/ui.js";
+import { appPromiseRow, pairSceneCount } from "./pair-detail.js";
 import { nameHtml, personLabels } from "./film/names.js";
 
 export const SOCIAL_KNOWLEDGE_LEVEL_LABELS = { aware_of: "존재를 알고 있음", interacted: "직접 교류한 기록 있음" } as const;
@@ -84,6 +84,7 @@ export type SocialEditorState = {
   level: string;
   knownAs: string;
   addressTerms?: string;
+  locked?: boolean;
   editing: boolean;
   /** "address" edits this direction's names and address terms from the pair sheet. */
   focus?: "address";
@@ -94,7 +95,6 @@ export type PersonDetailRenderOptions = {
   translations?: Map<string, string>;
   display?: TranslationDisplay;
   personaOverride?: string | null;
-  socialEditor?: SocialEditorState;
   socialBackfillBusy?: number;
   socialKnowledgeAvailable?: boolean;
   /** Resolves a source memory id or ordinal to its scene, so each row links to the timeline. */
@@ -230,11 +230,8 @@ const mentionOrdinal = (item: Record<string, unknown>): number => {
 const byRecentMention = <T extends Record<string, unknown>>(rows: T[]): T[] => [...rows].sort((left, right) => mentionOrdinal(right) - mentionOrdinal(left));
 
 /** The most recently mentioned rows stay open; the rest fold behind one line so a long story keeps a short sheet. */
-const limitedEntries = (rows: string[], limit: number, label: string, preserveKey: string): string => {
-  if (!rows.length) return "";
-  const shown = `<ul class="entries entries--flat">${rows.slice(0, limit).join("")}</ul>`;
-  const rest = rows.slice(limit);
-  return rest.length ? `${shown}${fold(label, `<ul class="entries entries--flat">${rest.join("")}</ul>`, { role: "more", count: rest.length, preserveKey })}` : shown;
+const limitedEntries = (rows: string[], limit: number, preserveKey: string): string => {
+  return rows.length ? cellRows(rows, { limit, preserveKey, list: "entries entries--flat" }) : "";
 };
 
 const worldRowMenu = (kind: "assertion" | "belief", id: unknown, label: string): string => {
@@ -254,11 +251,6 @@ const assertionRow = (item: LedgerRow, tag: string, options: RenderEssentials): 
   const knownBy = Array.isArray(item?.knownBy) ? item.knownBy.map(String).filter(Boolean) : [];
   // 목표·비밀 is a small kind line above the state's name, like a promise's direction line.
   return entry({ who: tag || undefined, title: predicate, body: value, src: sceneLink(item, options), note: knownBy.length ? accessLine(escapeHtml(knownBy.join(" · "))) : "", actions: worldRowMenu("assertion", item?.id, String(item?.predicate ?? "상태")) });
-};
-
-const promiseRow = (item: PromiseRow, options: RenderEssentials): string => {
-  const key = `promise:${item?.id ?? item?.promise_key ?? ""}`;
-  return promiseEntry({ direction: `${item?.promisor ?? ""} → ${item?.promisee ?? ""}`, scheduledFor: item?.scheduled_for, body: displayText(String(item?.content ?? ""), options.translations.get(key), options.display), src: sceneLink(item, options), access: detailAccessLine("", item, options.accessEditing === item.id, "promise") });
 };
 
 const PROMISE_STATUS_LABELS: Record<string, string> = { kept: "지켜짐", broken: "깨짐", released: "취소됨", offscreen: "화면 밖에서 처리됨", cancelled: "취소됨", expired: "만료됨" };
@@ -302,15 +294,31 @@ const beliefRow = (item: BeliefRow, lead: string, options: RenderEssentials): st
   return entry({ tag: polarity === "believes" ? "" : escapeHtml(POLARITY_LABELS[polarity] ?? polarity), who: lead, body: displayText(String(item?.value ?? ""), options.translations.get(key), options.display), src: sceneLink(item, options), actions: worldRowMenu("belief", item?.id, "인식") });
 };
 
-export const socialEditorForm = (editor: SocialEditorState): string => {
-  const input = (name: string, label: string, value: string, extra = "") => field({ id: `social-${name}`, label, control: `<input id="social-${name}" class="input" name="${name}" value="${escapeHtml(value)}"${extra}>` });
-  return `<form id="social-form" class="form social-editor" data-original-holder="${escapeHtml(editor.editing ? editor.holder : "")}" data-original-subject="${escapeHtml(editor.editing ? editor.subject : "")}"><h4 class="subhead">${editor.editing ? `${escapeHtml(editor.holder)} → ${escapeHtml(editor.subject)}` : "지인 관계 추가"}</h4><div class="form__row">${input("holder", "알고 있는 사람", editor.holder, " required")}${input("subject", "대상 인물", editor.subject, " required")}</div>${field({ id: "social-level", label: "상태", control: `<select id="social-level" class="select" name="level"><option value="aware_of" ${editor.level === "aware_of" ? "selected" : ""}>${SOCIAL_KNOWLEDGE_LEVEL_LABELS.aware_of}</option><option value="interacted" ${editor.level === "interacted" ? "selected" : ""}>${SOCIAL_KNOWLEDGE_LEVEL_LABELS.interacted}</option></select>` })}${input("knownAs", "알고 있는 이름·직함", editor.knownAs, ' placeholder="쉼표로 구분"')}${input("addressTerms", "부르는 이름", editor.addressTerms ?? "", ' placeholder="쉼표로 구분"')}${field({ id: "social-description", label: "인지 설명 · 사용자 편집", control: `<textarea id="social-description" class="textarea" name="description">${escapeHtml(editor.description ?? "")}</textarea>` })}<div class="form__bar">${btn("취소", { kind: "quiet", action: "cancel-social" })}${btn("저장", { kind: "primary", icon: "save", action: "submit-form" })}</div></form>`;
+const socialFormTag = (editor: SocialEditorState): string => `<form id="social-form" class="form" data-original-holder="${escapeHtml(editor.editing ? editor.holder : "")}" data-original-subject="${escapeHtml(editor.editing ? editor.subject : "")}">`;
+
+export const socialEditorForm = (editor: SocialEditorState, backLabel: string, label = (name: string) => name): string => {
+  const input = (name: string, text: string, value: string, extra = "") => field({ id: `social-${name}`, label: text, control: `<input id="social-${name}" class="input notranslate" translate="no" name="${name}" value="${escapeHtml(value)}"${extra}>` });
+  const level = (["aware_of", "interacted"] as const).map((value) => `<option value="${value}"${editor.level === value ? " selected" : ""}>${SOCIAL_KNOWLEDGE_LEVEL_LABELS[value]}</option>`).join("");
+  const form = socialFormTag(editor) + formCard([
+    `<div class="form__row">${input("holder", "알고 있는 사람", editor.holder, ' placeholder="이름" required')}${input("subject", "대상 인물", editor.subject, ' placeholder="이름" required')}</div>`,
+    field({ id: "social-level", label: "상태", control: `<select id="social-level" class="select" name="level">${level}</select>` }),
+  ]) + formCard([
+    `<div class="form__row">${input("knownAs", "알고 있는 이름·직함", editor.knownAs, ' placeholder="쉼표로 구분"')}${input("addressTerms", "부르는 이름", editor.addressTerms ?? "", ' placeholder="쉼표로 구분"')}</div>`,
+    field({ id: "social-description", label: "알고 있는 내용", control: `<textarea id="social-description" class="textarea" name="description">${escapeHtml(editor.description ?? "")}</textarea>` }),
+  ]) + formCard([`<label class="check"><input name="locked" type="checkbox"${editor.locked ? " checked" : ""}><span>자동 변경 막기</span></label>`])
+    + formBar({ cancel: "cancel-social", formId: "social-form" }) + "</form>";
+  return editScreen({ back: { label: backLabel, action: "cancel-social" }, title: `아는 사이 ${editor.editing ? "수정" : "추가"}`, who: editor.editing ? [label(editor.holder), label(editor.subject)] : [], between: "→", form });
 };
 
 /** Edits directional names while preserving the record's cognition and lock state. */
 export const addressEditorForm = (editor: SocialEditorState, label = (name: string) => name): string => {
   const hidden = (name: string, value: string) => `<input type="hidden" name="${name}" value="${escapeHtml(value)}">`;
-  return `<form id="social-form" class="form social-editor address-editor" data-original-holder="${escapeHtml(editor.editing ? editor.holder : "")}" data-original-subject="${escapeHtml(editor.editing ? editor.subject : "")}"><h3 class="subhead">${escapeHtml(label(editor.holder))} → ${escapeHtml(label(editor.subject))}</h3>${hidden("holder", editor.holder)}${hidden("subject", editor.subject)}${hidden("level", editor.level || "interacted")}${field({ id: "social-knownAs", label: "알고 있는 이름", control: `<input id="social-knownAs" class="input notranslate" translate="no" name="knownAs" value="${escapeHtml(editor.knownAs)}" placeholder="쉼표로 구분">`, hint: "상대의 이름이나 직함으로 알고 있는 정보예요." })}${field({ id: "social-addressTerms", label: "부르는 이름", control: `<input id="social-addressTerms" class="input notranslate" translate="no" name="addressTerms" value="${escapeHtml(editor.addressTerms ?? "")}" placeholder="쉼표로 구분">`, hint: "대사에서 상대를 직접 부를 때 쓰는 호칭이에요." })}<div class="form__bar">${btn("취소", { kind: "quiet", action: "cancel-social" })}${btn("저장", { kind: "primary", icon: "save", action: "submit-form" })}</div></form>`;
+  const input = (name: string, text: string, value: string) => field({ id: `social-${name}`, label: text, control: `<input id="social-${name}" class="input notranslate" translate="no" name="${name}" value="${escapeHtml(value)}" placeholder="쉼표로 구분">` });
+  const form = socialFormTag(editor) + hidden("holder", editor.holder) + hidden("subject", editor.subject) + hidden("level", editor.level || "interacted")
+    + formCard([input("knownAs", "알고 있는 이름", editor.knownAs)], { foot: "상대의 이름이나 직함으로 알고 있는 정보예요." })
+    + formCard([input("addressTerms", "부르는 이름", editor.addressTerms ?? "")], { foot: "대사에서 상대를 직접 부를 때 쓰는 호칭이에요." })
+    + formBar({ cancel: "cancel-social", formId: "social-form" }) + "</form>";
+  return editScreen({ back: { label: "관계", action: "cancel-social" }, title: "이름·호칭 수정", who: [label(editor.holder), label(editor.subject)], between: "→", form });
 };
 
 /**
@@ -360,7 +368,7 @@ const acquaintanceContacts = (person: string, selfNames: string[], items: Acquai
     const sub = `${how}${hint ? ` · <span class="notranslate" translate="no">${escapeHtml(hint)}</span>` : ""}`;
     return `<li><details class="acq" name="acquaintances:${escapeHtml(person)}" data-preserve-open="acq:${escapeHtml(person)}:${escapeHtml(other)}"><summary class="row contact-row acq__row"><span class="contact-row__avs">${avatar(label(other))}</span><span class="contact-row__body"><span class="row__title">${nameHtml(label(other))}</span><span class="row__sub">${sub}</span></span><span class="row__end">${icon("chevron")}</span></summary><div class="acq__body">${ordered.map(side).join("")}</div></details></li>`;
   });
-  return contacts.length ? `<ul class="acq-list">${contacts.join("")}</ul>` : "";
+  return contacts.length ? `<ul class="cells acq-list">${contacts.join("")}</ul>` : "";
 };
 
 export const organizationMark = (type?: string): string => type !== undefined && classifyEntityType(type) === "organization" ? '<span class="kind-chip">단체</span>' : "";
@@ -426,7 +434,7 @@ export function renderPersonDetail(detail: PersonDetail, options: PersonDetailRe
   const section = (title: string, body: string, count?: number, head = "") => `<section class="psec">${head ? `<div class="sec-head">` : ""}<h2 class="sec">${title}${count === undefined ? "" : ` <span class="n">${count}</span>`}</h2>${head ? `${head}</div>` : ""}${body}</section>`;
   const addAffiliationBtn = btn("추가", { kind: "quiet", icon: "add", action: "new-world", data: { kind: "assertion", social: "true", relationKind: "affiliation", personName: detail.name, lockSubject: "true" }, hit: true });
   const profile = affiliationFields.length || endedAffiliations
-    ? section("소속", `<div class="stack">${affiliationFields.length ? `<div class="pfields">${affiliationFields.join("")}</div>` : ""}${endedAffiliations}</div>`, affiliationFields.length || undefined, addAffiliationBtn)
+    ? section("소속", `<div class="cells">${affiliationFields.length ? `<div class="pfields">${affiliationFields.join("")}</div>` : ""}${endedAffiliations}</div>`, affiliationFields.length || undefined, addAffiliationBtn)
     : "";
 
   // 지금 can grow long over a story, so it stays plain text rows: no per-row icon, the newest four open.
@@ -441,7 +449,7 @@ export function renderPersonDetail(detail: PersonDetail, options: PersonDetailRe
     : "";
   const addStateBtn = btn("추가", { kind: "quiet", icon: "add", action: "new-world", data: { kind: "assertion", personName: detail.name, lockSubject: "true" }, hit: true });
   const now = currentRows.length || detail.now.ended.length
-    ? section("지금", `<div class="stack">${limitedEntries(currentRows, 4, "더 보기", `person-now:${detail.name}`)}${ended}</div>`, currentRows.length || undefined, addStateBtn)
+    ? section("지금", `<div class="cells">${limitedEntries(currentRows, 4, `person-now:${detail.name}`)}${ended}</div>`, currentRows.length || undefined, addStateBtn)
     : "";
 
   // 관계 from this person's side: the other person's face and name, the pair's label and scenes.
@@ -450,19 +458,19 @@ export function renderPersonDetail(detail: PersonDetail, options: PersonDetailRe
     return contactRow({ names: [label(other)], titleHtml: nameHtml(label(other)), secondary: "", secondaryHtml: [pairLabel(pair), `${detail.pairScenes[pair.key] ?? 0}장면`].filter(Boolean).join(" · "),
       action: "open-relationship", data: { key: pair.key }, kind: "relationship" });
   });
-  const relationships = pairs.length ? section("관계", `<div class="list">${relationRows.slice(0, 4).join("")}${relationRows.length > 4 ? fold("더 보기", relationRows.slice(4).join(""), { role: "more", count: relationRows.length - 4, preserveKey: `person-pairs:${detail.name}` }) : ""}</div>`, pairs.length) : "";
+  const relationships = pairs.length ? section("관계", `${cells(relationRows, { limit: 4, preserveKey: `person-pairs:${detail.name}` })}`, pairs.length) : "";
 
   const endedPromises = detail.endedPromises.length
     ? fold("종료된 약속", `<ul class="entries entries--flat">${byRecentMention(detail.endedPromises).map((item) => endedPromiseRow(item, renderOptions)).join("")}</ul>`, { role: "section", count: detail.endedPromises.length, preserveKey: `person-ended-promises:${detail.name}` })
     : "";
   const sceneAt = (target: unknown) => renderOptions.sceneAt?.(target) ?? null;
   const promises = detail.openPromises.length || detail.endedPromises.length
-    ? section("약속", `<div class="stack">${detail.openPromises.length ? appListCard(byRecentMention(detail.openPromises).map((item) => appPromiseRow(item, copy, sceneAt, options.accessEditing, label)), `person-promises:${detail.name}`) : ""}${endedPromises}</div>`, detail.openPromises.length || undefined)
+    ? section("약속", `<div class="cells">${detail.openPromises.length ? cellRows(byRecentMention(detail.openPromises).map((item) => appPromiseRow(item, copy, sceneAt, label)), { limit: 3, preserveKey: `person-promises:${detail.name}`, list: "entries pair-list" }) : ""}${endedPromises}</div>`, detail.openPromises.length || undefined)
     : "";
 
   // 인식: what this person thinks, and what others think of them — one section, two views.
   const beliefList = (rows: BeliefRow[], lead: (item: BeliefRow) => string, key: string) =>
-    limitedEntries(byRecentMention(rows).map((item) => beliefRow(item, lead(item), renderOptions)), 3, "더 보기", `person-${key}:${detail.name}`);
+    limitedEntries(byRecentMention(rows).map((item) => beliefRow(item, lead(item), renderOptions)), 3, `person-${key}:${detail.name}`);
   const endedBeliefs = (rows: BeliefRow[] | undefined, lead: (item: BeliefRow) => string, key: string) => rows?.length
     ? fold("종료된 인식", `<ul class="entries entries--flat">${rows.map((item) => endedBeliefRow(item, lead(item), renderOptions)).join("")}</ul>`, { role: "section", count: rows.length, preserveKey: `person-ended-${key}:${detail.name}` })
     : "";
@@ -472,7 +480,7 @@ export function renderPersonDetail(detail: PersonDetail, options: PersonDetailRe
     { key: "held", label: `${escapeHtml(displayName)}의 생각`, rows: detail.beliefs.held, ended: detail.beliefs.endedHeld, lead: heldLead },
     { key: "about", label: `${escapeHtml(displayName)}에 대한 생각`, rows: detail.beliefs.about, ended: detail.beliefs.endedAbout, lead: aboutLead },
   ].filter((view) => view.rows.length || view.ended?.length);
-  const pane = (view: typeof views[number]) => `<div class="beliefs__pane beliefs__pane--${view.key} stack">${beliefList(view.rows, view.lead, view.key)}${endedBeliefs(view.ended, view.lead, view.key)}</div>`;
+  const pane = (view: typeof views[number]) => `<div class="beliefs__pane beliefs__pane--${view.key} cells">${beliefList(view.rows, view.lead, view.key)}${endedBeliefs(view.ended, view.lead, view.key)}</div>`;
   const beliefCount = views.reduce((sum, view) => sum + view.rows.length, 0) || undefined;
   const beliefs = views.length === 2
     ? `<section class="psec beliefs"><div class="sec-head"><h2 class="sec">인식${beliefCount === undefined ? "" : ` <span class="n">${beliefCount}</span>`}</h2><div class="seg seg--sm" role="radiogroup" aria-label="인식 보기">${views.map((view, index) => `<label><input type="radio" name="person-beliefs:${escapeHtml(detail.name)}" value="${view.key}"${index === 0 ? " checked" : ""}><span>${view.label}</span></label>`).join("")}</div></div>${views.map(pane).join("")}</section>`
@@ -482,8 +490,8 @@ export function renderPersonDetail(detail: PersonDetail, options: PersonDetailRe
   const socialActions = `<span class="acq__acts">${options.socialKnowledgeAvailable === false || socialBusy ? "" : iconBtn("refresh", "지인 관계 다시 찾기", { action: "backfill-social" })}${iconBtn("add", "지인 관계 추가", { action: "new-social" })}</span>`;
   const contactList = acquaintanceContacts(detail.name, [detail.name, displayName, ...detail.aliases], detail.acquaintances, renderOptions, label);
   const people = new Set(detail.acquaintances.map((item) => [item?.holder, item?.subject].map((name) => String(name ?? "").trim().toLocaleLowerCase()).sort().join("|"))).size;
-  const acquaintances = detail.acquaintances.length || options.socialEditor || options.socialKnowledgeAvailable === true
-    ? `<section class="psec acquaintances"><div class="sec-head"><h2 class="sec">아는 사이 <span class="n">${people}</span></h2>${socialActions}</div>${socialBusy ? `<p class="sub">다시 찾는 중 · ${socialBusy}</p>` : ""}${options.socialEditor ? socialEditorForm(options.socialEditor) : ""}${contactList || (options.socialEditor ? "" : '<p class="sub">아직 아는 사이가 없어요.</p>')}</section>`
+  const acquaintances = detail.acquaintances.length || options.socialKnowledgeAvailable === true
+    ? `<section class="psec acquaintances"><div class="sec-head"><h2 class="sec">아는 사이 <span class="n">${people}</span></h2>${socialActions}</div>${socialBusy ? `<p class="sub">다시 찾는 중 · ${socialBusy}</p>` : ""}${contactList || '<p class="sub">아직 아는 사이가 없어요.</p>'}</section>`
     : "";
 
   // Every person follows the same section order.
@@ -494,5 +502,9 @@ export function renderPersonColorPicker(entity: { id: string; name: string; disp
   const name = entity.displayName || entity.name;
   const parsed = EntityColorSchema.safeParse(entity.color);
   const color = parsed.success && parsed.data ? parsed.data : defaultPersonColor(name).hex;
-  return `<form id="person-color-form" class="form" data-entity-id="${escapeHtml(entity.id)}" data-chat-id="${escapeHtml(chatId)}"><div class="person-color-head"><span class="person-color-preview" style="--pick:${color}" aria-hidden="true">${escapeHtml(Array.from(name.trim())[0] ?? "?")}</span><div><h2>${escapeHtml(name)}의 색</h2><p class="person-color-note">인물 카드와 관계 그래프에 함께 쓰여요</p></div></div><label class="person-color-field"><span class="sr-only">인물 색상</span><input type="color" name="color" value="${color}" aria-label="인물 색상"><span class="person-color-hint" aria-hidden="true">눌러서 색 고르기</span></label><p class="err" data-color-error aria-live="polite" hidden></p><div class="form__bar">${btn("기본 색으로", { kind: "quiet", action: "reset-person-color" })}${btn("취소", { kind: "quiet", action: "close-person-color" })}${btn("저장", { kind: "primary", action: "submit-form", data: { formId: "person-color-form" } })}</div></form>`;
+  const body = `<div class="person-color-head"><span class="person-color-preview" style="--pick:${color}" aria-hidden="true">${escapeHtml(Array.from(name.trim())[0] ?? "?")}</span></div>`
+    + formCard([`<label class="person-color-field"><span>색 고르기</span><input type="color" name="color" value="${color}"></label>`, `<button type="button" class="form-add" data-action="reset-person-color">기본 색으로 되돌리기</button>`])
+    + '<p class="err" data-color-error aria-live="polite" hidden></p>';
+  return `<form id="person-color-form" data-entity-id="${escapeHtml(entity.id)}" data-chat-id="${escapeHtml(chatId)}">${sheetHtml({ id: "person-color-title", title: `${name}의 색`, body, closeAttrs: ' data-action="close-person-color"',
+    foot: btn("저장", { kind: "primary", action: "submit-form", data: { formId: "person-color-form" } }) })}</form>`;
 }

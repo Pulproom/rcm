@@ -11,12 +11,35 @@ import type { SemanticSearchResult } from "./embedding.js";
 import { memoryAtomKeys, memoryDetailAtomKey, memoryDialogueAtomKey, memorySummaryAtomKey } from "./memory-atoms.js";
 import { retrieveSourceEvidence, sourceEvidenceAtomKey, type SourceEvidenceItem } from "./source-evidence.js";
 import { targetDetailSourceEvidence } from "./target-source-evidence.js";
-import { type McpRerankDiagnostic } from "./mcp-rerank.js";
-import type { EvidenceReranker } from "./reranker.js";
-import { type McpSourceSpanDiagnostic } from "./mcp-source-span.js";
+import type { AggregatedRerankUsage, EvidenceReranker } from "./reranker.js";
 import { collectStateEvidence, selectStateEvidence, stateMcpEvidence, type StateEvidence } from "./state-evidence.js";
 import { McpSelector, type AskRisu, type SelectorDiagnostic } from "./mcp-selector.js";
 import { mcpEvidenceVersion, selectorBundles } from "./mcp-selector-bundles.js";
+
+// Preserve the diagnostic shape consumed by existing traces.
+interface McpRerankQuestionDiagnostic {
+  question: string;
+  candidates: number;
+  accepted: number;
+  scores: Array<{ bundleKey: string; score: number; facetScore: number; overallScore: number }>;
+}
+
+interface McpRerankDiagnostic {
+  mode: "local_shortlist";
+  elapsedMs: number;
+  calls: number;
+  acceptance: number;
+  overallAcceptance: number;
+  questions: McpRerankQuestionDiagnostic[];
+}
+
+interface McpSourceSpanDiagnostic {
+  elapsedMs: number;
+  calls: number;
+  usage?: AggregatedRerankUsage;
+  questions: Array<{ question: string; candidates: number; selected: number; scores: number[]; identityScores?:number[];
+    selectedScores?:Array<{score:number;identityScore?:number}> }>;
+}
 
 /** Only a delivered current recognition row replaces the Names pair. */
 export function mcpRecognitionIds(answers: McpQuestionAnswer[]): Set<string> {

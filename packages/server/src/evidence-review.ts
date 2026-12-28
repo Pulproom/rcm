@@ -40,28 +40,54 @@ export function countBlockingExtractionAudits(db: RcmDatabase, chatId: string): 
   }).length;
 }
 
-function sourceMessages(db: RcmDatabase, chatId: string, sourceIds: string[]) {
+export function sourceMessages(db: RcmDatabase, chatId: string, sourceIds: string[]) {
   return db.prepare(`SELECT message_id AS id,role,canonical_content AS content,canonical_hash AS canonicalHash FROM messages WHERE chat_id=?
     AND message_id IN (SELECT value FROM json_each(?)) AND lifecycle IN ('committed','client_pruned')
     AND memory_excluded=0 AND host_visibility IN ('active','all_before')`).all(chatId, JSON.stringify(sourceIds)) as Array<{ id: string; role: string; content: string; canonicalHash: string }>;
 }
 
+type Sources = ReturnType<typeof sourceMessages>;
+
+// Passages need one location. Plain citations only identify a message.
+function uniqueQuote(messages: Sources, quote: string, precision: "message" | "span") {
+  if (!quote.trim()) return;
+  let match: { messageId: string; startOffset: number } | undefined;
+  for (const { id, content } of messages) {
+    for (let at = content.indexOf(quote); at >= 0; at = content.indexOf(quote, at + 1)) {
+      if (!sourceRangeIsVisible(content, at, at + quote.length)) continue;
+      if (match) return;
+      match = { messageId: id, startOffset: at };
+      if (precision === "message") break;
+    }
+  }
+  return match;
+}
+
+/** Mutate only a fresh draft. Unknown IDs, unresolved selectors and versioned
+ * ranges stay with their own validators. Never change quotes or access scope. */
+export function repairEvidenceMessageIds(draft: ExtractionDraftResult, messages: Sources): void {
+  const sources = new Map(messages.map(m => [m.id, m.content]));
+  function visit(value: unknown): void {
+    if (!value || typeof value !== "object") return;
+    if (Array.isArray(value)) return value.forEach(visit);
+    const item = value as Record<string, unknown>;
+    if (Array.isArray(item.evidence)) for (const citation of item.evidence) {
+      if (!citation || typeof citation.messageId !== "string" || typeof citation.quote !== "string"
+        || Object.keys(citation).length !== 2) continue;
+      const current = sources.get(citation.messageId);
+      if (current === undefined || current.includes(citation.quote)) continue;
+      const match = uniqueQuote(messages, citation.quote, "message");
+      if (match) citation.messageId = match.messageId;
+    }
+    for (const [key, child] of Object.entries(item)) if (key !== "evidence") visit(child);
+  }
+  visit(draft);
+}
+
 export function rescueDraftDialogues(db: RcmDatabase, chatId: string, sourceIds: string[], draft: ExtractionDraftResult): ExtractionDraftResult {
   const messages = sourceMessages(db, chatId, sourceIds);
-  const exact = (quote: string) => {
-    if (!quote.trim()) return;
-    const matches = messages.flatMap(message => {
-      const spans = [];
-      for (let startOffset = message.content.indexOf(quote); startOffset >= 0; startOffset = message.content.indexOf(quote, startOffset + 1)) {
-        const endOffset = startOffset + quote.length;
-        if (sourceRangeIsVisible(message.content, startOffset, endOffset)) spans.push({
-          messageId:message.id,canonicalHash:message.canonicalHash,startOffset,endOffset,quote});
-      }
-      return spans;
-    });
-    if (matches.length === 1) return matches[0];
-  };
   const rescued = structuredClone(draft);
+  repairEvidenceMessageIds(rescued, messages);
   for (const memory of rescued.memories) for (const dialogue of memory.keyDialogues ?? []) {
     const matches = dialogueMessageMatches(dialogue.text, messages).filter(match => match.complete);
     if (matches.length !== 1) continue;
@@ -71,7 +97,7 @@ export function rescueDraftDialogues(db: RcmDatabase, chatId: string, sourceIds:
       messageId:message.id,canonicalHash:message.canonicalHash,startOffset,endOffset,quote}));
   }
   for (const passage of rescued.sourcePassages ?? []) {
-    const span = exact(passage.quote);
+    const span = uniqueQuote(messages, passage.quote, "span");
     if (span) { passage.messageId = span.messageId; passage.startOffset = span.startOffset; }
   }
   return rescueDialogueEvidence(rescued, messages);

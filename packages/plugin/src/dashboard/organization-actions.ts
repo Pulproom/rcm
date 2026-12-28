@@ -1,7 +1,7 @@
 import type { MemoryCompressionPreview, CompressedMemoryItem } from "@rcm/shared";
-import { cutoffControls, manualSelectionIssue } from "./compression-view.js";
+import { chooseCompressionSettings, manualSelectionIssue } from "./compression-view.js";
+import { documentScroller } from "./navigation.js";
 import { formatServerError } from "../server-errors.js";
-import { compareStoryTimes, orderStoryMemories, isScene, isRecognitionMemory } from "@rcm/shared";
 import { isMissingServerRoute, ServerRequestError, type ServerClient } from "../api-client.js";
 import type { EpisodeActivity, RuntimeState } from "../types.js";
 import { readHostSourceTranslations } from "../context.js";
@@ -143,7 +143,7 @@ export function createOrganizationController(organizationView: OrganizationView,
     })]);
   };
   let compressionEpoch = 0;
-  let sliderTimer: ReturnType<typeof setTimeout>|undefined;
+  let listScroll = 0;
   async function loadCompression(chat:string) {
     const epoch = ++compressionEpoch, c = organizationView.compression;
     c.loading = true;
@@ -155,9 +155,12 @@ export function createOrganizationController(organizationView: OrganizationView,
         const result = await client.request<{items:CompressedMemoryItem[]}>(path+"/list");
         if (current()) c.compressedItems = result.items;
       } else {
-        const result = await client.request<MemoryCompressionPreview>(path+"/preview",{method:"POST",body:JSON.stringify(organizationView.compressSubTab==="manual" ? {...c.settings,includeAlreadyCompressed:true} : c.settings)});
+        const [result, cards] = await Promise.all([
+          client.request<MemoryCompressionPreview>(path+"/preview",{method:"POST",body:JSON.stringify(organizationView.compressSubTab==="manual" ? {...c.settings,includeAlreadyCompressed:true} : c.settings)}),
+          c.preview ? undefined : client.request<{items:CompressedMemoryItem[]}>(path+"/list"),
+        ]);
         if (current()) {
-          c.preview = result;
+          c.preview = result; if (cards) c.compressedItems = cards.items;
           c.manualSelectedIds = c.manualSelectedIds.filter(id => result.items.some(m => m.id===id));
         }
       }
@@ -206,14 +209,27 @@ export function createOrganizationController(organizationView: OrganizationView,
           }
           if (c.executing) return;
           const toggle = (ids:string[],key:string) => ids.includes(key) ? ids.filter(v=>v!==key) : [...ids,key];
+          if (action === "organization-compress-open") {
+            // A phone unfolds the bundle in the list, so a second tap folds it; the wide screen always reads one beside it.
+            const members = c.preview?.groups.find(g=>g.id===id)?.memoryIds ?? [];
+            const fold = window.matchMedia("(max-width: 899px)").matches && members.some(v=>c.openMemberIds.includes(v));
+            c.openMemberIds = fold ? [] : members; render(); return;
+          }
+          if (action === "organization-compress-card") {
+            const page = documentScroller(root); listScroll = page?.scrollTop ?? 0;
+            c.openCardId=id; organizationView.mobileDetail=true; render(); page?.scrollTo({ top: 0 }); return;
+          }
+          if (action === "organization-compress-back") { organizationView.mobileDetail=false; render(); documentScroller(root)?.scrollTo({ top: listScroll }); return; }
+          if (action === "organization-tab" || action === "organization-compress-tab") organizationView.mobileDetail=false;
           if (action === "organization-tab") {
             organizationView.tab = id==="compress" ? "compress" : "organize";
             if (organizationView.tab==="organize") { render(); return; }
           } else if (action==="organization-compress-tab") organizationView.compressSubTab = id==="manual"||id==="list" ? id : "auto";
-          else if (action==="organization-compress-cutoff" && (id==="recent_count"||id==="story_days"||id==="turns")) settings.cutoffMode=id;
-          else if (action==="organization-compress-unit" && (id==="scene"||id==="week"||id==="month")) settings.unit=id;
-          else if (action==="organization-compress-recompress") settings.includeAlreadyCompressed=!settings.includeAlreadyCompressed;
-          else if (action==="organization-compress-mixed") settings.allowMixedAccess=!settings.allowMixedAccess;
+          else if (action==="organization-compress-settings") {
+            const next = await chooseCompressionSettings(settings);
+            if (!next || organizationView.compression!==c) return;
+            Object.assign(settings,next);
+          }
           else if (action==="organization-compress-keep" || action==="organization-compress-include") {
             settings.forceKeepIds=settings.forceKeepIds.filter(v=>v!==id);
             settings.forceCompressIds=settings.forceCompressIds.filter(v=>v!==id);
@@ -233,7 +249,7 @@ export function createOrganizationController(organizationView: OrganizationView,
                 await client.request(path+"/"+encodeURIComponent(id)+"/unpack",{method:"POST"});
                 if (organizationView.compression!==c || encodeURIComponent(state.current?.chatId ?? "")!==chat) return;
                 c.manualSelectedIds=[]; c.excludedGroupIds=[]; c.preview=undefined;
-                c.notice="원본 기억을 복원했어요.";
+                c.notice="원본 기억을 복원했어요."; organizationView.mobileDetail=false;
                 organizationView.compressSubTab="list";
                 await host.refresh();
               } else if (manual) {
@@ -520,16 +536,6 @@ export function createOrganizationController(organizationView: OrganizationView,
       }
     },
     handleInput(input) {
-      if (input.name === "compression-cutoff" && state.current) {
-        const c = organizationView.compression, ctl = cutoffControls[c.settings.cutoffMode], chat = encodeURIComponent(state.current.chatId);
-        c.settings[ctl.key] = Number(input.value);
-        const badge = input.closest(".org-slider-box")?.querySelector<HTMLElement>("[data-cutoff-badge]");
-        if (badge) badge.textContent = ctl.label.replace("N", input.value);
-        c.loading=true; compressionEpoch++;
-        if (sliderTimer) clearTimeout(sliderTimer);
-        sliderTimer=setTimeout(()=>{ if (organizationView.compression===c && organizationView.tab==="compress" && organizationView.open) void loadCompression(chat); },200);
-        return true;
-      }
       if (input.name === 'keep-lost') {
         const selected = new Set(organizationView.keepLostItemIds[organizationView.candidateId]);
         if (input.checked) selected.add(input.value); else selected.delete(input.value);
@@ -555,7 +561,7 @@ export function createOrganizationController(organizationView: OrganizationView,
 
 // Timeline selection and display state; the dashboard retains dirty-editor/navigation gates.
 export interface TimelineViewState {
-  canonicalSelection?: Set<string>;
+  mergeSelection?: Set<string>;
   mergingScenes?: boolean;
   retryDeletion?: { day:string; ids:string[]; selected:Set<string>; busy:boolean; failures:Array<{id:string;title:string;error:string}> };
   query: string;
@@ -601,7 +607,7 @@ export function beginRetryMemorySelection(view:TimelineViewState,day:string,memo
 }
 
 export async function deleteRetryMemorySelection(view:TimelineViewState,memories:TimelineMemory[],client:Pick<ServerClient,'request'>,chatId:string,
-  confirm:(message:string,labels:{title:string;confirm:string;cancel:string;danger:boolean})=>Promise<boolean>):Promise<void> {
+  confirm:(memories:TimelineMemory[])=>Promise<boolean>):Promise<void> {
   const selection=view.retryDeletion;
   if (!selection || selection.busy) return;
   const eligible=new Map(memories.filter(memory=>memory.userOnlyRetry===true).map(memory=>[memory.id,memory]));
@@ -609,7 +615,7 @@ export async function deleteRetryMemorySelection(view:TimelineViewState,memories
   if (!ids.length) return;
   selection.busy=true;
   try {
-    if (!await confirm('고른 기억을 지워요. 지운 기억은 되돌릴 수 없어요.',{title:`기억 ${ids.length}개를 지울까요?`,confirm:`기억 ${ids.length}개 삭제`,cancel:'취소',danger:true})) return;
+    if (!await confirm(ids.map(id=>eligible.get(id)!))) return;
     if (view.retryDeletion!==selection) return;
     selection.failures=[];
     for (const id of ids) {
@@ -625,7 +631,7 @@ export async function deleteRetryMemorySelection(view:TimelineViewState,memories
 }
 
 export { filterTimelineMemories, timelineMemoryView } from "@rcm/shared";
-import { filterTimelineMemories, timelineMemoryView } from "@rcm/shared";
+import { timelineMemoryView } from "@rcm/shared";
 
 export function timelineDefaultMemoryId(memories: TimelineMemory[], view: TimelineViewState): string {
   return String(timelineMemoryView(memories, view).topLevel[0]?.id ?? "");
@@ -645,13 +651,13 @@ export function createTimelineController(timelineView: TimelineViewState, root: 
     applySearch(memoryCount) {
       const query = timelineView.query.trim().toLocaleLowerCase();
       let visible = 0;
-      root.querySelectorAll<HTMLElement>("#memory-rows > .row").forEach((row) => {
+      root.querySelectorAll<HTMLElement>("#memory-rows > .cells > .row").forEach((row) => {
         const match = !query || Boolean(row.textContent?.toLocaleLowerCase().includes(query));
         row.hidden = !match;
         if (match) visible += 1;
       });
       let visibleChildren = 0;
-      root.querySelectorAll<HTMLDetailsElement>("#memory-rows > .capsule-children").forEach((group) => {
+      root.querySelectorAll<HTMLDetailsElement>("#memory-rows > .cells > .capsule-children").forEach((group) => {
         let childVisible = 0;
         group.querySelectorAll<HTMLElement>(".row").forEach((row) => {
           const match = !query || Boolean(row.textContent?.toLocaleLowerCase().includes(query));
@@ -674,12 +680,15 @@ export function createTimelineController(timelineView: TimelineViewState, root: 
       });
       root.querySelectorAll<HTMLElement>("#memory-rows > [data-day-header]").forEach((header) => {
         const day = header.dataset.dayHeader;
-        header.hidden = !Array.from(root.querySelectorAll<HTMLElement>("#memory-rows > .row")).some((row) => row.dataset.day === day && !row.hidden);
+        const total = header.querySelector<HTMLElement>(".day__n");
+        if (total) total.hidden = Boolean(query);
+        header.hidden = !Array.from(root.querySelectorAll<HTMLElement>("#memory-rows > .cells > .row")).some((row) => row.dataset.day === day && !row.hidden);
       });
     },
 
     select(action) {
       if (action === "select-memory") { timelineView.textEditing = undefined; timelineView.creating = false; }
+      timelineView.accessEditing = undefined;
       timelineView.editing = false;
       timelineView.mobileDetail = true;
     },
@@ -689,6 +698,7 @@ export function createTimelineController(timelineView: TimelineViewState, root: 
       timelineView.mobileDetail = true;
     },
     closeDetail() {
+      timelineView.accessEditing = undefined;
       timelineView.creating = false;
       timelineView.mobileDetail = false;
     },

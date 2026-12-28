@@ -1075,6 +1075,13 @@ export interface DatabaseHandle {
   vectorEnabled: boolean;
 }
 
+/** Retire unfinished legacy work without changing applied prose or the originals in payload_json. */
+export function retireCanonicalTranslationJobs(db: RcmDatabase, chatId?: string): void {
+  db.prepare(`UPDATE jobs SET status='cancelled', lease_owner=NULL, leased_until=NULL, updated_at=?
+    WHERE type='canonical_translation' AND status IN ('queued','leased','processing','failed')
+      AND (? IS NULL OR chat_id=?)`).run(Date.now(), chatId ?? null, chatId ?? null);
+}
+
 export function openDatabase(path: string): DatabaseHandle {
   const db = new Database(path);
   db.function("is_initial_calibration_memory", { deterministic: true }, (memory_key: unknown) => Number(isInitialCalibrationMemory({ memory_key })));
@@ -1296,6 +1303,7 @@ export function openDatabase(path: string): DatabaseHandle {
     if(!processingColumns.has('completed_items'))db.exec('ALTER TABLE processing_calls ADD COLUMN completed_items INTEGER');
     if(hasSchemaLedger && version<68)migrateLegacyProcessingRecords(db);
     if(hasSchemaLedger && version<69)repairProcessingOwnership(db);
+    retireCanonicalTranslationJobs(db);
     db.prepare("INSERT OR IGNORE INTO schema_migrations(version,applied_at) VALUES(?,?)").run(DATABASE_SCHEMA_VERSION, Date.now());
   })();
   if (!hasSchemaLedger) {

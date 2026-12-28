@@ -195,7 +195,7 @@ export function storyTranslationRecords(spine: any): Array<{
   return records;
 }
 const STRIP_FRAMES = 3;
-/** Story translation work in reading order: the logline, the act on screen, the open scene, that act's scenes, its season and the season's episode faces, then the rest of the story. */
+/** Story translation work in reading order: the logline, the act on screen, the open scene, the contents (part titles and every act's face), that act's scenes, its part, then the rest of the story. */
 export function storyScreenTranslationRecords(data: DashboardData, view: {
   selectedGroupId?: string;
   selectedPart?: string;
@@ -203,7 +203,7 @@ export function storyScreenTranslationRecords(data: DashboardData, view: {
 } = {}): StructuredTranslationRecord[] {
   const spine = data.storySpine;
   const all = storyTranslationRecords(spine);
-  const { season, act } = storySelection(spine, view);
+  const { seasons, season, act } = storySelection(spine, view);
   const groupRecords = (key: string | undefined) => key ? all.filter((item) => item.itemId.startsWith(`story:${key}:`)) : [];
   const sceneRecords = (memory: any, dialogue: boolean) => {
     const lines: any[] = Array.isArray(memory.keyDialogues) ? memory.keyDialogues : [];
@@ -215,14 +215,14 @@ export function storyScreenTranslationRecords(data: DashboardData, view: {
     ];
   };
   const expanded = view.expandedMemoryId ? data.memories.find((memory) => String(memory.id) === view.expandedMemoryId) : undefined;
-  const otherActs = (season?.acts ?? []).filter((item) => item.key !== act?.key);
+  const faces = (item: ReturnType<typeof storyGroups>[number]) => [...groupRecords(item.key).filter((record) => record.itemId.endsWith(":title")), ...pickFrames(actScenes(item.group, data.memories), STRIP_FRAMES).slice(0, 1).flatMap((memory: any) => sceneRecords(memory, true))];
   const records = [
     ...groupRecords(storyGroupKey(spine?.overview, "overview")),
     ...groupRecords(act?.key),
     ...(expanded ? [...sceneRecords(expanded, true), { kind: "memory-content", itemId: `${expanded.id}:content`, text: String(expanded.content ?? "") }] : []),
+    ...seasons.flatMap((item) => [...(item.part ? groupRecords(item.key).filter((record) => record.itemId === storyTranslationKey(item.key, "title")) : []), ...item.acts.flatMap(faces)]),
     ...(act ? actScenes(act.group, data.memories).flatMap((memory: any) => sceneRecords(memory, true)) : []),
     ...groupRecords(season?.part ? season.key : undefined),
-    ...otherActs.flatMap((item) => [...groupRecords(item.key).filter((record) => /:(title|summary)$/u.test(record.itemId)), ...pickFrames(actScenes(item.group, data.memories), STRIP_FRAMES).flatMap((memory: any) => sceneRecords(memory, true))]),
     ...all,
     ...storyGroups(spine).slice().reverse().flatMap((item) => actScenes(item.group, data.memories)).flatMap((memory: any) => sceneRecords(memory, false)),
   ].filter((item) => item.text);

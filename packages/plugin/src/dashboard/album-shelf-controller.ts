@@ -1,6 +1,7 @@
 import { albumClient, type AlbumSummary } from "../album/api.js";
 import type { ServerClient } from "../api-client.js";
 import { renderAlbumShelf } from "./album-shelf.js";
+import { confirmAlbumDelete } from "./film/sheet.js";
 import { btn, notice } from "./film/ui.js";
 
 const shelfSnapshots=new Map<string,AlbumSummary[]>();
@@ -8,7 +9,6 @@ const shelfSnapshots=new Map<string,AlbumSummary[]>();
 /** Shelf lifetime owns thumbnail URLs; the full editor/wizard are subsequent tasks. */
 export function createAlbumShelfController(root: HTMLElement, client: ServerClient, hooks: {
   render: () => void;
-  confirm: (message: string) => Promise<boolean>;
 }) {
   const api = albumClient(client);
   let albums: AlbumSummary[] = [], loaded = false, error = "", generation = 0, identity = "";
@@ -93,23 +93,20 @@ export function createAlbumShelfController(root: HTMLElement, client: ServerClie
     };
     if (count < albums.length) frame = requestAnimationFrame(append); else grid.style.minHeight = "";
   };
-  const handle = async (target: HTMLElement): Promise<boolean> => {
+  const handle = async (target: HTMLElement): Promise<void> => {
     const action = target.dataset.action ?? "", id = target.dataset.albumId;
-    // Dashboard routes view, wizard, update and export actions; this controller owns shelf mutations.
-    if (["album-menu", "open-album", "new-album", "update-album", "export-album-html", "copy-album-board"].includes(action)) return true;
-    if (!["duplicate-album", "delete-album"].includes(action)) return false;
-    if (!id || busy.has(id) || !albums.some(a => a.id === id)) return true;
+    if (!["duplicate-album", "delete-album"].includes(action)) return;
+    if (!id || busy.has(id) || !albums.some(a => a.id === id)) return;
     busy.add(id);
     const current = generation;
     try {
       if (action === "delete-album") {
-        if (!await hooks.confirm("이 앨범과 앨범 사진을 지울까요? 지운 앨범은 되돌릴 수 없어요. 원본 채팅은 남아요.") || current !== generation) return true;
+        if (!await confirmAlbumDelete(albums.find(a => a.id === id)!.title) || current !== generation) return;
         await api.remove(id);
       } else if (action === "duplicate-album") await api.duplicate(id);
       if (current === generation) { await refresh(identity); hooks.render(); }
     } catch { if (current === generation) { error = "앨범 요청을 완료하지 못했어요."; hooks.render(); } }
     finally { busy.delete(id); }
-    return true;
   };
   return { refresh, hydrate, handle, clear,
     render: () => {

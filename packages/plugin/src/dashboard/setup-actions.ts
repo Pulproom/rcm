@@ -113,7 +113,7 @@ export function createSetupController(setupView: SetupViewState, root: HTMLEleme
       }
       if (action === "setup-submit" || action === "setup-skip") {
         if (state.current?.chatId !== view.chatId) { view.error = "대시보드의 채팅이 바뀌었어요. 재료를 다시 열어 주세요."; render(); return; }
-        if (action === "setup-skip" && !await host.confirm("설정 읽기를 건너뛸까요? 직접 정리한 인물과 관계값은 유지해요.")) return;
+        if (action === "setup-skip" && !await host.confirm("직접 정리한 인물과 관계값은 그대로예요.", false, { title: "설정 읽기를 건너뛸까요?", confirm: "건너뛰기" })) return;
         if (action === "setup-skip" && ["ready", "inherited", "skipped"].includes(host.getData().initialCalibration?.status)) { setupView.picker = undefined; render(); return; }
         view.busy = true; view.error = undefined; render();
         try {
@@ -197,8 +197,8 @@ export function createSetupController(setupView: SetupViewState, root: HTMLEleme
         const chatId = decodeURIComponent(chat);
         try {
           if (action === "initial-skip" && !await host.confirm(host.getData().initialCalibration?.status === "failed"
-            ? "초기 분석 없이 원문 기억 생성을 계속할까요? 이름과 별칭은 나중에 인물 설정에서 직접 추가할 수 있어요."
-            : "분석된 초기 이름·관계축을 사용하지 않고 원문 기억 생성을 시작할까요?")) return;
+            ? "이름과 별칭은 나중에 인물 설정에서 직접 추가할 수 있어요."
+            : "분석한 초기 이름과 관계는 쓰지 않아요.", false, { title: "초기 분석 없이 기억을 만들까요?", confirm: "만들기" })) return;
           await host.syncSources(chatId);
           const result = await client.request<{ calibration: InitialCalibrationActivity }>(`/v1/chats/${chat}/initial-calibration/${action === "initial-confirm" ? "confirm" : "skip"}`, { method: "POST" }, 120_000);
           if (state.current?.chatId !== chatId) return;
@@ -216,8 +216,7 @@ export function createSetupController(setupView: SetupViewState, root: HTMLEleme
         if (!await people.savePerson(action, target, chat)) return;
         return { clearEditor: true };
       } else if (action === "delete-initial-entity") {
-        if (!await people.deleteInitialPerson(target, chat,
-          message => host.confirm(message, false, { confirm: "인물 삭제", danger: true }))) return;
+        if (!await people.deleteInitialPerson(target, chat)) return;
         return { clearEditor: true };
       } else if (action === "save-initial-relationship") {
         const form = target.closest<HTMLFormElement>("form");

@@ -33,7 +33,7 @@ interface CoveragePayload {
 
 /** Called inside completion's storage transaction. Read canonical content evidence,
  * never access grants, ordinal envelopes or the pre-repair model response. */
-export function completeSourceCoverage(db: RcmDatabase, chatId: string, jobId: string, payload: CoveragePayload, stored: StoredSourceCoverage): string[] {
+export function completeSourceCoverage(db: RcmDatabase, chatId: string, jobId: string, payload: CoveragePayload, stored: StoredSourceCoverage): void {
   const ids: string[] = payload.sourceMessageIds ?? [];
   const keys = JSON.stringify(stored.memoryKeys);
   const memories = db.prepare(`SELECT memory_key FROM memories WHERE chat_id=? AND active=1
@@ -128,7 +128,8 @@ export function completeSourceCoverage(db: RcmDatabase, chatId: string, jobId: s
   skipped.forEach(reason=>byReason[reason]++);
   const sourceCoverage={total:ids.length,covered:covered.size,skipped:byReason,policySkipped:policy.size,unresolved:unresolved.length,retried:retryIds.length,needsReview:needsReview.length,diagnostics};
   db.prepare("UPDATE jobs SET payload_json=json_set(payload_json,'$.sourceCoverage',json(?)) WHERE id=?").run(JSON.stringify(sourceCoverage),jobId);
-  return ids.filter(id=>!unresolved.includes(id) && !policy.has(id));
+  const done = db.prepare("UPDATE messages SET extraction_state='done' WHERE chat_id=? AND message_id=?");
+  for (const id of ids) if (!unresolved.includes(id) && !policy.has(id)) done.run(chatId,id);
 }
 
 /** A copied source keeps its spent automatic retry, including host-reissued IDs. */

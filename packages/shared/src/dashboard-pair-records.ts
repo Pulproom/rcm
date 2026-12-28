@@ -1,7 +1,6 @@
 import type { DashboardModel as DashboardData } from "./dashboard-model.js";
-import type { PairSummary } from "./dashboard-pairs.js";
+import { normalizeName, type PairSummary } from "./dashboard-pairs.js";
 
-export const normalizeName = (value: unknown): string => String(value ?? "").normalize("NFKC").trim().toLocaleLowerCase();
 export const memoryIdOf = (item: any): string | null => String(item?.sourceMemoryId ?? item?.source_memory_id ?? "").trim() || null;
 export const memoryStoryTime = (memory: any): string | null => String(memory?.story_time_normalized ?? memory?.storyTime ?? memory?.story_time ?? "").trim() || null;
 

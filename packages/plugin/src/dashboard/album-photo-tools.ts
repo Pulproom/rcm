@@ -1,9 +1,10 @@
 import type { AlbumPhotoUploadFeedback } from "./album-photo-sheet.js";
 import { albumGalleryLayout, albumPhotoItems, placeAlbumPhotos, unplacedAlbumPhotos, type AlbumBlock, albumDefaultFit, albumPhotoRatio, panAlbumPhotoFit, zoomAlbumPhotoFit, type AlbumPhotoFit, type AlbumPhotoShape, type AlbumDocument } from "@rcm/shared";
 import type { albumClient, AlbumPhoto } from "../album/api.js";
-import { albumConfirm } from "./album-confirm.js";
+import { confirmDelete } from "./film/sheet.js";
 import { removeAlbumPhotoReferences } from "../album/edit.js";
-import { escapeHtml as esc, icon } from "./film/ui.js";
+import { cells, escapeHtml as esc } from "./film/ui.js";
+import { photoGrid, sheetHeading } from "./album-sheet.js";
 
 type Mode = { cover: boolean; frame: HTMLElement; figure: HTMLElement; image: HTMLImageElement; blockId: string; itemId: string; index: number; fit: AlbumPhotoFit; sourceRatio: number; width: number; height: number; frameStyle: string | null; imageStyle: string | null; shape: string | null; trigger: HTMLElement };
 const SHAPES: [AlbumPhotoShape, string][] = [["landscape", "가로 3:2"], ["portrait", "세로 2:3"], ["square", "정사각"], ["original", "원본"]];
@@ -13,12 +14,14 @@ const button = (a: string, text: string, extra = "") => `<button type="button" d
 export function createAlbumPhotoTools(root: HTMLElement, api: ReturnType<typeof albumClient>, hooks: {
   document: () => AlbumDocument; apply: (doc: AlbumDocument) => void; render: () => void;
   photoSrc: (id: string) => string; photoLoaded: (id: string, url: string) => void;
-  flush: () => Promise<boolean>; forgotten: (id: string) => void; choose: () => void;
+  flush: () => Promise<boolean>; forgotten: (id: string) => void; fitting: () => void;
 }) {
   let stored: AlbumPhoto[] = [], epoch = 0, active = false, error = "", deleting = false;
   let uploads: AlbumPhotoUploadFeedback[] = [];
   let mode: Mode | undefined;
   let pointer: { id: number; x: number; y: number; startX: number; startY: number; grip: HTMLElement; photoId?: string; ghost?: HTMLElement; target?: HTMLElement; timer?: ReturnType<typeof setTimeout> } | undefined;
+  // The click that ends a drag is not a press on the photo.
+  let dropped = false;
   const fingers = new Map<number, { x: number; y: number }>();
   let gesture: { fit: AlbumPhotoFit; x: number; y: number; distance: number } | undefined;
   const beginGesture = () => { if (!mode) return; const points = [...fingers.values()]; const first = points[0]; gesture = first ? { fit: { ...mode.fit }, x: first.x, y: first.y, distance: points[1] ? Math.hypot(first.x - points[1].x, first.y - points[1].y) : 0 } : undefined; };
@@ -38,14 +41,22 @@ export function createAlbumPhotoTools(root: HTMLElement, api: ReturnType<typeof 
   const tray = () => {
     // The API already orders album_photos by created_at,id. Placement never reorders the library.
     const unused = new Set(unplacedAlbumPhotos(hooks.document(), stored).map(p => p.id));
-    return `<section class="ae-psec apt-tray-section"><h3><span>사진 <small>${stored.length}장</small></span>${stored.length ? button("delete-all", "안 쓴 사진 지우기", deleting || !unused.size ? "disabled" : "") : ""}</h3><div class="apt-tray">${uploads.map(p => `<div class="apt-upload-tile" role="status">${p.state === "uploading" ? '<span class="ap-spinner" aria-hidden="true"></span>올리는 중…' : esc(p.message || "사진을 올리지 못했어요.")}</div>`).join("")}${stored.map(p => `<div class="apt-thumb" tabindex="0" role="button" data-tray-photo="${esc(p.id)}" aria-label="${unused.has(p.id) ? "" : "앨범에 넣은 사진 · "}사진 옮기기">${hooks.photoSrc(p.id) ? `<img src="${esc(hooks.photoSrc(p.id))}" alt="" draggable="false">` : ""}${unused.has(p.id) ? "" : `<span class="apt-placed" role="img" aria-label="앨범에 넣은 사진">${icon("check")}</span>`}${button("delete", "×", `data-photo-id="${esc(p.id)}" aria-label="사진 지우기"${deleting ? " disabled" : ""}`)}</div>`).join("")}${stored.length ? `<p>페이지의 사진 자리로 끌어서 넣어요</p>${button("choose", "키보드로 자리 고르기", 'class="apt-keyboard"')}` : ""}</div>${error ? `<p role="status">${esc(error)}</p>` : ""}</section>`;
+    const tiles = [
+      ...uploads.map(p => `<div class="agrid__state" role="status">${p.state === "uploading" ? '<i class="agrid__spin" aria-hidden="true"></i><span>올리는 중…</span>' : `<span>${esc(p.message || "사진을 올리지 못했어요.")}</span>`}</div>`),
+      ...stored.map(p => `<button type="button" class="apt-thumb" data-photo-tool="delete" data-tray-photo="${esc(p.id)}" data-photo-id="${esc(p.id)}" aria-label="${unused.has(p.id) ? "안 쓴 사진" : "앨범에 넣은 사진"} 삭제"${deleting ? " disabled" : ""}>${hooks.photoSrc(p.id) ? `<img src="${esc(hooks.photoSrc(p.id))}" alt="" draggable="false">` : ""}${unused.has(p.id) ? '<span class="agrid__tag">안 씀</span>' : ""}</button>`),
+    ];
+    return sheetHeading("앨범 사진", unused.size ? button("delete-all", `안 쓴 사진 ${unused.size}장 삭제`, deleting ? "disabled" : "") : "")
+      + (stored.length ? '<p class="asheet__note">끌어서 앨범에 넣고, 눌러서 지워요.</p>' : "")
+      + (error ? `<p class="asheet__note asheet__note--error" role="status">${esc(error)}</p>` : "")
+      + (tiles.length ? photoGrid(tiles) : '<p class="dialog__text">아직 사진이 없어요.</p>');
   };
   const blockPanel = (block?: AlbumBlock) => {
     if (!block || !["gallery", "photo"].includes(block.kind)) return "";
     const gallery = block.kind === "gallery", defaults = albumGalleryLayout(block);
-    const columns = gallery ? [[2, "2"], [3, "3"], [4, "4"]] as const : [[3, "작게"], [2, "중간"], [1, "크게"]] as const;
+    const columns = gallery ? [["2", "2"], ["3", "3"], ["4", "4"]] : [["3", "작게"], ["2", "중간"], ["1", "크게"]];
     const shapes = gallery ? SHAPES.filter(([shape]) => shape !== "original") : [["auto", "자동"], ...SHAPES];
-    return `<section class="ae-psec apt-size"><h3>사진 묶음</h3><div><span>${gallery ? "열" : "크기"}</span><span class="apt-seg">${columns.map(([n, label]) => button("columns", label, `data-block-id="${esc(block.id)}" data-value="${n}" aria-pressed="${(gallery ? defaults.columns : block.photoColumns ?? 2) === n}"`)).join("")}</span></div><div><span>모양</span><span class="apt-seg">${shapes.map(([value, label]) => button("shape", label!, `data-block-id="${esc(block.id)}" data-value="${value}" aria-pressed="${(gallery ? defaults.shape : block.photoShape ?? "auto") === value}"`)).join("")}</span></div></section>`;
+    const line = (label: string, action: string, options: string[][], on: string) => `<div class="apt-line"><span>${label}</span><div class="seg" role="group" aria-label="${label}">${options.map(([value, text]) => button(action, text!, `data-block-id="${esc(block.id)}" data-value="${value}" aria-pressed="${on === value}"`)).join("")}</div></div>`;
+    return cells([line(gallery ? "열" : "크기", "columns", columns, String(gallery ? defaults.columns : block.photoColumns ?? 2)), line("모양", "shape", shapes as string[][], gallery ? defaults.shape : block.photoShape ?? "auto")], { className: "apt-size" });
   };
   const endMode = (apply: boolean) => {
     const m = mode; if (!m) return; mode = undefined;
@@ -97,7 +108,8 @@ export function createAlbumPhotoTools(root: HTMLElement, api: ReturnType<typeof 
     const placed = id && !unplacedAlbumPhotos(hooks.document(), photos).length;
     deleting = true; error = ""; hooks.render();
     try {
-      if (!await albumConfirm(root, "사진 지우기", `${placed ? "이 사진을 앨범에서 사용한 모든 자리에서도 빼요." : id ? "이 사진을 지워요." : `안 쓴 사진 ${photos.length}장을 지워요.`} 저장된 파일이 삭제되며 되돌릴 수 없어요.`)) return;
+      if (!await confirmDelete({ title: id ? "사진을 삭제할까요?" : `안 쓴 사진 ${photos.length}장을 삭제할까요?`, items: id && hooks.photoSrc(id) ? [{ image: hooks.photoSrc(id), title: "사진 1장", sub: placed ? "앨범에 넣은 사진" : "안 쓴 사진" }] : undefined,
+        note: `${placed ? "앨범에 넣은 자리에서도 빠져요. " : ""}되돌릴 수 없어요.` })) return;
       if (!active || run !== epoch) return;
       if (id && !unplacedAlbumPhotos(hooks.document(), photos).length) hooks.apply(removeAlbumPhotoReferences(hooks.document(), id));
       if (!await hooks.flush()) { error = "앨범을 먼저 저장해 주세요."; return; }
@@ -116,9 +128,9 @@ export function createAlbumPhotoTools(root: HTMLElement, api: ReturnType<typeof 
     if (active && mode && (e.target as HTMLElement).closest(".apt-fitting") && !(e.target as HTMLElement).closest("[data-photo-tool]")) { e.preventDefault(); e.stopImmediatePropagation(); return; }
     const n = (e.target as HTMLElement).closest<HTMLElement>('[data-photo-tool],[data-album-action="fit-photo"]'); if (!active || !n) return;
     e.preventDefault(); e.stopImmediatePropagation(); const a = n.dataset.photoTool ?? n.dataset.albumAction;
+    if (dropped) { dropped = false; return; }
     if (a === "delete" || a === "delete-all") { void deleteStored(a === "delete" ? n.dataset.photoId : undefined); return; }
-    if (a === "choose") { hooks.choose(); return; }
-    if (a === "fit-photo") { startMode(n); return; }
+    if (a === "fit-photo") { hooks.fitting(); startMode(n); return; }
     if (a === "fit-cancel" || a === "fit-done") { endMode(a === "fit-done"); return; }
     if (a === "fit-shape" && mode) { mode.fit.shape = n.dataset.value as AlbumPhotoShape; paintFit(); mode.figure.scrollIntoView({ block: "center" }); return; }
     if (a === "columns" || a === "shape") { hooks.apply({ ...hooks.document(), blocks: hooks.document().blocks.map(b => b.id === n.dataset.blockId ? { ...b, ...(a === "columns" ? { photoColumns: Number(n.dataset.value) as 1 | 2 | 3 | 4 } : { photoShape: n.dataset.value === "auto" ? undefined : n.dataset.value as AlbumPhotoShape }) } : b) }); }
@@ -131,7 +143,7 @@ export function createAlbumPhotoTools(root: HTMLElement, api: ReturnType<typeof 
     ghost.style.left = `${p.x + 12}px`; ghost.style.top = `${p.y - 40}px`;
   };
   const finish = (apply: boolean) => {
-    const p = pointer; if (!p) return; pointer = undefined; clearTimeout(p.timer);
+    const p = pointer; if (!p) return; pointer = undefined; clearTimeout(p.timer); dropped = Boolean(p.ghost);
     p.ghost?.remove(); if (host()?.classList.contains("apt-drag-from-sheet")) { host().classList.remove("apt-drag-from-sheet"); host().querySelector<HTMLElement>(".ae-base")!.inert = true; } p.grip.classList.remove("apt-lifted"); host()?.querySelectorAll(".apt-drop-ready,.apt-drop-hover").forEach(n => n.classList.remove("apt-drop-ready", "apt-drop-hover"));
     if (apply && p.ghost && p.target && p.photoId) {
       const n = p.target, d = hooks.document();
@@ -158,9 +170,9 @@ export function createAlbumPhotoTools(root: HTMLElement, api: ReturnType<typeof 
   const liftFinger = (e: PointerEvent) => { if (!fingers.delete(e.pointerId)) return; if (mode?.frame.hasPointerCapture(e.pointerId)) mode.frame.releasePointerCapture(e.pointerId); beginGesture(); };
   root.addEventListener("pointerup", liftFinger); root.addEventListener("pointercancel", liftFinger); root.addEventListener("lostpointercapture", liftFinger);
   root.addEventListener("pointerdown", e => {
-    if (!active || e.button !== 0 || (e.target as HTMLElement).closest("button,input")) return;
+    dropped = false; if (!active || e.button !== 0) return;
     const n = (e.target as HTMLElement).closest<HTMLElement>("[data-tray-photo]"); if (!n) return;
-    n.setPointerCapture(e.pointerId); pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, grip: n, photoId: n.dataset.trayPhoto,  };
+    n.setPointerCapture(e.pointerId); pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, grip: n, photoId: n.dataset.trayPhoto };
     if (e.pointerType === "touch" && pointer.photoId) pointer.timer = setTimeout(lift, 350);
     else e.preventDefault();
   });
@@ -176,17 +188,14 @@ export function createAlbumPhotoTools(root: HTMLElement, api: ReturnType<typeof 
   root.addEventListener("pointerup", e => { if (pointer?.id === e.pointerId) finish(true); });
   root.addEventListener("pointercancel", e => { if (pointer?.id === e.pointerId) finish(false); });
   root.addEventListener("lostpointercapture", e => { if (pointer?.id === e.pointerId) finish(false); });
-  root.addEventListener("keydown", e => { if (!active) return; if (e.key === "Escape" && (mode || pointer)) { e.preventDefault(); e.stopImmediatePropagation(); finish(false); endMode(false); } if ((e.key === "Enter" || e.key === " ") && (e.target as HTMLElement).matches("[data-tray-photo]")) { e.preventDefault(); hooks.choose(); } }, true);
+  // The grid scrolls by touch until a held photo has lifted; from then on the finger carries it.
+  root.addEventListener("touchmove", e => { if (pointer?.ghost && e.cancelable) e.preventDefault(); }, { passive: false });
+  root.addEventListener("contextmenu", e => { if (active && (e.target as HTMLElement).closest("[data-tray-photo]")) e.preventDefault(); });
+  root.addEventListener("keydown", e => { if (!active) return; if (e.key === "Escape" && (mode || pointer)) { e.preventDefault(); e.stopImmediatePropagation(); finish(false); endMode(false); } }, true);
   return { tray, blockPanel, refresh, get uploads() { return uploads; }, setUploads(next: AlbumPhotoUploadFeedback[]) { uploads = next; if (active) hooks.render(); }, get stored() { return stored; }, get editing() { return Boolean(mode); }, open: () => { active = true; void refresh(); }, close: () => { finish(false); endMode(false); uploads = []; active = false; epoch++; stored = []; }, hydrate: () => { if (mode && !mode.frame.isConnected) { mode = undefined; fingers.clear(); gesture = undefined; } } };
 }
 
 export const ALBUM_PHOTO_TOOLS_CSS = `
-.apt-upload-tile{display:flex;align-items:center;justify-content:center;gap:6px;aspect-ratio:1;border:1px dashed var(--rule);border-radius:8px;background:var(--screen-3);color:var(--ink-2);font:500 12px/1.5 var(--sans);padding:8px;text-align:center}.apt-upload-tile .ap-spinner{width:16px;height:16px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:ap-spin .8s linear infinite}
-.apt-tray{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.apt-thumb{position:relative;aspect-ratio:1;border-radius:8px;overflow:hidden;cursor:grab;background:var(--screen-3);touch-action:none}.apt-thumb img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}.apt-lifted{opacity:.35}
-.apt-placed{position:absolute;left:4px;bottom:4px;width:18px;height:18px;display:grid;place-items:center;border-radius:50%;background:#111214ba;color:#fff;pointer-events:none}.album-edit .apt-placed .i{width:12px;height:12px}
-.apt-tray p{grid-column:1/-1;margin:4px 0 0;font-size:12px;color:var(--ink-3)}.album-edit .apt-tray .apt-keyboard{grid-column:1/-1;justify-self:start;font-size:12px;font-weight:600;color:var(--accent-text,var(--ae-accent));padding:0;min-height:32px}
-.album-edit .apt-thumb button{position:absolute;right:4px;top:4px;min-width:20px;min-height:20px;width:20px;height:20px;padding:0;border-radius:50%;background:#111214d9;color:#fff;opacity:0}.apt-thumb:hover button,.apt-thumb:focus-within button{opacity:1}.album-edit .apt-tray-section h3>button{font:500 12px var(--sans);color:var(--ink-3);padding:0;min-height:20px}
-.apt-size>div{display:flex;align-items:center;justify-content:space-between;height:34px;gap:8px}.apt-seg{display:inline-flex;padding:2px;border-radius:9px;background:var(--screen-3)}.album-edit .apt-seg button{height:28px;min-height:28px;min-width:0;padding:0 10px;border-radius:7px;font-size:12.5px;font-weight:600;color:var(--ink-2)}.album-edit .apt-seg button[aria-pressed=true]{background:var(--screen);color:var(--ink);box-shadow:0 1px 3px #0002}
 .apt-ghost{position:fixed;width:86px;aspect-ratio:1;border-radius:8px;overflow:hidden;box-shadow:0 18px 30px -12px #0008;transform:rotate(-4deg);pointer-events:none;z-index:99;outline:2px solid #fff}.apt-ghost img{width:100%;height:100%;object-fit:cover}
 .alb-album .apt-drop-ready{outline:1.5px dashed #2f6fd666;outline-offset:-2px}.alb-album .apt-drop-hover{outline:2px solid #2f6fd6;background:#2f6fd61f}.alb-album :is(.xp-slot,.alb-photo-slot).apt-drop-ready{position:relative;color:transparent}.alb-album :is(.xp-slot,.alb-photo-slot).apt-drop-ready::after{content:"여기에 놓기";color:#2f6fd6;position:absolute;inset:0;padding:12px 14px;text-align:left}
 .alb-album .apt-fitting{max-width:min(100%,calc((100svh - 280px) * var(--apt-fit-ratio)));margin-inline:auto;position:relative;overflow:hidden;touch-action:none;cursor:grab;outline:2px solid #2f6fd6;outline-offset:-2px}.alb-album .apt-fitting:active{cursor:grabbing}.alb-album .alb-photo-image:has(.apt-fitting)>.ptools{display:none}
@@ -194,5 +203,4 @@ export const ALBUM_PHOTO_TOOLS_CSS = `
 .alb-album .apt-fitbar{position:relative;z-index:6;width:fit-content;max-width:100%;margin:10px auto 0;padding:8px;border-radius:10px;background:var(--ae-pop-bg,#111214);color:var(--ae-pop-ink,#ecebe8);border:1px solid var(--ae-pop-rule,#33363c);box-shadow:0 10px 28px -12px #0006;font:500 12.5px/1.4 var(--sans)}
 .apt-fit-shapes,.apt-fit-controls{display:flex;align-items:center;gap:4px;flex-wrap:wrap}.apt-fit-controls{margin-top:8px}.apt-fit-controls>label{display:flex;align-items:center;gap:8px;flex:1;min-width:120px}.apt-fit-controls input{width:100%;min-width:50px;max-width:180px;margin:0;accent-color:var(--ae-pop-accent,#dba35a);cursor:ew-resize}.apt-zoom-value{min-width:32px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .alb-album .apt-fitbar button:where(:not(:hover),:hover,:focus-visible,:active,:disabled){appearance:none;background:transparent;color:inherit;border:0;box-shadow:none;font:inherit;min-height:32px;padding:0 8px;border-radius:7px;cursor:pointer;white-space:nowrap}.alb-album .apt-fitbar button:hover{background:var(--ae-pop-hover,#202226)}.alb-album .apt-fitbar button[aria-pressed=true]{background:var(--ae-pop-selected,#ecebe8);color:var(--ae-pop-selected-ink,#111214)}.alb-album .apt-fitbar .apt-ok{background:var(--ae-pop-accent,#dba35a);color:var(--ae-pop-accent-ink,#1b1308);font-weight:650}.alb-album .apt-fitbar button:focus-visible,.apt-fitbar input:focus-visible{outline:2px solid var(--ae-pop-accent,#dba35a);outline-offset:2px}
-@media(max-width:767px),(hover:none){.album-edit .apt-thumb button{opacity:1}}
 `;

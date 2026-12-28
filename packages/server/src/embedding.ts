@@ -6,7 +6,7 @@ import { EVERYONE_HOLDER, NARRATOR_ARCHIVE_HOLDER, PENDING_ACCESS_HOLDER, itemAc
 import { StateSearchIndex, stateEvidenceReader } from "./state-search-index.js";
 import type { StateEvidence } from "./state-evidence.js";
 import { recognitionDetailSql, searchableMemoryParentSql } from "./memory-group-search.js";
-import { createHash } from "node:crypto";
+import { sha256 } from "./source-fingerprint.js";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { buildSourceUnits, splitAuxiliarySource, estimateTokens, queryViewAuthority, type SearchQuerySignal } from "@rcm/shared";
 import type { RcmDatabase } from "./db.js";
@@ -117,8 +117,6 @@ export interface EmbeddingSearchTimings {
   stateSearchMs: number;
   vectorSearchMs: number;
 }
-
-const sha256 = (value: string): string => createHash("sha256").update(value).digest("hex");
 
 const transcriptBlockHash = (messages: MessageRow[]): string => sha256(
   messages.map((message) => `${message.message_id}\0${message.content_hash}`).join("\0"),

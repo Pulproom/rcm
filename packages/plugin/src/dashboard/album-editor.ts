@@ -1,19 +1,20 @@
 import { copyText, MANUAL_COPY_MESSAGE } from "../clipboard.js";
 import { renderScreenBar } from "./shell.js";
-import { albumConfirm } from "./album-confirm.js";
+import { confirmAlbumDelete } from "./film/sheet.js";
 import { renderBoardDialog, type BoardDialogState } from "./album-board.js";
 import { renderAlbumForBoard, boardPublicUrl } from "../album/board-render.js";
 import { lintBoardHtml } from "../album/board-lint.js";
 import { buildPhotoZip } from "../album/board-zip.js";
 import { albumUpdateAdditions, renderAlbumUpdateDialog, type AlbumUpdateState } from "./album-update.js";
-import { albumVersionWhen, renderAlbumVersionBar, renderAlbumVersionList, renderAlbumVersionsDialog, type AlbumVersionsState } from "./album-versions.js";
+import { albumVersionWhen, renderAlbumVersionBar, renderAlbumVersionsDialog, type AlbumVersionsState } from "./album-versions.js";
 import { createAlbumEditController, type AlbumImageHost } from "./album-edit.js";
 import { albumDateFormat, applyAlbumUpdate, refreshAlbumTogether, recommendedAlbumQuotes, isNewAlbumMaterial, type AlbumDocument, type AlbumItem, type AlbumTogetherRecords } from "@rcm/shared";
 import { albumClient, type AlbumHtmlExport, type AlbumPhoto } from "../album/api.js";
 import { albumExportHasIntimacy, albumHtmlFilename, buildAlbumHtmlFile, estimateAlbumHtmlSizes, type AlbumHtmlQuality } from "../album/export-html.js";
 import { triggerBackupDownload } from "./data-actions.js";
 import { renderAlbum, type AlbumSection } from "../album/render.js";
-import { escapeHtml as esc, icon } from "./film/ui.js";
+import { albumSheet, sheetHeading } from "./album-sheet.js";
+import { cells, escapeHtml as esc, icon, menu, sheetRow } from "./film/ui.js";
 
 export { buildAlbumJumpList, buildAlbumPhotoList, albumPhotoCaption, cycleAlbumPhoto } from "../album/view-data.js";
 import { buildAlbumPhotoList, albumPhotoCaption, cycleAlbumPhoto, type AlbumViewPhoto } from "../album/view-data.js";
@@ -22,13 +23,13 @@ const act = (name: string, text: string, cls = "", value = "", label = "") => `<
 const revisionConflict = (error: unknown) => (error as { status?: number; code?: string })?.status === 409 || (error as { code?: string })?.code === "ALBUM_REVISION_CONFLICT";
 
 export function createAlbumViewController(root: HTMLElement, api: ViewApi, hooks: {
-  host?: AlbumImageHost; render: () => void; closed: () => void; confirm: (message: string) => Promise<boolean>; toast?: (message: string) => void;
+  host?: AlbumImageHost; render: () => void; closed: () => void; toast?: (message: string) => void;
 }) {
   let active = false, doc: AlbumDocument | undefined, generation = 0, loading = false, error = "", busy = false;
   let sections: AlbumSection[] = [], photos: AlbumViewPhoto[] = [], current = 0, photoIndex = 0;
   // Keep the mounted book stable across unrelated dashboard refreshes.
   let renderedHtml = "";
-  let overlay: "" | "toc" | "menu" | "photo" | "export" | "board" | "update" | "versions" = "", returnFocus: HTMLElement | null = null, photoError = "";
+  let overlay: "" | "toc" | "photo" | "export" | "board" | "update" | "versions" = "", returnFocus: HTMLElement | null = null, photoError = "";
   let photoMeta: AlbumPhoto[] = [], exportQuality: AlbumHtmlQuality = "normal", exporting = false, exportError = "", exportRun = 0;
   let exportEstimates: Record<AlbumHtmlQuality, number> | undefined;
   let exportDone: AlbumHtmlExport | undefined, exportCopied: "" | "url" | "path" = "";
@@ -51,7 +52,7 @@ export function createAlbumViewController(root: HTMLElement, api: ViewApi, hooks
       return fresh.lastTurnAt !== undefined && (stored?.lastTurnAt === undefined || fresh.lastTurnAt > stored.lastTurnAt)
         || fresh.quiz?.answered !== stored?.quiz?.answered;
     })) return "";
-    return `<div class="av-together-chip" role="status" aria-busy="${togetherSaving}"><span>새 기록이 있어요</span><button type="button" class="av-export-save" data-album-action="album-together-refresh"${togetherSaving ? " disabled" : ""}>업데이트</button></div>`;
+    return `<div class="av-together-chip" role="status" aria-busy="${togetherSaving}"><span>새 기록이 있어요</span><button type="button" class="btn btn--primary" data-album-action="album-together-refresh"${togetherSaving ? " disabled" : ""}>업데이트</button></div>`;
   };
   const paintTogether = () => { const slot = view()?.querySelector<HTMLElement>(".av-together-slot"); if (slot) slot.innerHTML = togetherChip(); };
   const checkTogether = async () => {
@@ -62,21 +63,28 @@ export function createAlbumViewController(root: HTMLElement, api: ViewApi, hooks
     paintTogether();
   };
   const currentLabel = () => sections[current]?.label ?? "표지";
-  const toc = () => `<ol class="av-toc">${sections.map((s, i) => `<li>${act("album-jump", `<i>${s.number}</i><span>${esc(s.label)}</span>`, i === current ? "is-current" : "", s.id)}</li>`).join("")}</ol>`;
+  const CLOSE = 'data-album-action="album-overlay-close"';
+  const toc = () => cells(sections.map((s, i) => sheetRow({ leadHtml: `<i class="av-toc-no">${s.number}</i>`, title: s.label, attrs: `data-album-action="album-jump" data-value="${esc(s.id)}"${i === current ? ' aria-current="location"' : ""}` })));
+  const albumMenu = () => menu({ label: "앨범 메뉴", trigger: { icon: "more", className: "av-menu" }, items: [
+    { label: "새 기억으로 업데이트", icon: "refresh", action: "", data: { albumAction: "update-album" } },
+    { label: "버전 기록", icon: "clock", action: "", data: { albumAction: "album-versions" } },
+    { label: "복제", icon: "copy", action: "", data: { albumAction: "duplicate-album" } },
+    { label: "HTML 파일로 저장", icon: "download", action: "", data: { albumAction: "export-album-html" } },
+    { label: "앨범 삭제", icon: "delete", danger: true, action: "", data: { albumAction: "delete-album" } },
+  ] });
   const overlayHtml = () => {
     if (!overlay) return "";
     if (overlay === "update" && doc) return `<div class="au-screen">${renderScreenBar(act("album-overlay-close", icon("back") + "<span>추억</span>", "av-back") + `<div class="av-title"><b>${esc(doc.title)}</b><small>${esc(albumDateFormat(doc.periodLabel).header)}</small></div>`, "av-head")}${renderAlbumUpdateDialog(doc, updateState)}</div>`;
-    if (overlay === "versions") return past?.doc ? renderAlbumVersionList(past, doc?.title ?? "") : renderAlbumVersionsDialog(past);
+    if (overlay === "versions") return renderAlbumVersionsDialog(past);
     if (overlay === "board" && doc) return renderBoardDialog(doc, photoMeta, boardState);
     if (overlay === "export" && doc) {
-      if (exportDone) return `<div class="av-scrim av-export-scrim" data-album-action="album-overlay-close"></div><section class="av-pop av-export av-export-done" role="dialog" aria-modal="true" aria-labelledby="album-export-title"><div class="av-pop-head"><h3 id="album-export-title">HTML 파일로 저장</h3>${act("album-overlay-close", icon("close"), "av-icon", "", "닫기")}</div><div class="av-export-result"><span class="av-export-check" aria-hidden="true">✓</span><div><b>파일을 만들었어요</b><small>${esc(exportDone.name)} · ${(exportDone.bytes / 1_000_000).toFixed(1)}MB</small></div></div><div class="av-export-link"><input readonly aria-label="HTML 파일 링크" value="${esc(exportDone.url)}">${act("album-export-copy-link", exportCopied === "url" ? "복사했어요" : "링크 복사", "av-export-save")}</div><p class="av-export-note">브라우저 주소창에 붙여 넣으면 열려요. 링크는 30분 동안 쓸 수 있어요.</p><div class="av-export-path"><label for="album-export-path">저장 위치</label><textarea id="album-export-path" readonly rows="2">${esc(exportDone.path)}</textarea>${act("album-export-copy-path", exportCopied === "path" ? "복사했어요" : "경로 복사")}</div>${exportError ? `<p role="status">${esc(exportError)}</p>` : ""}<div class="av-export-actions">${act("album-overlay-close", "닫기")}</div></section>`;
-
+      const title = "HTML 파일로 저장", problem = exportError ? `<p class="dialog__text" role="alert">${esc(exportError)}</p>` : "";
+      if (exportDone) return albumSheet({ title, close: CLOSE, className: "av-export-done", foot: act("album-overlay-close", "닫기", "btn btn--quiet"),
+        body: `${cells([`<div class="dlgitem"><span class="av-export-check" aria-hidden="true">${icon("check")}</span><span class="dlgitem__body"><b>파일을 만들었어요</b><small>${esc(exportDone.name)} · ${(exportDone.bytes / 1_000_000).toFixed(1)}MB</small></span></div>`])}${sheetHeading("링크")}<div class="cells"><div class="av-export-link"><input readonly aria-label="HTML 파일 링크" value="${esc(exportDone.url)}">${act("album-export-copy-link", exportCopied === "url" ? "복사했어요" : "복사", "av-copy")}</div></div><p class="dialog__text av-export-note">브라우저 주소창에 붙여 넣으면 열려요. 링크는 30분 동안 쓸 수 있어요.</p>${sheetHeading("저장 위치")}<div class="cells"><div class="av-export-link"><textarea id="album-export-path" aria-label="저장 위치" readonly rows="2">${esc(exportDone.path)}</textarea>${act("album-export-copy-path", exportCopied === "path" ? "복사했어요" : "복사", "av-copy")}</div></div>${problem}` });
       const estimates = exportEstimates ??= estimateAlbumHtmlSizes(doc, photoMeta);
-      const options = (["keep", "normal", "light"] as const).map((quality, i) => {
-        const size = (estimates[quality] / 1_000_000).toFixed(1);
-        return `<label><input type="radio" name="album-html-quality" value="${quality}"${quality === exportQuality ? " checked" : ""}${exporting ? " disabled" : ""}><span>${["원본 그대로", "보통", "가볍게"][i]} · 약 ${size} MB</span></label>`;
-      }).join("");
-      return `<div class="av-scrim av-export-scrim" data-album-action="album-overlay-close"></div><div class="av-pop av-export" role="dialog" aria-modal="true" aria-labelledby="album-export-title" aria-busy="${exporting}"><h3 id="album-export-title">HTML 파일로 저장</h3><fieldset${exporting ? " disabled" : ""}><legend class="av-sr-only">사진 화질</legend>${options}</fieldset>${albumExportHasIntimacy(doc) ? '<p class="av-export-note">가까워진 순간 블록이 들어 있어요. 파일을 다른 사람과 나눌 때 확인해 주세요.</p>' : ""}${exportError ? `<p role="alert">${esc(exportError)}</p>` : ""}<div class="av-export-actions">${act("album-overlay-close", "취소")}${act("album-export-save", exporting ? "만드는 중…" : "만들기", "av-export-save")}</div></div>`;
+      const options = (["keep", "normal", "light"] as const).map((quality, i) => sheetRow({ tag: "label", leadHtml: `<input type="radio" name="album-html-quality" value="${quality}"${quality === exportQuality ? " checked" : ""}${exporting ? " disabled" : ""}>`, title: ["원본 그대로", "보통", "가볍게"][i]!, end: `약 ${(estimates[quality] / 1_000_000).toFixed(1)}MB` }));
+      return albumSheet({ title, close: CLOSE, busy: exporting, foot: act("album-overlay-close", "취소", "btn btn--quiet") + act("album-export-save", exporting ? "만드는 중…" : "만들기", "btn btn--primary"),
+        body: `<div role="radiogroup" aria-label="사진 화질">${cells(options)}</div>${albumExportHasIntimacy(doc) ? '<p class="dialog__text av-export-note">가까워진 순간 블록이 들어 있어요. 파일을 나눌 때 확인해 주세요.</p>' : ""}${problem}` });
     }
     if (overlay === "photo") {
       const p = photos[photoIndex]; if (!p) return "";
@@ -84,7 +92,7 @@ export function createAlbumViewController(root: HTMLElement, api: ViewApi, hooks
       const src = full.get(p.photoId) || urls.get(p.photoId) || "";
       return `<div class="av-lightbox" role="dialog" aria-modal="true" aria-label="사진 크게 보기"><div class="av-lb-top"><span aria-live="polite">${photoIndex + 1} / ${photos.length}</span>${act("album-photo-close", icon("close"), "av-icon", "", "사진 닫기")}</div><div class="av-stage">${src ? `<img src="${esc(src)}" alt="${esc(p.caption || p.title)}">` : `<p role="status">${photoError || "사진 불러오는 중…"}</p>`}${act("album-photo-prev", icon("back"), "av-arrow av-prev", "", "이전 사진")}${act("album-photo-next", icon("chevron"), "av-arrow av-next", "", "다음 사진")}</div><div class="av-lb-bottom"><div class="av-caption">${caption.map((line, i) => i ? `<small>${esc(line)}</small>` : `<p>${esc(line)}</p>`).join("")}${photoError ? `<small role="status">${photoError}</small>` : ""}</div><div class="av-thumbs">${photos.map((p, i) => act("album-photo-select", urls.has(p.photoId) ? `<img src="${esc(urls.get(p.photoId)!)}" alt="">` : String(i + 1), i === photoIndex ? "is-current" : "", String(i), `${i + 1}번 사진`)).join("")}</div><div class="av-dots" aria-hidden="true">${photos.length <= 12 ? photos.map((_, i) => `<i class="${i === photoIndex ? "is-current" : ""}"></i>`).join("") : ""}</div></div></div>`;
     }
-    return `<div class="av-scrim" data-album-action="album-overlay-close"></div><div class="av-pop av-pop--${overlay}" role="dialog" aria-modal="true" aria-label="${overlay === "toc" ? "목차" : "앨범 메뉴"}"><div class="av-pop-head"><h3>${overlay === "toc" ? "목차" : "앨범 메뉴"}</h3>${act("album-overlay-close", icon("close"), "av-icon", "", "닫기")}</div>${overlay === "toc" ? toc() : `<div class="av-menu">${act("update-album", icon("refresh") + "새 기억으로 업데이트")}${act("album-versions", icon("clock") + "버전 기록")}${act("duplicate-album", icon("copy") + "복제")}${act("export-album-html", icon("download") + "HTML 파일로 저장")}<hr>${act("delete-album", icon("delete") + "지우기", "av-danger")}</div>`}</div>`;
+    return albumSheet({ title: "목차", body: toc(), close: CLOSE, pop: true, className: "av-toc" });
   };
   const paintOverlay = (focus = false) => {
     const slot = view()?.querySelector<HTMLElement>(".av-overlay"); if (!slot) return;
@@ -109,8 +117,9 @@ export function createAlbumViewController(root: HTMLElement, api: ViewApi, hooks
     }
     shellInert(Boolean(overlay));
     const base = view()?.querySelector<HTMLElement>(".av-base,.ae-base"); if (base) base.inert = Boolean(overlay);
-    view()?.querySelectorAll('[data-album-action="album-toc"],[data-album-action="album-view-menu"]').forEach(n => n.setAttribute("aria-expanded", String(overlay === (n.getAttribute("data-album-action") === "album-toc" ? "toc" : "menu"))));
-    if (focus) (slot.querySelector<HTMLElement>('.avh-row[aria-current="true"]') ?? [...slot.querySelectorAll<HTMLElement>('input:checked,button')].find(n => n.getClientRects().length && !n.closest('details:not([open])') && !n.matches(':disabled')))?.focus();
+    view()?.querySelectorAll('[data-album-action="album-toc"]').forEach(n => n.setAttribute("aria-expanded", String(overlay === "toc")));
+    if (overlay === "toc" && focus) slot.querySelector<HTMLElement>('[aria-current="location"]')?.scrollIntoView({ block: "center" });
+    if (focus) (slot.querySelector<HTMLElement>('.av-toc [aria-current="location"]') ?? [...slot.querySelectorAll<HTMLElement>('input:checked,button')].find(n => n.getClientRects().length && !n.closest('details:not([open])') && !n.matches(':disabled')))?.focus();
     else if (focused?.matches('input[name="album-html-quality"]')) slot.querySelector<HTMLElement>('input:checked')?.focus({ preventScroll: true });
     else if (updateInput) slot.querySelector<HTMLElement>(`[data-update-${updateInput[0]}="${CSS.escape(updateInput[1]!)}"]`)?.focus({ preventScroll: true });
     else if (action) slot.querySelector<HTMLElement>(`:is(button,input,summary)[data-album-action="${CSS.escape(action)}"]${value === undefined ? "" : `[data-value="${CSS.escape(value)}"]`}`)?.focus({ preventScroll: true });
@@ -183,7 +192,7 @@ export function createAlbumViewController(root: HTMLElement, api: ViewApi, hooks
     current = next;
     host!.querySelectorAll(".av-current").forEach(n => { n.textContent = currentLabel(); });
     host!.querySelectorAll(".av-number").forEach(n => { n.textContent = sections[current]!.number; });
-    host!.querySelectorAll<HTMLElement>('[data-album-action="album-jump"]').forEach(n => { const yes = n.dataset.value === sections[current]!.id; n.classList.toggle("is-current", yes); if (yes) n.setAttribute("aria-current", "location"); else n.removeAttribute("aria-current"); });
+    host!.querySelectorAll<HTMLElement>('[data-album-action="album-jump"]').forEach(n => { const yes = n.dataset.value === sections[current]!.id; if (yes) n.setAttribute("aria-current", "location"); else n.removeAttribute("aria-current"); });
   };
   const hydrate = () => { if (!active) return; if (editor.active) { editor.hydrate(); paintOverlay(); return; } spy(); paintOverlay(); paintTogether(); };
   const repaint = () => { renderedHtml = ""; hooks.render(); hydrate(); };
@@ -194,34 +203,48 @@ export function createAlbumViewController(root: HTMLElement, api: ViewApi, hooks
     target.blocks.filter(b => !b.hidden).forEach(b => visit(b.items));
     await Promise.allSettled([...ids].filter(photoId => !urls.has(photoId)).map(async photoId => { const url = await api.loadPhoto(id, photoId, "thumb"); if (epoch === generation) urls.set(photoId, url); }));
   };
-  const menuTrigger = () => view()?.querySelector<HTMLElement>('[data-album-action="album-view-menu"]');
-  const focusBar = (action = "album-version-list", value?: string) => {
+  const menuTrigger = () => view()?.querySelector<HTMLElement>(".av-menu > summary");
+  const focusBar = (action = "album-version-pick", value = String(past?.index ?? 0)) => {
     const bar = view()?.querySelector<HTMLElement>(".avh-bar");
-    (bar?.querySelector<HTMLElement>(`[data-album-action="${CSS.escape(action)}"]${value === undefined ? "" : `[data-value="${CSS.escape(value)}"]`}:not(:disabled)`) ?? bar?.querySelector<HTMLElement>(".avh-when"))?.focus({ preventScroll: true });
+    (bar?.querySelector<HTMLElement>(`[data-album-action="${CSS.escape(action)}"]${action === "album-version-pick" ? `[data-value="${CSS.escape(value)}"]` : ""}:not(:disabled)`) ?? bar?.querySelector<HTMLElement>('[aria-current="true"]'))?.focus({ preventScroll: true });
+  };
+  /** Keeps the strip where the reader left it, moving only as far as the chosen cover needs. */
+  const placeStrip = (left?: number) => {
+    const strip = view()?.querySelector<HTMLElement>(".avh-strip"), on = strip?.querySelector<HTMLElement>('[aria-current="true"]'); if (!strip || !on) return;
+    if (left !== undefined) strip.scrollLeft = left;
+    const box = strip.getBoundingClientRect(), cover = on.getBoundingClientRect();
+    if (cover.left < box.left + 20) strip.scrollLeft += cover.left - box.left - 20;
+    else if (cover.right > box.right - 20) strip.scrollLeft += cover.right - box.right + 20;
   };
   const paintBar = () => {
     const bar = view()?.querySelector<HTMLElement>(".avh-bar"); if (!bar || !past) return;
     const focused = bar.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset : undefined;
-    bar.outerHTML = renderAlbumVersionBar(past, overlay === "versions");
+    const left = bar.querySelector(".avh-strip")?.scrollLeft;
+    bar.outerHTML = renderAlbumVersionBar(past, doc?.title ?? ""); placeStrip(left);
     if (focused) focusBar(focused.albumAction, focused.value);
   };
   const showVersion = async (index: number) => {
     const state = past, row = state?.list?.[index]; if (!doc || !state || !row) return;
     const id = doc.id, epoch = generation, run = ++pastRun;
     const live = () => epoch === generation && run === pastRun && past === state;
-    state.index = index; state.error = ""; state.loading = true; paintBar();
+    state.error = ""; state.loading = true; paintBar();
     try {
       let version = pastDocs.get(row.revision);
       if (!version) { version = (await api.version(id, row.revision)).document; if (!live()) return; pastDocs.set(row.revision, version); }
       await loadThumbs(id, version, epoch); if (!live()) return;
-      state.doc = version; photos = buildAlbumPhotoList(version);
-    } catch { if (!live()) return; state.error = "이 모습을 불러오지 못했어요."; }
+      // The selected cover and restore target always belong to the visible preview.
+      photos = buildAlbumPhotoList(version);
+      state.index = index; state.doc = version;
+    } catch {
+      if (!live()) return;
+      state.error = state.doc ? "불러오지 못해 보고 있던 버전을 유지했어요." : "이 모습을 불러오지 못했어요.";
+    }
     state.loading = false;
     if (!state.doc) { paintOverlay(true); return; }
     // Keep the reading position so the same spot can be compared across looks.
-    const focused = (document.activeElement as HTMLElement | null)?.dataset, top = view()?.querySelector(".av-scroll")?.scrollTop ?? 0;
+    const focused = (document.activeElement as HTMLElement | null)?.dataset, top = view()?.querySelector(".av-scroll")?.scrollTop ?? 0, left = view()?.querySelector(".avh-strip")?.scrollLeft;
     if (overlay === "versions") overlay = "";
-    repaint();
+    repaint(); placeStrip(left);
     const scroll = view()?.querySelector(".av-scroll"); if (scroll) scroll.scrollTop = top;
     focusBar(focused?.albumAction, focused?.value);
   };
@@ -290,12 +313,10 @@ export function createAlbumViewController(root: HTMLElement, api: ViewApi, hooks
     if (action === "album-edit" && doc) { closeOverlay(); renderedHtml = ""; await editor.open(doc); return; }
     if (action === "album-back") { clear(); hooks.closed(); return; }
     if (action === "album-toc") showOverlay("toc", node);
-    if (action === "album-view-menu") showOverlay("menu", node);
+    if (node.matches?.(".menu__item")) node.closest("details")?.removeAttribute("open");
     if (action === "album-versions" && doc) { closeOverlay(); await openVersions(menuTrigger() ?? node); }
     if (action === "album-versions-close") exitPast();
-    if (action === "album-version-list" && past?.doc) { showOverlay("versions", node); paintBar(); }
-    if (action === "album-version-step" && past?.doc && !past.restoring) await showVersion(past.index + Number(value));
-    if (action === "album-version-pick" && past?.doc) { closeOverlay(); await showVersion(Number(value)); }
+    if (action === "album-version-pick" && past?.doc && !past.restoring) await showVersion(Number(value));
     if (action === "dismiss-restore-notice") node.textContent = "";
     if (action === "album-version-restore" && doc && past?.doc && !past.restoring && !past.loading) {
       const id = doc.id, epoch = generation, state = past, row = state.list![state.index]!;
@@ -312,10 +333,10 @@ export function createAlbumViewController(root: HTMLElement, api: ViewApi, hooks
         state.restoring = false; state.error = "되돌리지 못했어요. 다시 시도해 주세요."; paintBar();
       }
     }
-    if (action === "update-album" && doc) await showUpdate(view()?.querySelector<HTMLElement>('[data-album-action="album-view-menu"]') ?? node);
+    if (action === "update-album" && doc) await showUpdate(menuTrigger() ?? node);
     if (action === "album-update-reload" && doc) {
       if (updateState.conflict) { const id = doc.id; await openAlbumView(id); }
-      if (doc) await showUpdate(view()!.querySelector<HTMLElement>('[data-album-action="album-view-menu"]')!);
+      if (doc) await showUpdate(menuTrigger()!);
     }
     if (action === "album-update-all" && updateState.candidates && !updateState.saving && !updateState.conflict) {
       const ids = updateState.candidates.added.map(c => c.item.id);
@@ -345,9 +366,9 @@ export function createAlbumViewController(root: HTMLElement, api: ViewApi, hooks
         updateState.error = updateState.conflict ? "다른 기기에서 바뀌었어요" : "저장하지 못했어요. 다시 반영해 주세요.";
       } finally { if (epoch === generation) { updateState.saving = false; if (overlay === "update") paintOverlay(); } }
     }
-    if (action === "export-album-html" && doc) await showExport(view()?.querySelector<HTMLElement>('[data-album-action="album-view-menu"]') ?? node);
+    if (action === "export-album-html" && doc) await showExport(menuTrigger() ?? node);
     if (action === "copy-album-board" && doc) {
-      boardState = {}; showOverlay("board", view()?.querySelector<HTMLElement>('[data-album-action="album-view-menu"]') ?? node);
+      boardState = {}; showOverlay("board", menuTrigger() ?? node);
     }
     if (action?.startsWith("album-board-") && doc && !boardState.busy) {
       const snapshot = doc, epoch = generation, run = exportRun;
@@ -433,7 +454,7 @@ export function createAlbumViewController(root: HTMLElement, api: ViewApi, hooks
       const id = doc.id, epoch = generation; busy = true; closeOverlay();
       try {
         if (action === "delete-album") {
-          if (!await albumConfirm(root, "앨범 지우기", "이 앨범과 저장된 앨범 사진이 지워져요. 되돌릴 수 없고, 원본 채팅은 남아요.") || epoch !== generation) return;
+          if (!await confirmAlbumDelete(doc.title) || epoch !== generation) return;
           await api.remove(id); if (epoch === generation) { clear(); hooks.closed(); }
         } else { const copy = await api.duplicate(id); if (epoch === generation) await openAlbumView(copy.id); }
       } catch { if (epoch === generation) { error = "앨범 요청을 완료하지 못했어요."; repaint(); } }
@@ -482,12 +503,12 @@ export function createAlbumViewController(root: HTMLElement, api: ViewApi, hooks
   root.addEventListener("touchstart", e => { if ((e.target as HTMLElement).closest(".av-stage") && e.touches.length === 1) touch = { x: e.touches[0]!.clientX, y: e.touches[0]!.clientY }; }, { passive: true });
   root.addEventListener("touchend", e => { const end = e.changedTouches[0]; if (touch && end && overlay === "photo" && phone()) { const dx = end.clientX - touch.x, dy = end.clientY - touch.y; if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.5) stepPhoto(dx < 0 ? 1 : -1); } touch = undefined; }, { passive: true });
   window.addEventListener("pagehide", clear, { once: true });
-  return { openAlbumView, openAlbumExport: async (id: string) => { await openAlbumView(id); if (doc) await showExport(menuTrigger()!); }, openAlbumUpdate: async (id: string) => { await openAlbumView(id); if (doc) await showUpdate(view()!.querySelector<HTMLElement>('[data-album-action="album-view-menu"]')!); }, openAlbumVersions: async (id: string) => { await openAlbumView(id); if (doc) await openVersions(menuTrigger()!); }, openAlbumBoard: async (id: string) => { await openAlbumView(id); if (doc) { boardState = {}; showOverlay("board", view()!.querySelector<HTMLElement>('[data-album-action="album-view-menu"]')!); } }, openAlbumEdit: async (id: string) => { await openAlbumView(id); if (doc) { renderedHtml = ""; await editor.open(doc); } }, clear, hydrate, get active() { return active; }, render: () => {
+  return { openAlbumView, openAlbumExport: async (id: string) => { await openAlbumView(id); if (doc) await showExport(menuTrigger()!); }, openAlbumUpdate: async (id: string) => { await openAlbumView(id); if (doc) await showUpdate(menuTrigger()!); }, openAlbumVersions: async (id: string) => { await openAlbumView(id); if (doc) await openVersions(menuTrigger()!); }, openAlbumBoard: async (id: string) => { await openAlbumView(id); if (doc) { boardState = {}; showOverlay("board", menuTrigger()!); } }, openAlbumEdit: async (id: string) => { await openAlbumView(id); if (doc) { renderedHtml = ""; await editor.open(doc); } }, clear, hydrate, get active() { return active; }, render: () => {
     if (editor.active) return editor.render();
     if (renderedHtml) return renderedHtml;
     const shown = past?.doc ?? doc, row = past?.doc ? past.list?.[past.index] : undefined;
     const rendered = shown && !loading ? renderAlbum(shown, { mode: "view", photoSrc: id => urls.get(id) ?? "", storedPhotos: photoMeta }) : undefined;
     sections = rendered?.sections ?? [];
-    return renderedHtml = `<section class="album-view" data-skin="phone"><div class="av-base${row ? " is-past" : ""}"${overlay ? " inert" : ""}>${renderScreenBar(`${row ? act("album-versions-close", icon("back") + "<span>지금 앨범</span>", "av-back") : act("album-back", icon("back") + "<span>추억</span>", "av-back")}<div class="av-title"><b>${esc(shown?.title ?? "앨범")}</b>${row ? `<span class="avh-chip">${albumVersionWhen(row.createdAt)}의 모습</span>` : `<small>${esc(albumDateFormat(doc?.periodLabel).header)}</small>`}</div>${act("album-toc", '목차 · <span class="av-current">' + esc(currentLabel()) + '</span>' + icon("chevron"), "av-toc-trigger")}${doc && !row ? act("album-edit", icon("edit") + "꾸미기", "av-edit") : ""}${doc && !row ? act("album-view-menu", icon("more"), "av-icon", "", "앨범 메뉴") : ""}`, "av-head")}<div class="av-scroll">${error ? `<p class="av-status" role="alert">${esc(error)}</p>` : ""}${loading ? '<p class="av-status" role="status">앨범 불러오는 중…</p>' : rendered ? `<style>${rendered.css}</style>${rendered.html}` : ""}</div><div class="av-together-slot">${row ? "" : togetherChip()}</div>${row ? renderAlbumVersionBar(past!, overlay === "versions") : sections.length ? act("album-toc", `<i class="av-number">${sections[current]?.number ?? "01"}</i><span class="av-current">${esc(currentLabel())}</span>${icon("chevron")}`, "av-pill") : ""}</div><div class="av-overlay">${overlayHtml()}</div><div class="av-restore-notice" role="status" data-album-action="dismiss-restore-notice" aria-atomic="true"></div></section>`;
+    return renderedHtml = `<section class="album-view" data-skin="phone"><div class="av-base${row ? " is-past" : ""}"${overlay ? " inert" : ""}>${renderScreenBar(`${row ? act("album-versions-close", icon("back") + "<span>지금 앨범</span>", "av-back") : act("album-back", icon("back") + "<span>추억</span>", "av-back")}<div class="av-title"><b>${esc(shown?.title ?? "앨범")}</b>${row ? `<span class="avh-chip">${albumVersionWhen(row.createdAt)}의 모습</span>` : `<small>${esc(albumDateFormat(doc?.periodLabel).header)}</small>`}</div>${act("album-toc", '목차 · <span class="av-current">' + esc(currentLabel()) + '</span>' + icon("chevron"), "av-toc-trigger")}${doc && !row ? act("album-edit", icon("edit") + "꾸미기", "av-edit") : ""}${doc && !row ? albumMenu() : ""}`, "av-head")}<div class="av-scroll">${error ? `<p class="av-status" role="alert">${esc(error)}</p>` : ""}${loading ? '<p class="av-status" role="status">앨범 불러오는 중…</p>' : rendered ? `<style>${rendered.css}</style>${rendered.html}` : ""}</div><div class="av-together-slot">${row ? "" : togetherChip()}</div>${row ? renderAlbumVersionBar(past!, doc?.title ?? "") : sections.length ? act("album-toc", `<i class="av-number">${sections[current]?.number ?? "01"}</i><span class="av-current">${esc(currentLabel())}</span>${icon("chevron")}`, "av-pill") : ""}</div><div class="av-overlay">${overlayHtml()}</div><div class="av-restore-notice" role="status" data-album-action="dismiss-restore-notice" aria-atomic="true"></div></section>`;
   } };
 }

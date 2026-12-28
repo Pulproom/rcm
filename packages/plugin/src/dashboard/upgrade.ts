@@ -1,12 +1,15 @@
 import type { UpgradeStatus } from '../api-client.js';
 import { upgradeErrorReason } from '../server-errors.js';
-import { btn, escapeHtml, icon, iconBtn } from './film/ui.js';
+import { btn, escapeHtml, formCard, icon, iconBtn, sheetHtml } from './film/ui.js';
 import { recoveryProgress } from './gap-recovery.js';
 
 const legacy = (status: UpgradeStatus) => status.summary.legacyMemories > 0
   && status.summary.rebuiltContract !== status.summary.currentContract;
 const failed = (status: UpgradeStatus) => status.lastRun?.status === 'failed'
   || Boolean(status.lastRun?.phase === 2 && status.lastRun.error && status.lock);
+
+/** Only the standing offer to rebuild can wait; progress, results and failures stay on top. */
+export const upgradeCanWait = (status: UpgradeStatus): boolean => !status.lock && !failed(status) && status.lastRun?.status !== 'applied';
 
 export function renderUpgradeCard(status: UpgradeStatus): string | null {
   if (!status.summary.totalMemories) return null;
@@ -36,8 +39,7 @@ export function renderUpgradeCard(status: UpgradeStatus): string | null {
     return `<section class="gap-card noti noti--done noti--one" aria-live="polite"><span class="noti__ic noti__ic--gray">${icon('refresh')}</span><span class="noti__hd"><b>${escapeHtml(title)}</b></span>${close}</section>`;
   } else {
     title = `이전 버전으로 만든 기억${status.summary.visibleLegacyMemories ? ` ${status.summary.visibleLegacyMemories}개` : ''}`;
-    body = '새 버전으로 다시 만들면 누가 무엇을 아는지 더 정확해져요.';
-    actions = btn('다시 만들기', { kind: 'primary', action: 'upgrade-sheet' }) + btn('그대로 두기', { kind: 'quiet', action: 'upgrade-dismiss' });
+    return `<section class="gap-card noti noti--quiet"><span class="noti__hd"><b>${escapeHtml(title)}</b></span><div class="noti__acts">${btn('다시 만들기', { kind: 'quiet', action: 'upgrade-sheet', hit: true })}${btn('그대로 두기', { kind: 'quiet', action: 'upgrade-dismiss', hit: true })}</div></section>`;
   }
   const bad = failed(status);
   const bodyHtml = escapeHtml(body) + (workOff && bad && run?.phase === 1 ? `<br><span role="status">${escapeHtml(upgradeErrorReason('CHAT_WORK_OFF'))}</span>` : '');
@@ -60,18 +62,19 @@ export function upgradeSheet(status: UpgradeStatus): string {
     ['pause', '그동안 이 채팅은 쉬어요', '다른 채팅과 다른 봇은 그대로 쓸 수 있어요. 도중에 끊겨도 이어서 만들어요.'],
     ['sparkle', `보조 모델 약 ${p?.estimatedCalls ?? 0}회`, '검색 임베딩은 따로 만들어요.'],
   ];
-  return `<div class="gap-sheet__head"><h2 id="upgrade-title">새 버전으로 다시 만들기</h2>${btn('닫기', { kind: 'quiet', icon: 'close', action: 'upgrade-close' })}</div><p class="sub">이 채팅의 기억을 처음부터 새 버전으로 다시 만들어요.</p>
-<ul class="lr-facts">${facts.map(([ic, title, body], i) => `<li${i === 1 ? ' class="is-warn"' : ''}>${icon(ic!)}<b>${title}</b><p>${body}</p></li>`).join('')}</ul>
-<label class="lr-opt"><input type="checkbox" data-upgrade-backup> 다시 만들기 전에 이 채팅 백업하기</label>
-<p class="sub" data-upgrade-error role="status"${blockedReason ? '' : ' hidden'}>${blockedReason ? escapeHtml(upgradeErrorReason(blockedReason)) : ''}</p>
-<div class="gap-sheet__foot"><div class="actions">${btn('나중에', { kind: 'quiet', action: 'upgrade-close' })}${btn('새 버전으로 다시 만들기', { kind: 'primary', action: 'upgrade-start', data: { backup: 'false' }, disabled: !p || Boolean(blockedReason) })}</div></div>`;
+  return sheetHtml({ id: 'upgrade-title', title: '새 버전으로 다시 만들까요?', closeAttrs: ' data-action="upgrade-close"',
+    body: `<p class="dialog__text">이 채팅의 기억을 처음부터 다시 만들어요. 누가 무엇을 아는지 더 정확해져요.</p>
+<ul class="cells lr-facts">${facts.map(([ic, title, body], i) => `<li${i === 1 ? ' class="is-warn"' : ''}>${icon(ic!)}<b>${title}</b><p>${body}</p></li>`).join('')}</ul>
+${formCard(['<label class="check"><input type="checkbox" data-upgrade-backup><span>먼저 이 채팅 백업하기</span></label>'])}
+<p class="sub" data-upgrade-error role="status"${blockedReason ? '' : ' hidden'}>${blockedReason ? escapeHtml(upgradeErrorReason(blockedReason)) : ''}</p>`,
+    foot: `${btn('나중에', { kind: 'quiet', action: 'upgrade-close' })}${btn('다시 만들기', { kind: 'primary', action: 'upgrade-start', data: { backup: 'false' }, disabled: !p || Boolean(blockedReason) })}` });
 }
 
 /** The sheet uses action buttons: Risu does not support native form submission. */
 export function openUpgradeSheet(status: UpgradeStatus, actions: { start(backup: boolean): Promise<void> }): HTMLDialogElement {
   const previousFocus = document.activeElement as HTMLElement | null;
   const dialog = document.createElement('dialog');
-  dialog.className = 'dialog film gap-sheet';
+  dialog.className = 'dialog film';
   dialog.setAttribute('aria-labelledby', 'upgrade-title');
   dialog.innerHTML = upgradeSheet(status);
   document.body.append(dialog);

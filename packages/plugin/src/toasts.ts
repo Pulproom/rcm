@@ -1,5 +1,5 @@
 import { subscribeActivity } from './activity-state.js';
-import { chipSkin } from './attention.js';
+import { chipSkin } from './chip-skin.js';
 import { icon, escapeHtml } from './dashboard/film/ui.js';
 import { addLog, saveSettings } from './settings.js';
 import type { PluginSettings, RuntimeState } from './types.js';

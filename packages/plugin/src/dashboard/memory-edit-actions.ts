@@ -15,7 +15,8 @@ interface MemoryEditHost {
   setDirty(value: boolean): void;
   editorHasChanges(): boolean;
   render(): void;
-  confirm(message: string): Promise<boolean>;
+  confirm(message: string, notice: boolean, labels: { title: string; confirm: string }): Promise<boolean>;
+  confirmDiscard(): Promise<boolean>;
   confirmHide(message: string, title: string): Promise<{ confirmed: boolean; rewriteStory: boolean }>;
   showError(error: unknown): void;
 }
@@ -91,7 +92,7 @@ export function createMemoryEditController(timelineView: TimelineViewState, root
       const selection = root.ownerDocument.getSelection();
       if (target.matches(".lines .subtitle") && event.detail > 0 && selection?.toString()
         && (target.contains(selection.anchorNode) || target.contains(selection.focusNode))) return;
-      if (host.editorHasChanges() && !await host.confirm("저장하지 않은 변경을 버릴까요?")) return;
+      if (host.editorHasChanges() && !await host.confirmDiscard()) return;
       host.setDirty(false);
       timelineView.textEditing = undefined;
       timelineView.accessEditing = timelineView.accessEditing === target.dataset.detailId
@@ -109,7 +110,7 @@ export function createMemoryEditController(timelineView: TimelineViewState, root
     const isDialogue = action.includes("dialogue");
     const kind = isDialogue ? "dialogue" : action.includes("event") ? "event" : "detail";
     if (!state.current || !canEdit(kind)) return;
-    if (!isDialogue && host.editorHasChanges() && !await host.confirm("저장하지 않은 변경을 버릴까요?")) return;
+    if (!isDialogue && host.editorHasChanges() && !await host.confirmDiscard()) return;
     const id = kind === "dialogue" ? target.dataset.dialogueId : kind === "event" ? target.dataset.eventId : target.dataset.detailId;
     if (action === "cancel-memory-line" || action.startsWith("edit-")) {
       const editing = action !== "cancel-memory-line";
@@ -127,17 +128,18 @@ export function createMemoryEditController(timelineView: TimelineViewState, root
     const hidden = action.startsWith("hide-");
     let rewriteStory: boolean | undefined;
     if (hidden && isDialogue) {
-      if (!await host.confirm("이 주요 대사를 기억 검색과 전달에서 뺄까요? 나중에 되돌릴 수 있어요.")) return;
+      if (!await host.confirm("기억 검색과 전달에서 빠져요. 나중에 되돌릴 수 있어요.", false, { title: "이 대사를 뺄까요?", confirm: "빼기" })) return;
       rewriteStory = false;
     } else if (hidden) {
+      const title = kind === "detail" ? "이 세부 기억을 뺄까요?" : "이 관계 사건을 뺄까요?";
       const message = kind === "detail"
-        ? "이 세부 기억을 기억 검색과 전달에서 뺄까요? 나중에 되돌릴 수 있어요."
-        : "이 관계 사건을 기억 검색과 전달에서 뺄까요? 나중에 되돌릴 수 있어요. 이미 반영된 관계 수치는 그대로예요.";
+        ? "기억 검색과 전달에서 빠져요. 나중에 되돌릴 수 있어요."
+        : "기억 검색과 전달에서 빠져요. 나중에 되돌릴 수 있어요. 이미 반영된 관계 수치는 그대로예요.";
       if (host.data.health?.capabilities?.memoryLineStoryRewriteOption) {
-        const answer = await host.confirmHide(message, kind === "detail" ? "세부 기억 빼기" : "관계 사건 빼기");
+        const answer = await host.confirmHide(message, title);
         if (!answer.confirmed) return;
         rewriteStory = answer.rewriteStory;
-      } else if (!await host.confirm(message)) return;
+      } else if (!await host.confirm(message, false, { title, confirm: "빼기" })) return;
     }
     target.setAttribute("disabled", "true");
     try {

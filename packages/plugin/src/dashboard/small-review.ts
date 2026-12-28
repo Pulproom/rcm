@@ -1,21 +1,17 @@
-import { avatar, btn, escapeHtml, fold, icon } from "./film/ui.js";
+import { askScreen, avatar, btn, choiceRows, escapeHtml, fold, formCard, pairRow, recordRow } from "./film/ui.js";
 import { SOCIAL_KNOWLEDGE_LEVEL_LABELS } from "./person.js";
 import { resolveSourceQuote } from "@rcm/shared";
 
-const KIND = {
-  dialogue: { title: "이 대사를 남길까요?", subject: "대사", icon: "quote" },
-  passage: { title: "이 발췌를 남길까요?", subject: "발췌", icon: "quote" },
-  recognition: { icon: "eye" },
-} as const;
-
-type SmallKind = keyof typeof KIND;
+type SmallKind = "dialogue" | "passage" | "recognition";
+const NOUN: Record<SmallKind, string> = { dialogue: "대사", passage: "발췌", recognition: "이름" };
 const kindOf = (item: any): SmallKind => item?.kind === "recognition" ? "recognition" : item?.kind === "passage" ? "passage" : "dialogue";
+const hasChoices = (item: any): boolean => kindOf(item) === "dialogue" && Number(item.sourceChoiceCount ?? item.sourceChoices?.length ?? 0) > 1;
 
 /** Presentation only: use the product's exact quote rules, never infer support. */
 function highlightedQuote(text: string, evidence: Array<{ quote: string }>, sourceMatches?: { segments: Array<{ textStart: number; textEnd: number }> }): { html: string; matched: boolean } {
   const ranges: Array<[number, number]> = sourceMatches?.segments.map(segment => [segment.textStart, segment.textEnd]) ?? [];
   for (const { quote } of sourceMatches ? [] : evidence) {
-    if (resolveSourceQuote(quote, text)) return { html: `<mark class="review-small__match">${escapeHtml(text)}</mark>`, matched: true };
+    if (resolveSourceQuote(quote, text)) return { html: `<mark class="is-found">${escapeHtml(text)}</mark>`, matched: true };
     const span = resolveSourceQuote(text, quote);
     if (span) {
       const start = text.indexOf(span);
@@ -32,74 +28,67 @@ function highlightedQuote(text: string, evidence: Array<{ quote: string }>, sour
   let cursor = 0;
   let html = "";
   for (const [start, end] of merged) {
-    if (start > cursor) html += `<span class="review-small__unmatched">${escapeHtml(text.slice(cursor, start))}</span>`;
-    html += `<mark class="review-small__match">${escapeHtml(text.slice(start, end))}</mark>`;
+    if (start > cursor) html += `<span class="is-missing">${escapeHtml(text.slice(cursor, start))}</span>`;
+    html += `<mark class="is-found">${escapeHtml(text.slice(start, end))}</mark>`;
     cursor = end;
   }
-  if (cursor < text.length) html += `<span class="review-small__unmatched">${escapeHtml(text.slice(cursor))}</span>`;
+  if (cursor < text.length) html += `<span class="is-missing">${escapeHtml(text.slice(cursor))}</span>`;
   return { html, matched: true };
 }
 
-/** The list row's leading mark: a quote for dialogue and passages, an eye for who-knows-what. */
-export function smallReviewMark(item: any): string {
+const nameSummary = (item: any): string => {
+  const names = [...new Set<string>([...(item.knownAs ?? []), ...(item.addressTerms ?? [])])];
+  return names.length ? names.slice(0, 3).join(" · ") + (names.length > 3 ? ` 외 ${names.length - 3}개` : "")
+    : item.memoryTitle ? `「${item.memoryTitle}」` : "";
+};
+
+/** The list row and the reader ask the same question. */
+export function smallReviewRow(item: any): { kind: string; title: string; summary: string } {
   const kind = kindOf(item);
-  return `<span class="review-small__mark review-small__mark--${kind}" aria-hidden="true">${icon(KIND[kind].icon)}</span>`;
+  return {
+    kind: NOUN[kind],
+    title: hasChoices(item) ? "이 대사의 원문은 어느 쪽인가요?" : kind === "recognition" && item.canKeep ? "이 설명을 남길까요?" : `이 ${NOUN[kind]}${kind === "recognition" ? "을" : "를"} 남길까요?`,
+    summary: (kind === "recognition" ? [`${item.holder ?? ""} → ${item.subject ?? ""}`, nameSummary(item)] : [item.speaker, item.text]).filter(Boolean).join(" · "),
+  };
 }
 
-export function smallReviewDetail(item: any, back: string): string {
-  const kind = kindOf(item);
+export function smallReviewDetail(item: any, bar: string, choice = ""): string {
+  const kind = kindOf(item), title = smallReviewRow(item).title;
   const data = { auditId: String(item.auditId), id: String(item.id) };
-  const quotes = (item.verifiedEvidence ?? []).map((e: any) => `<p class="review-small__source">${escapeHtml(e.quote)}</p>`).join("");
+  const verb = (label: string, resolution: string, opts: { kind?: "danger" | "primary"; disabled?: boolean; choice?: boolean } = {}) =>
+    btn(label, { kind: opts.kind ?? "primary", action: "resolve-small-review", disabled: opts.disabled, data: { ...data, resolution, ...(opts.choice ? { needsChoice: "true" } : {}) } });
+  const drop = verb("빼기", "discard", { kind: "danger" });
+  const quotes: string[] = [...new Set<string>((item.verifiedEvidence ?? []).map((e: any) => String(e.quote ?? "")))].filter(Boolean);
+  const foot = "빼도 장면은 그대로 남아요.";
+
   if (kind === "recognition") {
-    const level = item.level === "interacted" ? SOCIAL_KNOWLEDGE_LEVEL_LABELS.interacted
-      : item.level === "aware_of" ? SOCIAL_KNOWLEDGE_LEVEL_LABELS.aware_of : "";
-    const names = (label: string, values: string[] = []) => values.length
-      ? `<dt>${label}</dt><dd>${values.map(value => `<span>${escapeHtml(value)}</span>`).join("")}</dd>` : "";
-    const rows = names("아는 이름", item.knownAs) + names("부르는 말", item.addressTerms)
-      + (item.canKeep ? `<dt>설명</dt><dd>${escapeHtml(item.text ?? "")}</dd>` : "");
-    const source = quotes ? fold("원문 보기", quotes, {count: item.verifiedEvidence.length, role: "section", className: "fold--source",
-      preserveKey: `small-review-source:${data.auditId}:${data.id}`}) : "";
-    const keep = item.canKeep ? btn("남기기", {kind: "primary", action: "resolve-small-review", data: {...data, resolution: "keep"}})
-      : item.canKeepNames ? btn("이름만 남기기", {kind: "primary", action: "resolve-small-review", data: {...data, resolution: "keep_names"}}) : "";
-    return `<article class="reader review-small">${back}
-      <h2 class="reader__title">${item.canKeep ? "이 인식을 남길까요?" : "이 이름을 남길까요?"}</h2>
-      <p class="review-small__why">${item.canKeep ? "세부 기억과 원문을 확인했어요. 남기면 설명과 이름을 함께 전달해요." : "설명의 근거는 확인하지 못했어요. 이름과 호칭은 남길 수 있어요."}</p>
-      <div class="review-small__card"><div class="review-small__pair">${avatar(String(item.holder ?? ""), "sm")}<span>${escapeHtml(item.holder ?? "")}</span><i>→</i>${avatar(String(item.subject ?? ""), "sm")}<span>${escapeHtml(item.subject ?? "")}</span></div>
-        ${level ? `<p class="review-small__level">${level}</p>` : ""}${rows ? `<dl class="review-small__names">${rows}</dl>` : ""}</div>
-      ${source}
-      <div class="review-small__acts">${btn("빼기", {kind: "danger", action: "resolve-small-review", data: {...data, resolution: "discard"}})}${keep}</div>
-      <p class="review-small__note">고르기 전까지는 모델에 전달되지 않아요. 기억은 이미 저장돼 있어요.</p>
-      </article>`;
+    const level = SOCIAL_KNOWLEDGE_LEVEL_LABELS[item.level as keyof typeof SOCIAL_KNOWLEDGE_LEVEL_LABELS];
+    const names = (label: string, values: string[] = []) => values.length ? pairRow(label, values.map(escapeHtml).join(" · ")) : "";
+    return askScreen({ bar, title, who: [item.holder, item.subject], between: "→",
+      lead: item.canKeep ? "" : "설명은 원문에서 확인하지 못해서, 이름과 부르는 말만 남겨요.",
+      body: formCard([
+        item.canKeep && item.text ? recordRow("설명", escapeHtml(item.text)) : "",
+        names("아는 이름", item.knownAs), names("부르는 말", item.addressTerms), level ? pairRow("사이", level) : "",
+        quotes.length ? fold("원문 보기", quotes.map(quote => `<p class="recrow__src">${escapeHtml(quote)}</p>`).join(""),
+          { count: quotes.length, role: "section", preserveKey: `small-review-source:${data.auditId}:${data.id}` }) : "",
+      ], { foot }),
+      verbs: drop + (item.canKeep ? verb("남기기", "keep") : item.canKeepNames ? verb("남기기", "keep_names") : "") });
   }
-  if (kind === 'dialogue' && item.sourceChoices?.length > 1) {
-    const choices = item.sourceChoices.map((choice: any, index: number) => `<label class="review-small__choice">
-      <span class="review-small__choice-head"><input type="radio" name="small-review-source" value="${escapeHtml(choice.id)}" data-action="choose-small-review-source"><b>원문 ${index + 1}</b></span>
-      <span class="review-small__choice-context">${escapeHtml(choice.before)}<mark class="review-small__match">${escapeHtml(choice.text)}</mark>${escapeHtml(choice.after)}</span></label>`).join('');
-    return `<article class="reader review-small">${back}<h2 class="reader__title">이 대사의 원문을 골라 주세요</h2>
-      <p class="review-small__why">같은 대사가 여러 곳에 있어요. ${item.speaker ? '아래 화자의 말에 해당하는' : '남길'} 원문을 골라 주세요.</p>
-      ${item.speaker ? `<div class="review-small__speaker">${avatar(String(item.speaker), 'sm')}<b>${escapeHtml(item.speaker)}</b><span class="review-small__speaker-hint">보조모델이 고른 화자</span></div>` : ''}
-      <div class="review-small__choices" role="radiogroup" aria-label="대사의 원문">${choices}</div>
-      <div class="review-small__acts">${btn('빼기', {kind:'danger',action:'resolve-small-review',data:{...data,resolution:'discard'}})}
-      ${btn('나중에', {kind:'secondary',action:'resolve-small-review',data:{...data,resolution:'hold'}})}
-      ${btn('선택한 원문으로 남기기', {kind:'primary',action:'resolve-small-review',disabled:true,data:{...data,resolution:'keep_as_written',sourceSelection:'true'}})}</div></article>`;
+
+  const speaker = item.speaker ? `<span class="recrow__who">${avatar(String(item.speaker), "sm")}<span class="name notranslate" translate="no">${escapeHtml(item.speaker)}</span></span>` : "";
+  const line = (html: string) => `<div class="recrow">${speaker}${kind === "dialogue" ? `<span class="say__bub">${html}</span>` : `<p>${html}</p>`}</div>`;
+  if (hasChoices(item)) {
+    return askScreen({ bar, title, lead: "같은 대사가 여러 곳에 있어요.",
+      body: formCard([line(escapeHtml(item.text ?? item.sourceChoices?.[0]?.text ?? ""))]) + choiceRows("대사의 원문", (item.sourceChoices ?? []).map((source: any) => ({
+        value: String(source.id), html: `<span class="recrow__src">${escapeHtml(source.before)}<mark class="is-found">${escapeHtml(source.text)}</mark>${escapeHtml(source.after)}</span>`,
+      })), choice, { foot }),
+      verbs: drop + verb("남기기", "keep_as_written", { choice: true, disabled: !choice }) });
   }
-  const meta = KIND[kind];
-  const highlighted = highlightedQuote(String(item.text || ""), item.verifiedEvidence ?? [], item.sourceMatches);
-  const legend = !item.canKeep && highlighted.matched ? '<div class="review-small__legend"><span><i></i>원문에 있음</span><span><i class="is-missing"></i>원문에서 찾지 못한 조각</span></div>' : "";
-  const subject = `<div class="review-small__card">${item.speaker ? `<div class="review-small__speaker">${avatar(String(item.speaker), "sm")}<b>${escapeHtml(item.speaker)}</b></div>` : ""}<span class="review-small__quote${kind === "dialogue" ? " is-bubble" : ""}">${item.canKeep ? escapeHtml(item.text || "") : highlighted.html}</span>${legend}</div>`;
-  const source = quotes ? fold("원문 보기", quotes, { count: item.verifiedEvidence.length, role: "section", className: "fold--source",
-    preserveKey: `small-review-source:${data.auditId}:${data.id}` }) : "";
-  const keep = item.canKeep
-    ? btn("남기기", { kind: "primary", action: "resolve-small-review", data: { ...data, resolution: "keep" } })
-    : "";
-  const discard = btn("빼기", { kind: "danger", action: "resolve-small-review", data: { ...data, resolution: "discard" } });
-  const actions = item.canKeep ? `${discard}${keep}`
-    : `${discard}${item.canKeepAsWritten ? btn("그대로 남기기", { kind: "primary", action: "resolve-small-review", data: { ...data, resolution: "keep_as_written" } }) : ""}`;
-  return `<article class="reader review-small">${back}
-    <h2 class="reader__title">${item.canKeep ? meta.title : `원문과 글자가 조금 다른 ${meta.subject}예요`}</h2>
-    <p class="review-small__why">${item.canKeep ? escapeHtml(item.reason) : `보조 모델이 나레이션을 건너뛰고 이었거나 말을 조금 다듬었을 수 있어요. 기억은 저장됐어요.`}</p>
-    ${subject}${!item.canKeep && !highlighted.matched ? `<p class="review-small__missing">원문에서 이 ${meta.subject}의 조각을 찾지 못했어요.</p>` : ""}
-    <div class="review-small__acts">${actions}</div>
-    ${source}
-    </article>`;
+  const text = String(item.text ?? ""), highlighted = highlightedQuote(text, item.verifiedEvidence ?? [], item.sourceMatches);
+  const shownQuotes = quotes.filter(quote => quote !== text);
+  return askScreen({ bar, title,
+    lead: item.canKeep ? "" : highlighted.matched ? "원문과 조금 달라요. 색칠한 부분은 원문에 있는 말이에요." : `원문에서 이 ${NOUN[kind]}를 찾지 못했어요.`,
+    body: formCard([line(item.canKeep ? escapeHtml(text) : highlighted.html),
+      ...(shownQuotes.length ? [`<div class="recrow"><small>원문</small>${shownQuotes.map(quote => `<p class="recrow__src">${escapeHtml(quote)}</p>`).join("")}</div>`] : [])], { foot }),
+    verbs: drop + (item.canKeep ? verb("남기기", "keep") : item.canKeepAsWritten ? verb("남기기", "keep_as_written") : "") });
 }

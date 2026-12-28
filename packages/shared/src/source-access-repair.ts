@@ -2,7 +2,7 @@ import { ROLEPLAY_ARCHIVE_FRAMING } from "./social-memory-guidance.js";
 import { modelEntityIdentityContext, type ModelIdentityEntity } from './entity-identity.js';
 import { ACCESS_BASIS_GUIDANCE } from "./state-classification.js";
 import { estimateTokens } from "./token-estimate.js";
-import { ItemAccessGrantSchema, type ExtractionDraftResult } from "./index.js";
+import { ItemAccessGrantSchema, type ExtractionDraftResult } from "./contracts.js";
 import { inspectSourceReferences, normalizeAuxiliarySourceLists, resolveModelSourceReferences, validSourcePassageAccess, type SourceUnit } from "./source-references.js";
 
 export interface SourceAccessRepairPlan {

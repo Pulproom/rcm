@@ -1,5 +1,5 @@
 import { estimateTokens } from "./token-estimate.js";
-import { normalizeSearchTokens, type SearchQuerySignal } from "./index.js";
+import type { MemoryLanguage, SearchQuerySignal } from "./contracts.js";
 
 export const RISU_CONTINUATION_MARKER = "*says nothing*";
 
@@ -116,3 +116,94 @@ export function composeQuerySignals(
     { kind: "scene", text: scene, weight: Number((1 - focusWeight).toFixed(3)), ...provenance(sceneSource) },
   ];
 }
+
+const inferredSearchLanguage = (text: string): MemoryLanguage => {
+  if (/[가-힣]/u.test(text)) return "ko";
+  if (/[ぁ-ゖァ-ヺ]/u.test(text)) return "ja";
+  if (/\p{Script=Han}/u.test(text)) return "zh";
+  return "en";
+};
+
+const cjkNgrams = (value: string, sizes: number[]): string[] => {
+  const characters = [...value];
+  const result: string[] = [];
+  for (const size of sizes) {
+    if (characters.length < size) continue;
+    for (let index = 0; index <= characters.length - size; index += 1) result.push(characters.slice(index, index + size).join(""));
+  }
+  return result;
+};
+
+export const normalizeSearchTokens = (text: string, language?: MemoryLanguage, limit = 96): string[] => {
+  const normalized = text.normalize("NFKC").toLocaleLowerCase();
+  const selectedLanguage = language ?? inferredSearchLanguage(normalized);
+  const tokens: string[] = [];
+  const seen = new Set<string>();
+  const add = (value: string): void => {
+    if (tokens.length < limit && !seen.has(value) && [...value].length >= 2) {
+      seen.add(value);
+      tokens.push(value);
+    }
+  };
+  const raw = normalized.match(/[\p{L}\p{N}]{2,}/gu) ?? [];
+  // Once the requested prefix is full, later tokens cannot change it.
+  for (const token of raw) {
+    add(token);
+    if (tokens.length >= limit) return tokens;
+  }
+
+  const appendKorean = (): void => {
+    if (!/[가-힣]/u.test(normalized)) return;
+    for (const token of raw) {
+      if (!/[가-힣]/u.test(token)) continue;
+      const stem = token.replace(/(?:에게서|한테서|으로부터|이라고|라고|에서는|에서|으로|에게|한테|까지|부터|처럼|보다|이나|나|와|과|은|는|이|가|을|를|에|의|도|만)$/u, "")
+        .replace(/(?:했습니다|하였다|했다|했던|하는|하고|하며|였다|였던|이다|된다|되었다|있는|있던)$/u, "");
+      add(stem);
+      if ([...stem].length >= 3) cjkNgrams(stem, [2, 3]).forEach(add);
+      if (tokens.length >= limit) return;
+    }
+  };
+
+  const appendCjk = (): void => {
+    const hasCjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(normalized);
+    if (!hasCjk && selectedLanguage !== "ja" && selectedLanguage !== "zh") return;
+    const chunks = normalized.match(/[\p{Script=Han}々〆ヵヶ]+|[\p{Script=Hiragana}ー]+|[\p{Script=Katakana}ー]+|[\p{Script=Latin}\p{N}]{2,}/gu) ?? [];
+    for (const chunk of chunks) {
+      add(chunk);
+      if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(chunk)) cjkNgrams(chunk, [2, 3]).forEach(add);
+      if (tokens.length >= limit) return;
+    }
+  };
+
+  if (selectedLanguage === "ko") {
+    appendKorean();
+    if (tokens.length < limit) appendCjk();
+  } else {
+    appendCjk();
+    if (tokens.length < limit) appendKorean();
+  }
+  return tokens;
+};
+
+export const augmentSearchText = (text: string, language?: MemoryLanguage): string => {
+  const words = text.match(/\S+/gu) ?? [];
+  if (words.length <= 32) {
+    const normalized = normalizeSearchTokens(text, language).join(" ");
+    return normalized ? `${text} ${normalized}` : text;
+  }
+  // FTS5 unicode61 already indexes plain standalone ASCII words directly from `text`.
+  // Skip those in long-document augmentation so they do not exhaust the token cap before
+  // trailing CJK/Korean segments are decomposed.
+  const rawAscii = new Set((text.toLocaleLowerCase().match(/\b[a-z0-9]{2,}\b/gu) ?? []));
+  const seen = new Set<string>();
+  const augmented: string[] = [];
+  for (let offset = 0; offset < words.length && augmented.length < 512; offset += 32) {
+    for (const token of normalizeSearchTokens(words.slice(offset, offset + 32).join(" "), language)) {
+      if (seen.has(token) || (/^[a-z0-9]{2,}$/.test(token) && rawAscii.has(token))) continue;
+      seen.add(token);
+      augmented.push(token);
+      if (augmented.length >= 512) break;
+    }
+  }
+  return augmented.length ? `${text} ${augmented.join(" ")}` : text;
+};

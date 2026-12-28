@@ -1,5 +1,9 @@
+/** Every year: snow through December and January, the santa hat from the 20th to New Year's Eve. */
+export const snowSeason = (now: Date): boolean => now.getMonth() === 11 || now.getMonth() === 0;
+export const santaHatSeason = (now: Date): boolean => now.getMonth() === 11 && now.getDate() >= 20;
+
 export function christmasSnowEnabled(now: Date, enabled: boolean, reducedMotion: boolean, preview = false): boolean {
-  return enabled && !reducedMotion && (preview || (now.getMonth() === 11));
+  return enabled && !reducedMotion && (preview || snowSeason(now));
 }
 
 /** Own the home lifetime: leaving it releases the layer and every background subscription. */
@@ -38,7 +42,9 @@ function mountChristmasSnow(document: Document, enabled: () => boolean, preview 
   }).join("");
   let visible = true;
   const update = () => {
-    layer.hidden = !christmasSnowEnabled(new Date(), enabled(), motion.matches, preview);
+    const now = new Date();
+    layer.hidden = !christmasSnowEnabled(now, enabled(), motion.matches, preview);
+    layer.dataset.hat = String(santaHatSeason(now));
     layer.dataset.paused = String(document.hidden || !visible);
   };
   update();
@@ -108,7 +114,7 @@ body:has(> .christmas-snow:not([hidden])) .lock { z-index: 1; }
 .christmas-snow[data-paused="true"] span, .christmas-snow[hidden] span { animation-play-state: paused; }
 @keyframes christmas-snowfall {
   from { transform: translateY(0) rotate(0); }
-  to { transform: translateY(calc(100dvh + 48px)) rotate(165deg); }
+  to { transform: translateY(calc(var(--home-screen, 100dvh) + 48px)) rotate(165deg); }
 }
 @keyframes christmas-sway {
   from { translate: calc(var(--wind) * -.6) 0; }

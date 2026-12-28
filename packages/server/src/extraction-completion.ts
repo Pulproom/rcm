@@ -16,7 +16,7 @@ import type { RcmDatabase } from "./db.js";
 import { applyMemoryRecallObservations, dedupeKeyDialogues, ingestExtraction, normalizeGeneratedCardShapes, isolateExtractionSources, isolateMemoryIdentityCollisions, validateDialogueEvidence, normalizePromiseMemoryAssociations, validateExtractionSources } from "./ingest.js";
 import { markJobComplete, recordSourceRecoveryOutcome } from "./jobs.js";
 import { appendJobStateDrops } from "./job-progress.js";
-import { applyExtractionAuditPatch, recordExtractionAudit } from "./extraction-audit.js";
+import { applyExtractionAuditPatch, blockingAuditFamily, recordExtractionAudit, resolveAuditAttempts } from "./extraction-audit.js";
 import { socialOnlyResult } from "./social-knowledge.js";
 import { flushRelationshipProjectionQueue, queueLaggingRelationshipProjections } from "./relationship-projections.js";
 import { fingerprintMatches, extractionContinuationProgress, type SourceFingerprintItem } from "./source-fingerprint.js";
@@ -141,12 +141,17 @@ export function completeExtractionJob(
   const statePreparation = prepareReconciliation(db, job.chat_id, submitted, reconciliationBudget);
   if (evidenceIssues.some((issue) => issue.blocking) || reviewed.pendingRefs.some((ref) => !ref.startsWith("dialogue:") && !ref.startsWith("source:") && !ref.startsWith("relation:")) || statePreparation.deferred.length) {
     db.transaction(() => {
-      recordExtractionAudit(db, job.chat_id, jobId, sourceMessageIds, submitted, audit, "pending_review", "Cumulative state evidence requires review", payload.sourceFingerprint);
-      db.prepare("UPDATE jobs SET status='failed',payload_json=?,lease_owner=NULL,leased_until=NULL,last_error='Cumulative state evidence requires review',updated_at=? WHERE id=?")
-        .run(JSON.stringify({ ...payload, evidenceBlocked: true, evidenceIssues, stagedDraft: submitted }), Date.now(), jobId);
+      // A failed review is another attempt at the original blocked extraction.
+      const owner = payload.retryOfAuditId && !payload.sourceRecovery
+        ? blockingAuditFamily(db, job.chat_id, payload.retryOfAuditId).root : undefined;
+      // A pending patch removes its targets from the applied draft. Keep them for the next review.
+      const retained = reviewed.pendingRefs.length ? original : submitted;
+      recordExtractionAudit(db, job.chat_id, owner?.job_id ?? jobId, sourceMessageIds, retained, audit, "pending_review", "Cumulative state evidence requires review", payload.sourceFingerprint);
+      db.prepare("UPDATE jobs SET status=?,payload_json=?,lease_owner=NULL,leased_until=NULL,last_error='Cumulative state evidence requires review',updated_at=? WHERE id=?")
+        .run(owner ? "superseded" : "failed", JSON.stringify({ ...payload, evidenceBlocked: true, evidenceIssues, stagedDraft: retained }), Date.now(), jobId);
       if (payload.regenerationRunId) db.prepare("UPDATE regeneration_runs SET status='failed',error='Candidate evidence requires review',updated_at=? WHERE id=?").run(Date.now(), payload.regenerationRunId);
       else if (payload.batchId) db.prepare("UPDATE extraction_batches SET status='pending_review',draft_json=?,updated_at=? WHERE id=?")
-        .run(JSON.stringify(submitted), Date.now(), payload.batchId);
+        .run(JSON.stringify(retained), Date.now(), payload.batchId);
     })();
     return { chatId: job.chat_id, warnings: ["상태 근거를 확인할 수 없어 해당 채팅의 후속 기억 처리를 보류했어요."], pendingReconciliations: 1 };
   }
@@ -207,6 +212,11 @@ export function completeExtractionJob(
     return { chatId: job.chat_id, warnings: [stalled ? "미완료 구간이 줄지 않아 검토가 필요해요." : "남은 원문 범위를 이어서 처리해요."], pendingReconciliations: stalled ? 1 : 0 };
   }
   let pendingReconciliations = 0;
+  const finishRetry = () => {
+    if (!payload.retryOfAuditId) return;
+    const { members } = blockingAuditFamily(db, job.chat_id, payload.retryOfAuditId);
+    resolveAuditAttempts(db, job.chat_id, members.length ? members : [{id:payload.retryOfAuditId, job_id:payload.retryOfJobId}]);
+  };
   db.transaction(() => {
     if (payload.postExtractionReview && (!audit?.patch || audit.error)) {
       throw new Error(audit?.error ? `Extraction audit failed: ${audit.error}` : "Worker did not provide the requested extraction audit");
@@ -267,6 +277,7 @@ export function completeExtractionJob(
       if (verified || held) markJobComplete(db, jobId, workerId);
       else db.prepare("UPDATE jobs SET status='failed',lease_owner=NULL,leased_until=NULL,last_error='Source or dialogue evidence remains unverified; review required',updated_at=? WHERE id=?")
         .run(Date.now(), jobId);
+      if (!pendingReconciliations) finishRetry();
       return;
     }
     if (audit?.patch && !rejectedExcerpts) recordExtractionAudit(db, job.chat_id, jobId, sourceMessageIds, audited.pendingRefs.length ? original : input, audit, audited.pendingRefs.length ? "pending_review" : "applied", undefined, payload.sourceFingerprint);
@@ -329,12 +340,10 @@ export function completeExtractionJob(
     if (job.type !== "social_backfill") lockInitialCalibration(db, job.chat_id);
     if (!markJobComplete(db, jobId, workerId, {memoryKeys:storedResult.memories.map(memory=>memory.key),
       memoryScope:payload.batchId ?? payload.retryOfJobId ?? jobId, skippedSource:submitted.skippedSource})) throw new Error("Lease not found while completing extraction");
+    // New item-level reviews now own any remaining questions. Never replay stored state.
+    finishRetry();
   })();
   if (payload.regenerationRunId) return { chatId: job.chat_id, warnings: normalizedEpisodic.warnings, pendingReconciliations };
-  if (payload.retryOfAuditId && pendingReconciliations === 0) {
-    db.prepare("UPDATE extraction_audits SET status='applied',error=NULL,updated_at=? WHERE id=? AND chat_id=?").run(Date.now(), payload.retryOfAuditId, job.chat_id);
-    if (payload.retryOfJobId) db.prepare("UPDATE jobs SET status='done',last_error=NULL,updated_at=? WHERE id=? AND chat_id=? AND status='failed'").run(Date.now(), payload.retryOfJobId, job.chat_id);
-  }
   // Source recovery only restores evidence; it does not change canonical state.
   if (payload.sourceRecovery) return { chatId: job.chat_id, warnings: [], pendingReconciliations };
   if (payload.upgradeRunId) return {chatId:job.chat_id,warnings:[],pendingReconciliations};

@@ -1,5 +1,5 @@
 import { quizDateLabel, type QuizAnswerResponse, type QuizNextResponse, type QuizQuestion, type QuizStats } from "@rcm/shared";
-import type { ChipSkin } from "./attention.js";
+import type { ChipSkin } from "./chip-skin.js";
 
 /** `index` counts attempts in this sitting; `total` is fixed when the sitting starts. */
 export type QuizView =

@@ -82,7 +82,7 @@ export function buildStoryScreen(memories:any[],spine:any,view:{selectedGroupId?
     const scenes=actScenes(item.group,memories);
     const spoken=pickFrames(scenes,3).find(memory=>(memory.keyDialogues ?? []).some((line:any)=>String(line.text ?? '').trim()));
     const poster=spoken ?? scenes[0];
-    if(selection.season?.acts.some(act=>act.key===item.key) && poster)ids.add(poster.id);
+    if(poster)ids.add(poster.id);
     if(item.key===selection.act?.key)for(const scene of scenes)ids.add(scene.id);
     return [item.key,{count:scenes.length,span:storySceneSpan(scenes,numbers),date:scenes.map(memory=>memory.story_time?formatStoryTime(memory.story_time,true):null).find(Boolean)}];
   }));

@@ -11,8 +11,8 @@ import { chartPersonColors } from "./person-colors.js";
 import { buildSceneLog, type SceneCard, type SceneChip, type SceneDay } from "./scene-log.js";
 import { intimacyLabelTranslationKey, milestoneLabel, normalizeName, type PairSummary, pairKey, relationshipLabelTranslationKey } from "./pairs.js";
 import { nameHtml, personLabels } from "./film/names.js";
-import { sceneDate } from "./film/scene.js";
-import { detailAccessLine, avatar, btn, contactRow, empty, field, filters, fold, icon, menu, seg, type MenuItem } from "./film/ui.js";
+import { sceneDate, storyClock, storyDayHeading } from "./film/scene.js";
+import { accessLabel, accessLine, avatar, btn, cells, contactRow, editScreen, empty, field, filters, fold, formBar, formCard, icon, menu, seg, segField, type MenuItem } from "./film/ui.js";
 import { promiseChainKey } from "./record-history.js";
 import { sceneLocator, sceneNumbers } from "./scenes.js";
 import { renderRelationshipFlow, type RelationshipFlowView, type RelationshipFlowMeta } from "./relationship-flow-view.js";
@@ -31,7 +31,8 @@ export type PairDetailRenderOptions = {
   anniversaryEditorEntryId?: string;
   /** The scene log shows 지정 on each scene while an anniversary is being picked from it. */
   picking?: boolean;
-  editingContent?: string;
+  /** Story time as recorded, by scene. */
+  storyTimes?: ReadonlyMap<string, string>;
   /** 부르는 이름 rows offer their editor (needs the server's social knowledge). */
   canEditCalls?: boolean;
   axisLabels: Record<string, string>;
@@ -63,27 +64,24 @@ const renderMark = (chip: SceneChip, options: PairDetailRenderOptions): string =
 const renderScene = (scene: SceneCard, options: PairDetailRenderOptions): string => {
   const entryId = `scene:${scene.memoryId}`;
   const chips = scene.chips.filter((chip, index, all) => all.findIndex((other) => other.kind === chip.kind && other.label === chip.label) === index);
+  const storyTime = options.storyTimes?.get(scene.memoryId);
   const slate = [
-    ...[scene.slate.no > 0 ? `S#${scene.slate.no}` : "", scene.slate.time ?? ""].filter(Boolean).map(escapeHtml),
+    escapeHtml(storyTime ? storyClock(storyTime) : scene.slate.time ?? ""),
     scene.slate.place ? (scene.slate.placeKey ? options.copy(scene.slate.place, scene.slate.placeKey) : escapeHtml(scene.slate.place)) : "",
   ].filter(Boolean).join(" · ");
   const title = scene.memoryId ? options.copy(scene.title, `${scene.memoryId}:title`) : escapeHtml(scene.title);
+  const number = scene.slate.no > 0 ? `<span class="scene__no">S#${scene.slate.no}</span>` : "";
   const opener = scene.memoryId
     ? `<button class="scene__title" type="button" data-action="open-timeline-memory" data-memory-id="${escapeHtml(scene.memoryId)}">${title}</button>`
     : `<span class="scene__title">${title}</span>`;
   const actions = scene.memoryId && options.picking ? btn("지정", { kind: "quiet", action: "designate-anniversary", data: { entryId, memoryId: scene.memoryId }, hit: true }) : "";
-  const editor = scene.memoryId && entryId === options.anniversaryEditorEntryId
-    ? `<form id="anniversary-form" class="form" data-memory-id="${escapeHtml(scene.memoryId)}">${anniversaryKindPicker()}${field({ id: `anniversary-label-${escapeHtml(scene.memoryId)}`, label: "기념일 이름", control: `<input id="anniversary-label-${escapeHtml(scene.memoryId)}" class="input" name="label" maxlength="120" required>` })}<div class="form__bar">${btn("취소", { kind: "quiet", action: "cancel-anniversary" })}${btn("저장", { kind: "primary", action: "submit-form" })}</div></form>`
-    : "";
-  return `<article class="scene${scene.key ? " is-key" : ""}" data-scene="${escapeHtml(scene.memoryId)}"><div class="scene__slug"><b>${slate || "장면"}</b>${actions}</div>${opener}${chips.length ? `<div class="marks">${chips.map((chip) => renderMark(chip, options)).join("")}</div>` : ""}${editor}</article>`;
+  return `<article class="scene${scene.key ? " is-key" : ""}" data-scene="${escapeHtml(scene.memoryId)}">${opener}${slate || number || actions ? `<div class="scene__slug"><b>${slate}</b>${number}${actions}</div>` : ""}${chips.length ? `<div class="marks">${chips.map((chip) => renderMark(chip, options)).join("")}</div>` : ""}</article>`;
 };
 
 /** Native radio controls keep the selected kind in FormData without relying on host form submission. */
-export function anniversaryKindPicker(selected = "anniversary_basis"): string {
-  return `<fieldset class="anniversary-kind"><legend class="label">종류</legend><div class="seg">${[
-    ["first_met", "첫 만남"], ["romantic_relationship_established", "연애"], ["marriage", "결혼"], ["anniversary_basis", "기타"],
-  ].map(([value, label]) => `<label><input type="radio" name="anniversaryKind" value="${value}"${selected === value ? " checked" : ""}><span>${label}</span></label>`).join("")}</div><p class="hint">첫 만남 · 연애 · 결혼은 「다가오는 기념일」 날짜 계산의 기준이 돼요. 기타는 매년 챙겨요.</p></fieldset>`;
-}
+const anniversaryKindCard = (selected = "anniversary_basis"): string => formCard([segField("종류", "anniversaryKind", [
+  ["first_met", "첫 만남"], ["romantic_relationship_established", "연애"], ["marriage", "결혼"], ["anniversary_basis", "기타"],
+], selected)], { foot: "첫 만남 · 연애 · 결혼은 「다가오는 기념일」 날짜 계산의 기준이 돼요. 기타는 매년 챙겨요." });
 
 const shortDate = (storyTime: string | null): string => sceneDate(storyTime) ?? storyTime ?? "날짜 미기록";
 
@@ -97,27 +95,36 @@ type LogEntry = { day: SceneDay; scene: SceneCard; quiet: boolean };
  * collapse into one "그 사이 장면" line between the scenes that did.
  */
 const renderChronicle = (entries: LogEntry[], options: PairDetailRenderOptions): string => {
-  const dayLabel = (day: SceneDay) => `<b>${escapeHtml(day.date ? shortDate(day.date) : "날짜 미상")}</b>${day.weekday ? `<span>${escapeHtml(day.weekday)}</span>` : ""}`;
+  // The count covers the scenes shown under the date; the unchanged ones are counted by their own fold.
+  const dayLabel = ({ day, scene }: LogEntry) => {
+    const shown = entries.filter((entry) => entry.day === day && !entry.quiet).length;
+    return `${storyDayHeading(options.storyTimes?.get(scene.memoryId) ?? day.date, day.date ? shortDate(day.date) : "날짜 미상")}${shown > 1 ? `<span class="day__n">${shown}장면</span>` : ""}`;
+  };
   let html = "";
+  let run: string[] = [];
+  // Scenes of one day share a card; a new date or a quiet stretch closes it.
+  const close = () => { html += cells(run); run = []; };
   let lastDay: SceneDay | null = null;
   for (let index = 0; index < entries.length;) {
     const entry = entries[index]!;
     if (!entry.quiet) {
-      if (entry.day !== lastDay) html += `<div class="day">${dayLabel(entry.day)}</div>`;
+      if (entry.day !== lastDay) { close(); html += `<div class="day">${dayLabel(entry)}</div>`; }
       lastDay = entry.day;
-      html += renderScene(entry.scene, options);
+      run.push(renderScene(entry.scene, options));
       index += 1;
       continue;
     }
-    const run: LogEntry[] = [];
-    while (index < entries.length && entries[index]!.quiet) run.push(entries[index++]!);
-    const rows = run.map(({ day, scene }) => {
+    close();
+    const quiet: LogEntry[] = [];
+    while (index < entries.length && entries[index]!.quiet) quiet.push(entries[index++]!);
+    const rows = quiet.map(({ day, scene }) => {
       const slate = [scene.slate.no > 0 ? `S#${scene.slate.no}` : "", day.date ? shortDate(day.date) : ""].filter(Boolean).map(escapeHtml).join(" · ");
       const title = scene.memoryId ? options.copy(scene.title, `${scene.memoryId}:title`) : escapeHtml(scene.title);
       return `<li>${scene.memoryId ? `<button type="button" data-action="open-timeline-memory" data-memory-id="${escapeHtml(scene.memoryId)}"><span>${slate}</span>${title}</button>` : `<span><span>${slate}</span>${title}</span>`}</li>`;
     }).join("");
-    html += `<details class="gap" data-preserve-open="gap:${escapeHtml(run[0]!.scene.memoryId || run[0]!.scene.title)}"><summary>그 사이 장면 ${run.length}개</summary><ul class="gap__list">${rows}</ul></details>`;
+    html += `<details class="gap" data-preserve-open="gap:${escapeHtml(quiet[0]!.scene.memoryId || quiet[0]!.scene.title)}"><summary>그 사이 장면 ${quiet.length}개</summary><ul class="gap__list">${rows}</ul></details>`;
   }
+  close();
   return `<div class="scenelog">${html}</div>`;
 };
 
@@ -211,17 +218,26 @@ export const pairSceneCount = (data: DashboardData, pair: PairSummary): number =
 import { pairOpenPromises } from "@rcm/shared";
 export { pairOpenPromises } from "@rcm/shared";
 
+/** Who knows a record between two people, said only when it is not simply those two. It is edited where the record itself is. */
+const othersKnow = (item: any, people: unknown[]): string => {
+  const holders: Array<{ name: string; basis?: string }> = Array.isArray(item?.access?.holders) ? item.access.holders : [];
+  const pair = new Set(people.map((name) => normalizeName(String(name ?? ""))));
+  const usual = item?.access?.everyone !== true && holders.length === pair.size
+    && holders.every((holder) => pair.has(normalizeName(holder.name)) && !["told", "heard", "inferred"].includes(holder.basis ?? ""));
+  return usual ? "" : accessLine(accessLabel(item));
+};
+
 /** A promise as an app row: what was promised, then who → whom as small avatars, 예정 and its scene. Shared by the pair and person sheets. */
-export function appPromiseRow(item: any, copy: (text: string, key: string) => string, sceneAt: (target: unknown) => { label: string } | null, accessEditing: string | undefined, personLabel: (name: string) => string): string {
+export function appPromiseRow(item: any, copy: (text: string, key: string) => string, sceneAt: (target: unknown) => { label: string } | null, personLabel: (name: string) => string): string {
   const from = personLabel(String(item.promisor ?? "")), to = personLabel(String(item.promisee ?? ""));
   const scene = sceneAt(item.source_memory_id ?? item.sourceMemoryId ?? item.lastMention?.ordinal);
   const meta = [item.scheduled_for ? `<span class="pair-pill">예정</span>${escapeHtml(formatStoryTime(item.scheduled_for))}` : "", scene ? escapeHtml(scene.label) : ""].filter(Boolean).join('<span class="dot">·</span>');
-  return `<li class="entry"><button type="button" class="entry__face entry__tap pair-row" data-action="open-now-record" data-key="${escapeHtml(promiseChainKey(item))}"><span class="pair-row__ic is-blue">${icon("check")}</span><span class="pair-row__tx"><span class="pair-row__t">${copy(String(item.content ?? ""), `promise:${item.id ?? item.promise_key ?? ""}`)}</span><span class="pair-row__s"><span class="pair-row__who">${avatar(from, "sm")}${icon("arrow-right")}${avatar(to, "sm")}<span class="pair-row__names">${escapeHtml(from)} → ${escapeHtml(to)}</span></span>${meta}</span></span>${icon("chevron")}</button>${detailAccessLine("", item, accessEditing === item.id, "promise")}</li>`;
+  return `<li class="entry"><button type="button" class="entry__face entry__tap pair-row" data-action="open-now-record" data-key="${escapeHtml(promiseChainKey(item))}"><span class="pair-row__ic is-blue">${icon("check")}</span><span class="pair-row__tx"><span class="pair-row__t">${copy(String(item.content ?? ""), `promise:${item.id ?? item.promise_key ?? ""}`)}</span><span class="pair-row__s"><span class="pair-row__who">${avatar(from, "sm")}${icon("arrow-right")}${avatar(to, "sm")}<span class="pair-row__names">${escapeHtml(from)} → ${escapeHtml(to)}</span></span>${meta}</span></span>${icon("chevron")}</button>${othersKnow(item, [item.promisor, item.promisee])}</li>`;
 }
 
 /** App rows in one card; past `limit` the rest fold behind 더 보기. */
 export function appListCard(rows: string[], key: string, limit = 3): string {
-  return `<div class="pair-card"><ul class="entries pair-list">${rows.slice(0, limit).join("")}</ul>${rows.length > limit ? fold("더 보기", `<ul class="entries pair-list">${rows.slice(limit).join("")}</ul>`, { role: "more", count: rows.length - limit, preserveKey: key }) : ""}</div>`;
+  return cells(rows, { limit, preserveKey: key, list: "entries pair-list" });
 }
 
 export function renderRelationshipRow(pair: PairSummary, scenes: number, selectedKey = "", search = "", options: { translations?: ReadonlyMap<string, string>; display?: TranslationDisplay } = {}): string {
@@ -255,10 +271,22 @@ export function renderPairDetail(data: DashboardData, pair: PairSummary, options
     { label: "기념일", icon: "landmark", action: "new-anniversary", data: { key: pair.key } },
   ] });
   const bar = `<div class="reader__bar"><button type="button" class="back hit" data-action="back-relationship-list">${icon("back")}<span>관계</span></button><div class="reader__acts">${pageMenu}</div></div>`;
-  if (options.editingContent) {
-    const role = [pair.label ? options.copy(pair.label, relationshipLabelTranslationKey(pair)) : "", `${allScenes}장면 함께함`].filter(Boolean).join(" · ");
-    const titles = `<section class="titles titles--plain"><div class="pair-avs">${avatar(personLabel(lead), "xl")}${avatar(personLabel(other), "xl")}</div><h2 class="pair-name">${[lead, other].map((name) => `<button type="button" class="pair-name__who" data-action="open-relationship-person" data-person-name="${escapeHtml(name)}">${nameHtml(personLabel(name))}</button>`).join(" &amp; ")}</h2><p class="pair-tie">${role}</p></section>`;
-    return `<article class="reader pairsheet">${bar}${titles}<div class="pairsheet__edit">${options.editingContent}</div></article>`;
+  const anniversaryScreen = (title: string, form: string, metaHtml = ""): string =>
+    editScreen({ back: { label: "관계", action: "cancel-anniversary" }, title, who: [personLabel(lead), personLabel(other)], metaHtml, form });
+  // A date the story never showed becomes a short 설정상 과거 scene of the two, so it lives on the timeline and can be recalled.
+  const creatingFirstMet = options.anniversaryEditorEntryId === `new:first-met:${pair.key}`;
+  if (creatingFirstMet || options.anniversaryEditorEntryId === `new:${pair.key}`) {
+    return anniversaryScreen("기념일 추가", `<form id="anniversary-new-form" class="form" data-a="${escapeHtml(lead)}" data-b="${escapeHtml(other)}">${anniversaryKindCard(creatingFirstMet ? "first_met" : "anniversary_basis")}${formCard([
+      `<div class="form__row">${field({ id: "anniversary-new-label", label: "기념일 이름", control: `<input id="anniversary-new-label" class="input" name="label" required maxlength="120" placeholder="예: 처음 만난 날"${creatingFirstMet ? ' value="처음 만난 날"' : ""}>` })}${field({ id: "anniversary-new-date", label: "작중 날짜", control: '<input id="anniversary-new-date" class="input" name="storyTime" required maxlength="240" placeholder="YYYY-MM-DD">' })}</div>`,
+      field({ id: "anniversary-new-note", label: "메모 (선택)", control: '<textarea id="anniversary-new-note" class="textarea" name="note" rows="2" maxlength="2000"></textarea>' }),
+    ], { foot: "타임라인에도 이 날짜의 랜드마크 장면으로 함께 남아요." })}${formBar({ cancel: "cancel-anniversary", save: "추가", formId: "anniversary-new-form" })}</form>`);
+  }
+  const markedScene = (data.memories ?? []).find((memory: any) => `scene:${memory?.id}` === options.anniversaryEditorEntryId);
+  if (markedScene) {
+    const id = String(markedScene.id);
+    return anniversaryScreen("기념일로 지정", `<form id="anniversary-form" class="form" data-memory-id="${escapeHtml(id)}">${anniversaryKindCard()}${formCard([
+      field({ id: "anniversary-label", label: "기념일 이름", control: '<input id="anniversary-label" class="input" name="label" maxlength="120" placeholder="예: 첫 여행" required>' }),
+    ])}${formBar({ cancel: "cancel-anniversary", formId: "anniversary-form" })}</form>`, `<p class="reader__meta">${options.copy(String(markedScene.title ?? ""), `${id}:title`)}</p>`);
   }
 
   const sceneDays = buildSceneLog(data, pair, options.diaryFilter, options.diarySort);
@@ -271,11 +299,7 @@ export function renderPairDetail(data: DashboardData, pair: PairSummary, options
       ? { label: "기념일 삭제", icon: "delete", action: "delete-anniversary", data: { memoryId: item.memoryId, landmarkIndex: String(item.index) }, danger: true }
       : { label: "숨기기", icon: "inactive", action: "hide-anniversary", data: { hideKey: item.hideKey } },
     ] });
-  // A date the story never showed becomes a short 설정상 과거 scene of the two, so it lives on the timeline and can be recalled.
-  const creatingFirstMet = options.anniversaryEditorEntryId === `new:first-met:${pair.key}`;
-  const creatingMark = creatingFirstMet || options.anniversaryEditorEntryId === `new:${pair.key}`;
-  const newMark = creatingMark ? `<form id="anniversary-new-form" class="form anniversary-new" data-a="${escapeHtml(lead)}" data-b="${escapeHtml(other)}"><h3 class="subhead">기념일 추가</h3>${anniversaryKindPicker(creatingFirstMet ? "first_met" : "anniversary_basis")}<div class="form__row">${field({ id: "anniversary-new-label", label: "기념일 이름", control: `<input id="anniversary-new-label" class="input" name="label" required maxlength="120" placeholder="예: 처음 만난 날"${creatingFirstMet ? ' value="처음 만난 날"' : ""}>` })}${field({ id: "anniversary-new-date", label: "작중 날짜", control: '<input id="anniversary-new-date" class="input" name="storyTime" required maxlength="240" placeholder="YYYY-MM-DD">' })}</div>${field({ id: "anniversary-new-note", label: "메모 (선택)", control: '<textarea id="anniversary-new-note" class="textarea" name="note" rows="2" maxlength="2000"></textarea>' })}<p class="anniversary-note">${icon("calendar")}타임라인에도 이 날짜의 랜드마크 장면으로 함께 남아요.</p><div class="form__bar">${btn("취소", { kind: "quiet", action: "cancel-anniversary" })}${btn("추가", { kind: "primary", icon: "add", action: "submit-form", data: { formId: "anniversary-new-form" } })}</div></form>` : "";
-  const addMark = creatingMark ? "" : menu({ label: "기념일 추가", items: [
+  const addMark = menu({ label: "기념일 추가", items: [
     { label: "날짜로 만들기", icon: "clock", action: "new-anniversary", data: { key: pair.key } },
     { label: "장면에서 고르기", icon: "film", action: "anniversary-pick", data: { key: pair.key } },
   ], face: { html: `${icon("add")}추가`, className: "btn btn--quiet hit" } });
@@ -289,9 +313,10 @@ export function renderPairDetail(data: DashboardData, pair: PairSummary, options
   const initialFelt = initialItems.some((item: any) => canonicalAxes.some((axis) => (initialAxis(item, axis)?.level ?? "unknown") !== "unknown"));
   const basisIds = new Set(directions.flatMap(([, , item]) => item?.basisEventIds ?? []));
   const basisItems = (data.relationshipEvents ?? []).filter((item: any) => basisIds.has(item.id));
+  const storyTimes = new Map([...memoryById].flatMap(([id, memory]) => { const time = String(memory?.story_time ?? memory?.storyTime ?? "").trim(); return time ? [[id, time] as const] : []; }));
   const picking = options.anniversaryEditorEntryId === `pick:${pair.key}`;
   const pickBar = picking ? `<div class="pickbar" role="status"><span>기념일로 만들 장면을 골라 주세요</span>${btn("취소", { kind: "quiet", action: "cancel-anniversary", hit: true })}</div>` : "";
-  const log = `<section class="psec" data-pair-section="diary"><h2 class="sec">기록 <span class="n">${sceneCount}</span></h2>${pickBar}<div class="logbar">${filterBar}${sortControl}</div>${renderSceneLog(sceneDays, { ...options, picking }, `scenelog:${pair.key}:${options.diaryFilter}:${options.diarySort}`)}</section>`;
+  const log = `<section class="psec" data-pair-section="diary"><h2 class="sec">기록 <span class="n">${sceneCount}</span></h2>${pickBar}<div class="logbar">${filterBar}${sortControl}</div>${renderSceneLog(sceneDays, { ...options, picking, storyTimes }, `scenelog:${pair.key}:${options.diaryFilter}:${options.diarySort}`)}</section>`;
   const promises = pairOpenPromises(data, pair);
   const sceneAt = sceneLocator(data.memories ?? [], (time) => formatStoryTime(time, true));
   function relationMenuItems(item: any): Array<MenuItem | "sep"> {
@@ -341,7 +366,7 @@ export function renderPairDetail(data: DashboardData, pair: PairSummary, options
   const basisFooter = basisItems.length ? `<details class="meters__basis" data-preserve-open="pair-basis:${escapeHtml(pair.key)}"><summary>이 감정의 판단 근거 ${basisItems.length}</summary><ul>${basisItems.map((item: any) => `<li>${options.copy(String(item?.reason ?? ""), `relationship-event:${item.id}:reason`)}</li>`).join("")}</ul></details>` : "";
   const hearts = `<section class="psec"><h2 class="sec">서로의 마음</h2><div class="povs">${directions.map(([from, to, item]) => renderView(item, from, to, options, personLabel)).join("")}</div></section>`;
 
-  const promiseList = promises.map((item: any) => appPromiseRow(item, options.copy, sceneAt, options.accessEditing, personLabel));
+  const promiseList = promises.map((item: any) => appPromiseRow(item, options.copy, sceneAt, personLabel));
   const promiseCard = promises.length ? `<section class="psec"><h2 class="sec">약속 <span class="n">${promises.length}</span></h2>${appListCard(promiseList, `pair-promises:${pair.key}`)}</section>` : "";
 
   const currentStoryTime = storyToday(data);
@@ -359,7 +384,7 @@ export function renderPairDetail(data: DashboardData, pair: PairSummary, options
     const scene = [escapeHtml(`S#${numbers.get(item.memoryId) ?? "?"}`), item.place ? options.copy(item.place, `${item.memoryId}:location:0`) : ""].filter(Boolean).join(" · ");
     return `<article class="anni anni--row"><button type="button" class="anni__open" data-action="open-timeline-memory" data-memory-id="${escapeHtml(item.memoryId)}"><span class="anni__date">${escapeHtml(shortDate(item.storyTime))}${offset === null ? "" : `<small>D+${offset}</small>`}</span><span class="anni__tx"><span class="anni__label">${label}${item.alwaysInject ? `<span class="anni__pin" title="항상 전달">${icon("pin")}</span>` : ""}</span><span class="anni__slug">${scene}${memory ? ` · ${options.copy(String(memory.title ?? ""), `${item.memoryId}:title`)}` : ""}</span></span></button><div class="anni__acts">${anniversaryActions(item)}</div></article>`;
   }).join("");
-  const markCard = `<section class="psec"><div class="sec-head"><h2 class="sec">기념일 <span class="n">${anniversaries.length}</span></h2>${addMark}</div>${newMark}${nextCard}${anniversaryRows ? `<div class="reel">${anniversaryRows}</div>` : creatingMark ? "" : empty("아직 기념일이 없어요", "추가에서 날짜로 만들거나 기록의 장면에서 고를 수 있어요.")}</section>`;
+  const markCard = `<section class="psec"><div class="sec-head"><h2 class="sec">기념일 <span class="n">${anniversaries.length}</span></h2>${addMark}</div>${nextCard}${anniversaryRows ? `<div class="reel">${anniversaryRows}</div>` : empty("아직 기념일이 없어요", "추가에서 날짜로 만들거나 기록의 장면에서 고를 수 있어요.")}</section>`;
 
   const keepsake = (item: any) => {
     const scene = sceneAt(item.source_memory_id ?? item.sourceMemoryId);
@@ -369,7 +394,7 @@ export function renderPairDetail(data: DashboardData, pair: PairSummary, options
     return `<li class="entry">${menu({ label: `${milestoneLabel(item)} 스킨십 기록`, items: [
       { label: "수정", icon: "edit", action: "edit-intimacy", data: { id: String(item.id) } },
       { label: "삭제", icon: "delete", action: "delete-intimacy", data: { id: String(item.id) }, danger: true },
-    ], face: { className: "entry__face pair-row", html: `<span class="pair-row__ic is-rose">${icon("heart")}</span><span class="pair-row__tx"><span class="pair-row__t"><b>${label}</b></span>${circumstance ? `<span class="pair-row__clamp">${options.copy(circumstance, `intimacy:${item.id}:circumstance`)}</span>` : ""}${scene ? `<span class="pair-row__s">${escapeHtml(scene.label)}</span>` : ""}</span>` } })}${detailAccessLine("", item, options.accessEditing === item.id, "physical_milestone")}</li>`;
+    ], face: { className: "entry__face pair-row", html: `<span class="pair-row__ic is-rose">${icon("heart")}</span><span class="pair-row__tx"><span class="pair-row__t"><b>${label}</b></span>${circumstance ? `<span class="pair-row__clamp">${options.copy(circumstance, `intimacy:${item.id}:circumstance`)}</span>` : ""}${scene ? `<span class="pair-row__s">${escapeHtml(scene.label)}</span>` : ""}</span>` } })}${othersKnow(item, [item.participantA, item.participantB])}</li>`;
   };
   const keepsakes = intimacyItems.map(keepsake);
   const addIntimacy = btn("추가", { kind: "quiet", icon: "add", action: "new-intimacy", data: { a: pair.a, b: pair.b }, hit: true });

@@ -3,8 +3,7 @@ import { AuxiliaryShapeDiagnosticSchema, type AuxiliaryShapeDiagnostic } from ".
 import { z } from "zod";
 import { CanonicalLanguageDiagnosticSchema } from './canonical-prose.js';
 import { ModelContentValidationError } from "./structured-repair.js";
-import { StateExtractionSchema } from "./index.js";
-import type { ReconciliationResult } from "./index.js";
+import { StateExtractionSchema, type ReconciliationResult } from "./contracts.js";
 import { planExtractionFieldRepair, applyExtractionFieldRepair } from "./extraction-field-repair.js";
 import { resolveModelSourceReferences, type SourceUnit } from "./source-references.js";
 import { SIGNED_RELATIONSHIP_BASELINE_VALUES, INTENSITY_RELATIONSHIP_BASELINE_VALUES } from "./structured-contract-values.js";

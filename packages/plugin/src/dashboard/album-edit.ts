@@ -1,8 +1,8 @@
 import { renderScreenBar } from "./shell.js";
-import { albumConfirm } from "./album-confirm.js";
+import { confirmDelete } from "./film/sheet.js";
 import { createAlbumPhotoTools } from "./album-photo-tools.js";
 import { createAlbumLinePicker } from "./album-line-picker.js";
-import { ALBUM_DRAFT_ORDER, ALBUM_THEMES, ALBUM_TINTS, ALBUM_TOGETHER_CARDS, ALBUM_TOGETHER_DEFAULT_ON, albumTogetherItems, availableTogetherCards, unusedAlbumMaterials, placeAlbumPhotos, albumScenes, type Candidate, type AlbumBlockKind, type AlbumMaterials, type AlbumDocument, type AlbumItem, type AlbumTheme, type AlbumTogetherRecords, type AlbumTogetherCardId } from "@rcm/shared";
+import { ALBUM_DRAFT_ORDER, ALBUM_THEMES, ALBUM_TINTS, ALBUM_TOGETHER_CARDS, ALBUM_TOGETHER_DEFAULT_ON, albumTogetherItems, availableTogetherCards, unusedAlbumMaterials, type Candidate, type AlbumBlockKind, type AlbumMaterials, type AlbumDocument, type AlbumItem, type AlbumTheme, type AlbumTogetherRecords, type AlbumTogetherCardId } from "@rcm/shared";
 import type { albumClient } from "../album/api.js";
 import { albumItems, createAlbumEditSession, duplicateBlock, editField, insertAlbumMemories, insertBlock, moveBlock, removeBlock, setStyle, toggleBlockHidden } from "../album/edit.js";
 import { albumRisuPortraitRole, bindAlbumPersonImages, readAlbumProfileImages, type AlbumProfileImage, type PersonImageHost } from "../album/person-images.js";
@@ -11,7 +11,8 @@ import { albumItemSecondaryText, renderAlbum } from "../album/render.js";
 import { ALBUM_TINT_SWATCHES, albumThemeVoice } from "../album/themes/index.js";
 import { renderAlbumMiniCover } from "./album-shelf.js";
 import { ALBUM_TINT_LABELS } from "./album-wizard.js";
-import { escapeHtml as esc, icon } from "./film/ui.js";
+import { cells, escapeHtml as esc, icon, menu, seg, sheetRow, sheetTile } from "./film/ui.js";
+import { albumSheet, photoGrid, sheetHeading, uploadTile } from "./album-sheet.js";
 import { ALBUM_EDIT_CONTENT_CSS } from "./album-edit-css.js";
 import { TOGETHER_LABELS, togetherAsOf, togetherCardText, togetherHour, togetherNumber, visibleTogetherCards } from "../album/together.js";
 
@@ -20,6 +21,7 @@ export type AlbumImageHost = PersonImageHost & Pick<RisuPluginApi, "readInlay">;
 interface FieldTarget { blockId: string; itemId: string; key: string; document: boolean; personEnd?: string }
 import { ALBUM_FIELD_LABELS as labels } from "./album-labels.js";
 const themeNames = { book: "한 권의 책", program: "프로그램북", lp: "가요 LP", film: "갱지", holiday: "홀리데이 팝" };
+const CLOSE = 'data-edit-action="close-sheet"';
 const button = (action: string, text: string, extra = "") => `<button type="button" data-edit-action="${action}" ${extra}>${text}</button>`;
 const svg = (path: string) => `<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">${path}</svg>`;
 const undoIcon = svg('<path d="m8 4-5 5 5 5M3 9h10a7 7 0 0 1 0 14"/>');
@@ -31,9 +33,10 @@ export function createAlbumEditController(root: HTMLElement, api: Api, hooks: {
   photoLoaded: (id: string, url: string) => void; render: () => void; done: (doc: AlbumDocument) => void;
 }) {
   let session: ReturnType<typeof createAlbumEditSession> | undefined, original: AlbumDocument | undefined;
-  let selected = "", panel = true, overlay: "" | "block" | "add" | "text" | "panel" | "picker" | "more" | "cards" | "person" = "";
+  let selected = "", panel = true, overlay: "" | "block" | "add" | "panel" | "picker" | "more" | "cards" | "person" = "";
+  let panelTab: "look" | "photos" | "blocks" = "look", paintedSheet = "";
   let personTarget: "me" | "partner" = "me", anchorRect: DOMRect | undefined;
-  let personImages: AlbumProfileImage[] = [], personBotName = "", personMissingBot = false, personLoading = false, personSelection = "", personRun = 0;
+  let personImages: AlbumProfileImage[] = [], personMissingBot = false, personLoading = false, personSelection = "", personRun = 0;
   const clearPersonImages = () => { personRun++; personImages.forEach(i => URL.revokeObjectURL(i.url)); personImages = []; };
   const memoryPicks = new Set<string>();
   let fieldTarget: FieldTarget | undefined, returnFocus: HTMLElement | null = null, personDispose: (() => void) | undefined;
@@ -79,14 +82,25 @@ export function createAlbumEditController(root: HTMLElement, api: Api, hooks: {
   };
   const scrollToSelected = () => {
     const s = [...host()!.querySelectorAll<HTMLElement>("[data-album-block]")].find(s => s.dataset.albumBlock === selected);
-    s?.scrollIntoView({ block: "nearest" }); s?.focus({ preventScroll: true }); positionTools();
+    s?.scrollIntoView({ block: phone() && overlay ? "start" : "nearest" }); s?.focus({ preventScroll: true }); positionTools();
   };
-  const focusSheet = () => [...host()?.querySelectorAll<HTMLElement>(".ae-overlay input:not([hidden]):not(:disabled),.ae-overlay textarea,.ae-overlay button:not(:disabled)") ?? []].find(n => n.getClientRects().length)?.focus({ preventScroll: true });
+  const focusSheet = () => [...host()?.querySelectorAll<HTMLElement>(".ae-overlay input:not([hidden]):not(:disabled),.ae-overlay button:not(:disabled)") ?? []].find(n => n.getClientRects().length)?.focus({ preventScroll: true });
+  /** The open sheet is redrawn on every edit; the reader's place in it and in the theme strip must not move. */
+  const sheetPlace = () => ({ key: paintedSheet, top: host()?.querySelector(".ae-overlay .dialog__body")?.scrollTop ?? 0, left: host()?.querySelector(".ae-overlay .ae-themes")?.scrollLeft ?? 0 });
+  const restorePlace = (place: ReturnType<typeof sheetPlace>) => {
+    const body = host()?.querySelector(".ae-overlay .dialog__body"), strip = host()?.querySelector<HTMLElement>(".ae-overlay .ae-themes");
+    const same = place.key === paintedSheet, on = strip?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (body && same) body.scrollTop = place.top;
+    if (strip) strip.scrollLeft = same ? place.left : on ? on.offsetLeft - strip.offsetLeft - 16 : 0;
+  };
+  const focusedAction = () => { const n = document.activeElement as HTMLElement | null; return n?.dataset?.editAction && n.closest?.(".ae-panel,.ae-overlay") ? Object.entries(n.dataset).map(([key, value]) => `[data-${key.replace(/[A-Z]/g, c => `-${c.toLowerCase()}`)}="${CSS.escape(value ?? "")}"]`).join("") : ""; };
   const repaint = () => {
+    const place = sheetPlace(), again = focusedAction();
     const top = host()?.querySelector(".ae-scroll")?.scrollTop ?? 0, panelTop = host()?.querySelector(".ae-panel")?.scrollTop ?? 0;
     html = ""; personDispose?.(); hooks.render(); hydrate();
     const scroller = host()?.querySelector(".ae-scroll"); if (scroller) scroller.scrollTop = top;
-    const pane = host()?.querySelector(".ae-panel"); if (pane) pane.scrollTop = panelTop; positionTools();
+    const pane = host()?.querySelector(".ae-panel"); if (pane) pane.scrollTop = panelTop; restorePlace(place); positionTools();
+    if (again) host()?.querySelector<HTMLElement>(`:is(.ae-panel,.ae-overlay) ${again}`)?.focus({ preventScroll: true });
     if (overlay && !host()?.contains(document.activeElement)) focusSheet();
   };
   const apply = (next: AlbumDocument, redraw = true) => { session?.apply(next); if (redraw) repaint(); };
@@ -106,7 +120,7 @@ export function createAlbumEditController(root: HTMLElement, api: Api, hooks: {
   };
   const removeNickname = (blockId: string, itemId: string, redraw = true) => { newNicknames.delete(itemId); apply({ ...doc(), blocks: doc().blocks.map(b => b.id === blockId ? { ...b, items: b.items.filter(i => i.id !== itemId) } : b) }, redraw); };
   const photos = createAlbumPhotoSheet(root, api, hooks.host ?? {}, { document: doc, materials: () => materials, apply, photoSrc: hooks.photoSrc, photoLoaded: hooks.photoLoaded, storedChanged: () => void photoTools.refresh(), uploadProgress: rows => photoTools.setUploads(rows) });
-  const photoTools = createAlbumPhotoTools(root, api, { document: doc, apply, render: repaintPanels, photoSrc: hooks.photoSrc, photoLoaded: hooks.photoLoaded, flush: () => session!.flush(), forgotten: id => session!.forgetPhoto(id), choose: () => showPhotos({ library: true }) });
+  const photoTools = createAlbumPhotoTools(root, api, { document: doc, apply, render: repaintPanels, photoSrc: hooks.photoSrc, photoLoaded: hooks.photoLoaded, flush: () => session!.flush(), forgotten: id => session!.forgetPhoto(id), fitting: () => { if (overlay) { overlay = ""; paintChrome(); } } });
   const lines = createAlbumLinePicker(root, { document: doc, materials: () => materials, apply: (next, id) => { selected = id; apply(next); scrollToSelected(); } });
   const showPhotos = (target: PhotoSheetTarget = {}) => { overlay = ""; paintChrome(); void photos.open(target); };
   const write = (t: FieldTarget, value: string, restore = false, redraw = true) => {
@@ -146,95 +160,122 @@ export function createAlbumEditController(root: HTMLElement, api: Api, hooks: {
       // Parse only the stored numeric date/period syntax; prose is not interpreted.
       const dates = [...raw.matchAll(/(\d{4})[-.]\s*(\d{1,2})[-.]\s*(\d{1,2})/g)].map(m => `${m[1]}-${m[2]!.padStart(2, "0")}-${m[3]!.padStart(2, "0")}`), time = raw.match(/[ T](\d{2}:\d{2})/)?.[1] ?? "";
       const period = t.key === "periodLabel";
-      return `<div class="ae-fieldrow">${input("ae-date", period ? "시작 날짜" : "날짜", "date", dates[0] ?? "")}${input(period ? "ae-end-date" : "ae-time", period ? "끝 날짜" : "시간 (선택)", period ? "date" : "time", period ? dates.at(-1) ?? "" : time)}</div><div class="ae-picker-foot">${button("pick-value", "날짜 없음", 'data-value="" class="ae-clear"')}${button("pick-apply", "적용", 'class="ae-primary"')}</div>`;
+      return `<div class="ae-fieldrow">${input("ae-date", period ? "시작 날짜" : "날짜", "date", dates[0] ?? "")}${input(period ? "ae-end-date" : "ae-time", period ? "끝 날짜" : "시간 (선택)", period ? "date" : "time", period ? dates.at(-1) ?? "" : time)}</div>`;
     }
     const statuses = doc().blocks.find(b => b.id === t.blockId)?.kind === "progress" ? [["done", "했어요"], ["not_yet", "아직"], ["unknown", "기록 없음"]] : [["open", "진행 중"], ["kept", "지킴"], ["broken", "깨짐"]];
-    return `<div class="ae-seg">${t.key === "status" ? statuses.map(([value, label]) => button("pick-value", label!, `data-value="${value}" aria-pressed="${raw === value}"`)).join("") : personOptions(t)}</div>`;
+    return `<div class="ae-choices">${t.key === "status" ? statuses.map(([value, label]) => button("pick-value", label!, `data-value="${value}" aria-pressed="${raw === value}"`)).join("") : personOptions(t)}</div>`;
   };
+  const pickerFoot = () => fieldTarget && ["date", "periodLabel"].includes(fieldTarget.key) ? button("pick-value", "날짜 없음", 'data-value="" class="btn btn--quiet"') + button("pick-apply", "적용", 'class="btn btn--primary"') : "";
   const focusPanel = (selector: string) => {
+    panelTab = "photos";
+    if (!phone() && panel) repaintPanels();
     if (phone()) showSheet("panel"); else setPanel(true);
     const section = host()?.querySelector<HTMLElement>(`${phone() ? ".ae-overlay" : ".ae-panel"} ${selector}`);
-    section?.scrollIntoView({ block: "center" }); section?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+    section?.scrollIntoView({ block: "center" }); (section?.matches("button") ? section : section?.querySelector<HTMLElement>("summary,button"))?.focus({ preventScroll: true });
   };
-  const blockActions = (mobile: boolean) => {
-    const block = doc().blocks.find(b => b.id === selected); if (!block) return "";
-    const at = doc().blocks.indexOf(block);
+  const blockMore = () => {
+    const block = doc().blocks.find(b => b.id === selected); if (!block) return undefined;
+    if (block.kind === "together") return { action: "cards", icon: "layers", label: "카드 고르기", long: "카드 고르기", count: `${visibleTogetherCards(block).length}/${block.together ? availableTogetherCards(block.together).length : 0}` };
+    if (block.kind === "quotes") return { action: "replace-lines", icon: "quote", label: "대사 바꾸기", long: "대사 바꾸기", count: "" };
     const count = moreItems().length;
-    const more = block.kind === "together" ? button("cards", `카드 고르기 <i>${visibleTogetherCards(block).length}/${block.together ? availableTogetherCards(block.together).length : 0}</i>`, 'class="ae-more" aria-haspopup="dialog"')
-      : block.kind === "quotes" ? button("replace-lines", "대사 바꾸기", 'class="ae-more" aria-haspopup="dialog"') : count ? button("more", `더 넣기 <i>${count}</i>`, 'class="ae-more" aria-haspopup="dialog"') : "";
-    const moves = button("move", icon("up") + (mobile ? "위로" : ""), `data-delta="-1" aria-label="위로" ${at === 0 ? "disabled" : ""}`) + button("move", icon("down") + (mobile ? "아래로" : ""), `data-delta="1" aria-label="아래로" ${at === doc().blocks.length - 1 ? "disabled" : ""}`);
-    return `${mobile ? `<div class="ae-pair">${moves}</div><div class="ae-action-group">${button("add", icon("add") + "아래에 블록 추가")}` : `${button("grip", grip, 'aria-label="블록 이동 버튼으로 이동" title="위로·아래로 버튼으로 이동" class="ae-toolbar-grip"')}<b>${esc(name(selected))}</b>${moves}<span class="ae-tool-sep" aria-hidden="true"></span>${more}${more ? '<span class="ae-tool-sep" aria-hidden="true"></span>' : ""}`}${button("hide", icon("eye") + (block.hidden ? "보이기" : "숨기기"))}${button("duplicate", icon("copy") + "복제")}${button("delete", icon("delete") + "지우기", 'class="ae-danger"')}${mobile ? `</div>${more ? `<div class="ae-sheet-more">${more}</div>` : ""}` : ""}${mobile && fieldTarget?.blockId === selected && edited(fieldTarget) ? button("restore", "원래대로") : ""}`;
+    return count ? { action: "more", icon: "album", label: "더 넣기", long: block.kind === "story" ? "빠진 장면 더 넣기" : "더 넣기", count: String(count) } : undefined;
   };
-  const addChoices = () => ([['text', '글'], ['photo', '사진'], ['gallery', '사진 묶음'], ['quotes', '대사'], ['divider', '구분선']] as const).map(([kind, label]) => button("insert", label, `data-kind="${kind}"`)).join("")
-    + button("insert-together", togetherLoading ? "불러오는 중…" : "함께한 시간", togetherLoading ? "disabled" : "")
-    + (togetherError ? `<p class="ae-sub" role="status">${esc(togetherError)}</p>` : "");
-  const memoryChoices = () => {
+  const ends = (at: number) => [at === 0 ? " disabled" : "", at === doc().blocks.length - 1 ? " disabled" : ""] as const;
+  /** The bar that floats over the chosen block on a wide screen. */
+  const blockTools = () => {
+    const block = doc().blocks.find(b => b.id === selected); if (!block) return "";
+    const more = blockMore(), [first, last] = ends(doc().blocks.indexOf(block)), line = '<span class="ae-tool-sep" aria-hidden="true"></span>';
+    return `${button("grip", grip, 'aria-label="블록 이동 버튼으로 이동" title="위로·아래로 버튼으로 이동" class="ae-toolbar-grip"')}<b>${esc(name(selected))}</b>${button("move", icon("up"), `data-delta="-1" aria-label="위로"${first}`)}${button("move", icon("down"), `data-delta="1" aria-label="아래로"${last}`)}${line}${more ? button(more.action, `${more.label}${more.count ? ` <i>${more.count}</i>` : ""}`, 'class="ae-more" aria-haspopup="dialog"') + line : ""}${button("hide", icon("eye") + (block.hidden ? "보이기" : "숨기기"))}${button("duplicate", icon("copy") + "복제")}${button("delete", icon("delete") + "삭제", 'class="ae-danger"')}`;
+  };
+  const blockSheet = () => {
+    const block = doc().blocks.find(b => b.id === selected); if (!block) return "";
+    const more = blockMore(), [first, last] = ends(doc().blocks.indexOf(block));
+    return `<div class="dlgtiles" style="--tiles:4">${sheetTile("up", "위로", `data-edit-action="move" data-delta="-1"${first}`)}${sheetTile("down", "아래로", `data-edit-action="move" data-delta="1"${last}`)}${sheetTile("eye", block.hidden ? "보이기" : "숨기기", 'data-edit-action="hide"')}${sheetTile("copy", "복제", 'data-edit-action="duplicate"')}</div>`
+      + photoTools.blockPanel(block)
+      + cells([
+        ...(more ? [sheetRow({ icon: more.icon, title: more.long, end: more.action === "more" ? `${more.count}개` : more.count, opens: true, attrs: `data-edit-action="${more.action}" aria-haspopup="dialog"` })] : []),
+        sheetRow({ icon: "add", title: "아래에 블록 추가", opens: true, attrs: 'data-edit-action="add" aria-haspopup="dialog"' }),
+        ...(fieldTarget?.blockId === selected && edited(fieldTarget) ? [sheetRow({ icon: "refresh", title: "고친 글 원래대로", attrs: 'data-edit-action="restore"' })] : []),
+      ])
+      + cells([sheetRow({ icon: "delete", title: "블록 삭제", tone: "danger", attrs: 'data-edit-action="delete"' })]);
+  };
+  const addSheet = () => {
     const remaining = unused();
     const kinds = ALBUM_DRAFT_ORDER.filter(kind => remaining?.[kind].length && !doc().blocks.some(b => b.kind === kind));
-    return kinds.length ? `<p class="ae-sub">이 채팅에서 더 가져오기</p><div class="ae-panel-add ae-memory-add">${kinds.map(kind => button("insert-memory-block", `${esc(kind === "story" ? "빠진 장면" : albumThemeVoice(doc().style.theme).blocks[kind].title)} <em>${remaining![kind].length}</em>`, `data-kind="${kind}"`)).join("")}</div>` : "";
+    const tiles = ([["text", "글", "edit"], ["photo", "사진", "album"], ["gallery", "사진 묶음", "layers"], ["quotes", "대사", "quote"], ["divider", "구분선", "more"]] as const).map(([kind, label, mark]) => sheetTile(mark, label, `data-edit-action="insert" data-kind="${kind}"`)).join("");
+    return `<div class="dlgtiles">${tiles}${sheetTile("clock", togetherLoading ? "불러오는 중…" : "함께한 시간", `data-edit-action="insert-together"${togetherLoading ? " disabled" : ""}`)}</div>${togetherError ? `<p class="dialog__text" role="status">${esc(togetherError)}</p>` : ""}`
+      + (kinds.length ? sheetHeading("이 채팅에서 더 가져오기") + cells(kinds.map(kind => sheetRow({ title: kind === "story" ? "빠진 장면" : albumThemeVoice(doc().style.theme).blocks[kind].title, end: `${remaining![kind].length}개`, opens: true, attrs: `data-edit-action="insert-memory-block" data-kind="${kind}"` }))) : "");
   };
+  /** 꾸미기, one job at a time: how it looks, its photos, the order of its blocks. */
   const panelBody = () => {
-    const d = doc();
-    const image = (id?: string) => id && hooks.photoSrc(id) ? `<img src="${esc(hooks.photoSrc(id))}" alt="">` : "";
-    return `<section class="ae-psec"><h3>테마</h3><div class="ae-themes">${ALBUM_THEMES.map(theme => button("theme", `<span class="ae-mini"><span class="album-mini-stage">${renderAlbumMiniCover({ id: d.id, title: d.title, theme, tint: theme === d.style.theme ? d.style.tint : undefined, names: [d.people.me.name, d.people.partner.name], coverPhotoId: d.coverPhotoId ?? null, chapterCount: d.blocks.filter(b => b.kind === "story").flatMap(b => b.items).length, sceneCount: d.blocks.filter(b => b.kind === "story").flatMap(b => b.items.flatMap(i => i.children ?? [])).length, promiseCount: d.blocks.filter(b => b.kind === "promises").flatMap(b => b.items).length }, (_a, id) => hooks.photoSrc(id))}</span></span>` + themeNames[theme], `data-theme="${theme}" aria-pressed="${theme === d.style.theme}"`)).join("")}</div></section>
-      ${ALBUM_TINTS[d.style.theme].length ? `<section class="ae-psec"><h3>색</h3><div class="ae-tints">${ALBUM_TINTS[d.style.theme].map(t => button("tint", "", `data-tint="${t}" aria-label="${ALBUM_TINT_LABELS[t]}" aria-pressed="${d.style.tint === t}" style="--swatch:${ALBUM_TINT_SWATCHES[d.style.theme][t]}"`)).join("")}</div></section>` : ""}
-      <section class="ae-psec ae-cover-tools"><h3>표지 사진</h3><div class="ae-photo-row">${image(d.coverPhotoId)}${button("cover-photo", "바꾸기")}${d.coverPhotoId ? '<button type="button" data-album-action="fit-photo">맞추기</button>' : ""}${button("cover-remove", "빼기", d.coverPhotoId ? "" : "disabled")}</div></section>
-      <section class="ae-psec"><h3>두 사람</h3>${(["me", "partner"] as const).map(person => `<div class="ae-person" data-album-person="${person}">${image(d.people[person].photoId) || '<span class="ae-person-empty" aria-hidden="true"></span>'}<div><b>${esc(d.people[person].name)}</b><small>${d.people[person].photoSource === "upload" ? "직접 올린 사진" : (d.people[person].photoAsset === "persona" || d.people[person].photoAsset?.startsWith("persona:")) ? "페르소나 사진" : d.people[person].photoAsset === "main" ? "봇 대표 이미지" : "Risu에서 고른 사진"}</small></div><span class="ae-person-acts">${button("person-menu", "불러오기", `data-person="${person}" aria-haspopup="dialog"`)}${button("person-upload", "올리기", `data-person="${person}"`)}</span></div>`).join("")}</section>
-      ${photoTools.tray()}${photoTools.blockPanel(d.blocks.find(b => b.id === selected))}
-      <section class="ae-psec"><h3>블록 <small>끌어서 순서 바꾸기</small></h3><ol class="ae-block-list">${d.blocks.map(b => `<li data-drop-id="${esc(b.id)}" class="${b.hidden ? "ae-off" : ""}">${button("grip", grip, `data-drag-id="${esc(b.id)}" aria-label="${esc(name(b.id))} 끌어서 옮기기"`)}${button("select", esc(name(b.id)), `data-id="${esc(b.id)}" aria-pressed="${b.id === selected}"`)}${button("block-menu", "···", `data-id="${esc(b.id)}" aria-label="${esc(name(b.id))} 블록 메뉴" aria-haspopup="dialog"`)}</li>`).join("")}</ol></section><section class="ae-psec"><h3>블록 추가</h3><div class="ae-panel-add">${addChoices()}</div>${memoryChoices()}</section>`;
+    const d = doc(), count = (n: number) => n ? ` ${n}` : "";
+    const tabs = `<div class="ae-tabs">${seg("꾸미기", ([["look", "모양"], ["photos", `사진${panelTab === "photos" ? count(photoTools.stored.length) : ""}`], ["blocks", `블록${panelTab === "blocks" ? count(d.blocks.length) : ""}`]] as const).map(([value, label]) => ({ value, label, pressed: panelTab === value, data: { editAction: "panel-tab" } })))}</div>`;
+    if (panelTab === "look") {
+      const chapters = d.blocks.filter(b => b.kind === "story").flatMap(b => b.items);
+      const cover = (theme: AlbumTheme) => renderAlbumMiniCover({ id: d.id, title: d.title, theme, tint: theme === d.style.theme ? d.style.tint : undefined, names: [d.people.me.name, d.people.partner.name], coverPhotoId: d.coverPhotoId ?? null, chapterCount: chapters.length, sceneCount: chapters.flatMap(i => i.children ?? []).length, promiseCount: d.blocks.filter(b => b.kind === "promises").flatMap(b => b.items).length }, (_a, id) => hooks.photoSrc(id));
+      const tints = ALBUM_TINTS[d.style.theme];
+      return `${tabs}${sheetHeading("테마")}<div class="ae-themes">${ALBUM_THEMES.map(theme => button("theme", `<span class="ae-mini"><span class="album-mini-stage">${cover(theme)}</span></span><span>${themeNames[theme]}</span>`, `data-theme="${theme}" aria-pressed="${theme === d.style.theme}"`)).join("")}</div>`
+        + (tints.length ? sheetHeading("색") + `<div class="cells"><div class="ae-tints">${tints.map(t => button("tint", "", `data-tint="${t}" aria-label="${ALBUM_TINT_LABELS[t]}" title="${ALBUM_TINT_LABELS[t]}" aria-pressed="${d.style.tint === t}" style="--swatch:${ALBUM_TINT_SWATCHES[d.style.theme][t]}"`)).join("")}</div></div>` : "");
+    }
+    if (panelTab === "photos") {
+      const image = (id: string | undefined, className = "") => id && hooks.photoSrc(id) ? `<img${className} src="${esc(hooks.photoSrc(id))}" alt="">` : `<span class="ae-noimg${className ? " is-round" : ""}" aria-hidden="true"></span>`;
+      const coverMenu = menu({ label: "표지 사진 메뉴", title: "표지 사진", items: [
+        { label: "바꾸기", icon: "album", action: "", data: { editAction: "cover-photo" } },
+        { label: "맞추기", icon: "search", action: "", data: { albumAction: "fit-photo" } },
+        { label: "빼기", icon: "close", action: "", data: { editAction: "cover-remove" } },
+      ] });
+      const from = (p: AlbumDocument["people"]["me"]) => !p.photoId ? "사진 없음" : p.photoSource === "upload" ? "직접 올린 사진" : p.photoAsset === "persona" || p.photoAsset?.startsWith("persona:") ? "페르소나 사진" : p.photoAsset === "main" ? "봇 대표 이미지" : "Risu에서 고른 사진";
+      return `${tabs}<div class="cells ae-cover">${d.coverPhotoId ? sheetRow({ tag: "div", leadHtml: image(d.coverPhotoId), title: "표지 사진", endHtml: coverMenu }) : sheetRow({ leadHtml: image(undefined), title: "표지 사진", end: "고르기", opens: true, attrs: 'data-edit-action="cover-photo" aria-haspopup="dialog"' })}</div>`
+        + sheetHeading("두 사람") + cells((["me", "partner"] as const).map(person => sheetRow({ leadHtml: image(d.people[person].photoId, ' class="is-round"'), title: d.people[person].name, sub: from(d.people[person]), end: d.people[person].photoId ? "바꾸기" : "고르기", opens: true, attrs: `data-edit-action="person-menu" data-person="${person}" aria-haspopup="dialog"` })))
+        + photoTools.tray();
+    }
+    return `${tabs}${cells([sheetRow({ icon: "add", title: "블록 추가", tone: "accent", attrs: 'data-edit-action="add" aria-haspopup="dialog"' })])}${phone() ? "" : photoTools.blockPanel(d.blocks.find(b => b.id === selected))}${sheetHeading("끌어서 순서 바꾸기")}`
+      + cells(d.blocks.map(b => `<li data-drop-id="${esc(b.id)}"${b.hidden ? ' class="is-hidden"' : ""}>${button("grip", grip, `data-drag-id="${esc(b.id)}" aria-label="${esc(name(b.id))} 끌어서 옮기기"`)}${button("select", `<span>${esc(name(b.id))}</span>${b.hidden ? "<small>숨김</small>" : ""}`, `data-id="${esc(b.id)}" aria-pressed="${b.id === selected}"`)}${button("block-menu", icon("more"), `data-id="${esc(b.id)}" aria-label="${esc(name(b.id))} 블록 메뉴" aria-haspopup="dialog"`)}</li>`), { list: "ae-block-list" });
   };
   const sheetHtml = () => {
     if (!overlay || (!phone() && overlay === "panel")) return "";
-    let body = "", title = "";
+    if (overlay === "panel") return albumSheet({ title: "꾸미기", body: panelBody(), close: CLOSE, clear: true, className: `ae-deco is-${panelTab}` });
+    if (overlay === "block") return albumSheet({ title: name(selected), body: blockSheet(), close: CLOSE, pop: true });
+    if (overlay === "add") return albumSheet({ title: "블록 추가", body: addSheet(), close: CLOSE, pop: true });
     if (overlay === "cards") {
       const block = doc().blocks.find(b => b.id === selected), records = block?.together;
       const available = new Set(records ? availableTogetherCards(records) : []);
-      const rows = ALBUM_TOGETHER_CARDS.map(card => {
+      const rows = (cards: readonly AlbumTogetherCardId[]) => cells(cards.map(card => {
         const enabled = available.has(card), checked = block?.items.some(i => i.id === card && !i.hidden);
         const text = records && enabled ? togetherCardText(records, card) : undefined;
         const summary = !text ? card === "quiz" ? "아직 푼 문제가 없어요" : "시각 기록이 없어요"
           : card === "first" ? `${text.value} · ${text.note}` : card === "two-times" ? `이야기 속 ${togetherNumber(records!.storyDays!)}일 · 현실 ${records!.realSpan}`
           : card === "hours" ? `주로 ${togetherHour(records!.peakHour!)}쯤` : text.value;
-        return `${card === "first" || card === "days" ? `<li class="ae-more-group">${ALBUM_TOGETHER_DEFAULT_ON.has(card) ? "기본" : "더 보기"}</li>` : ""}<li${enabled ? "" : ' class="off"'}><label><input type="checkbox" data-edit-action="toggle-card" data-card="${card}"${checked && enabled ? " checked" : ""}${enabled ? "" : " disabled"}><span>${TOGETHER_LABELS[card]}</span><small>${esc(summary)}</small></label></li>`;
-      }).join("");
-      return `<div class="ae-scrim${phone() ? "" : " ae-cards-scrim"}" data-edit-action="close-sheet"></div><section class="ae-more-sheet ae-cards${phone() ? " ae-sheet" : ""}" role="dialog" aria-modal="true" aria-label="보일 카드"><header><b>보일 카드</b><small>${records ? esc(togetherAsOf(records)) : ""}</small></header><ul>${rows}</ul></section>`;
+        return `<label class="check"><input type="checkbox" data-edit-action="toggle-card" data-card="${card}"${checked && enabled ? " checked" : ""}${enabled ? "" : " disabled"}><span>${TOGETHER_LABELS[card]}<small>${esc(summary)}</small></span></label>`;
+      }), { className: "form-rows" });
+      const usual = ALBUM_TOGETHER_CARDS.filter(card => ALBUM_TOGETHER_DEFAULT_ON.has(card)), others = ALBUM_TOGETHER_CARDS.filter(card => !ALBUM_TOGETHER_DEFAULT_ON.has(card));
+      return albumSheet({ title: "보일 카드", body: `${sheetHeading("기본", records ? `<small>${esc(togetherAsOf(records))}</small>` : "")}${rows(usual)}${sheetHeading("더 보기")}${rows(others)}`, close: CLOSE, clear: true, pop: true, className: "ae-cards" });
     }
     if (overlay === "more") {
-      title = `아직 안 넣은 ${name(selected)}`;
-      let group = "";
-      const rows = moreItems().map(c => {
-        const chapter = c.chapter?.item;
-        const heading = chapter && chapter.id !== group ? `<li class="ae-more-group">${esc(chapter.fields.title ?? "")}</li>` : "";
-        if (chapter) group = chapter.id;
+      const groups: { title: string; id: string; rows: string[] }[] = [];
+      for (const c of moreItems()) {
+        const chapter = c.chapter?.item, id = chapter?.id ?? "";
+        if (groups.at(-1)?.id !== id || !groups.length) groups.push({ id, title: chapter?.fields.title ?? "", rows: [] });
         const main = ["text", "body", "title", "summary", "caption"].map(key => c.item.fields[key]).find(Boolean) ?? "사진";
-        return `${heading}<li><label><input type="checkbox" data-memory-id="${esc(c.item.id)}" ${memoryPicks.has(c.item.id) ? "checked" : ""}><span>${esc(main)}</span><small>${esc(albumItemSecondaryText(c.item, doc()))}</small></label></li>`;
-      }).join("");
-      return `<div class="ae-scrim${phone() ? "" : " ae-picker-scrim"}" data-edit-action="close-sheet"></div><section class="ae-more-sheet${phone() ? " ae-sheet" : ""}" role="dialog" aria-modal="true" aria-label="${esc(title)}"><header><b>${esc(title)}</b><small>이 채팅의 기억에서</small></header><ul>${rows}</ul><footer><small>날짜 순서에 맞춰 들어가요</small>${button("insert-memories", memoryPicks.size ? `${memoryPicks.size}개 넣기` : "넣기", memoryPicks.size ? "" : "disabled")}</footer></section>`;
+        groups.at(-1)!.rows.push(sheetRow({ tag: "label", leadHtml: `<input type="checkbox" data-memory-id="${esc(c.item.id)}"${memoryPicks.has(c.item.id) ? " checked" : ""}>`, title: main, sub: albumItemSecondaryText(c.item, doc()) }));
+      }
+      return albumSheet({ title: `아직 안 넣은 ${name(selected)}`, body: groups.map(g => (g.title ? sheetHeading(g.title) : "") + cells(g.rows)).join(""), close: CLOSE, pop: true, className: "ae-more-sheet",
+        foot: `<span></span>${button("insert-memories", memoryPicks.size ? `${memoryPicks.size}개 넣기` : "넣기", `class="btn btn--primary"${memoryPicks.size ? "" : " disabled"}`)}` });
     }
     if (overlay === "person") {
-      title = `${doc().people[personTarget].name} 사진 바꾸기`;
-      const chosen = personImages.find(i => i.key === personSelection);
-      const device = `<button type="button" class="ae-person-choice ae-person-device" data-album-person-source="upload">${icon("add")}<span>기기에서 올리기</span></button>`;
+      const person = doc().people[personTarget], chosen = personImages.find(i => i.key === personSelection);
+      const device = uploadTile('data-album-person-source="upload"');
       const groupOrder = albumRisuPortraitRole(doc(), personTarget) === "me" ? ["페르소나", "대표 이미지", "카드 아이콘"] : ["대표 이미지", "카드 아이콘", "페르소나"];
-      const groups = groupOrder.map(group => {
-        const images = personImages.filter(i => i.group === group);
-        if (!images.length) return group === "페르소나" ? `<div class="ae-person-grid">${device}</div>` : "";
-        return `<h4>${group}${group === "카드 아이콘" ? ` ${images.length}` : ""}</h4><div class="ae-person-grid">${images.map(i => button("person-pick", `<img src="${esc(i.url)}" alt=""><span>${esc(i.name)}</span>${i.key === personSelection ? '<i aria-hidden="true">✓</i>' : ""}`, `class="ae-person-choice" data-key="${esc(i.key)}" aria-label="${esc(i.name)}" aria-pressed="${i.key === personSelection}"`)).join("")}${group === "페르소나" ? device : ""}</div>`;
-      }).join("");
-      return `<div class="ae-scrim" data-edit-action="close-sheet"></div><section class="ae-person-sheet" role="dialog" aria-modal="true" aria-label="${esc(doc().people[personTarget].name)}의 사진 고르기"><header><h3>${esc(doc().people[personTarget].name)}의 사진 고르기</h3>${button("close-sheet", icon("close"), 'aria-label="닫기"')}</header>${personBotName ? `<p class="ae-person-sub">${esc(personBotName)}의 프로필 사진이에요.</p>` : personMissingBot ? '<p class="ae-person-sub">이 채팅의 봇을 찾을 수 없어요.</p>' : ""}<form id="ae-person-image" class="alb-person-tools" data-album-person="${personTarget}"${chosen ? ` data-person-path="${esc(chosen.path)}" data-person-asset="${esc(chosen.key)}"` : ""}><input type="file" accept="image/*" hidden><div class="ae-person-body">${personLoading ? `<div class="ae-person-loading" role="status"><p>사진 불러오는 중…</p><div class="ae-person-grid" aria-hidden="true">${'<span class="ae-person-skeleton"></span>'.repeat(4)}</div></div>` : `${personImages.length ? "" : '<p class="ae-person-empty-state">불러올 프로필 사진이 없어요. 기기에서 올려 주세요.</p>'}${groups}`}</div><p role="status" aria-live="polite"></p><footer>${doc().people[personTarget].photoId ? button("person-remove", "사진 빼기", 'class="ae-danger"') : ""}${button("close-sheet", "취소")}<button type="button" class="ae-primary" data-album-person-source="risu"${!chosen || personLoading ? " disabled" : ""}>이 사진 쓰기</button></footer></form></section>`;
+      const groups = groupOrder.map(group => ({ group, images: personImages.filter(i => i.group === group) })).filter(g => g.images.length);
+      const pick = (i: AlbumProfileImage) => button("person-pick", `<img src="${esc(i.url)}" alt=""><span class="agrid__tag">${esc(i.name)}</span><span class="agrid__mark" aria-hidden="true">${i.key === personSelection ? icon("check") : ""}</span>`, `data-key="${esc(i.key)}" aria-label="${esc(i.name)}" aria-pressed="${i.key === personSelection}"`);
+      const body = `<p class="asheet__note" role="status" aria-live="polite"></p>${groups.length && !personLoading ? groups.map((g, n) => sheetHeading(g.group) + photoGrid([...(n ? [] : [device]), ...g.images.map(pick)], "ae-people")).join("")
+        : photoGrid([device, ...(personLoading ? Array(3).fill('<span class="agrid__state"><i class="agrid__spin" aria-hidden="true"></i></span>') : [])], "ae-people") + (personLoading ? "" : `<p class="dialog__text">${personMissingBot ? "이 채팅의 봇을 찾을 수 없어요." : "불러올 프로필 사진이 없어요."}</p>`)}<input type="file" accept="image/*" hidden>`;
+      return albumSheet({ title: `${person.name}의 사진`, body, close: CLOSE, className: "ae-person-sheet",
+        form: `id="ae-person-image" class="alb-person-tools" data-album-person="${personTarget}"${chosen ? ` data-person-path="${esc(chosen.path)}" data-person-asset="${esc(chosen.key)}"` : ""}`,
+        foot: `${person.photoId ? button("person-remove", "사진 빼기", 'class="btn btn--quiet"') : ""}<button type="button" class="btn btn--primary" data-album-person-source="risu"${!chosen || personLoading ? " disabled" : ""}>이 사진 쓰기</button>` });
     }
-    if (overlay === "picker" && fieldTarget) {
-      title = labels[fieldTarget.key] ?? fieldTarget.key; body = pickerBody();
-      if (!phone()) return `<div class="ae-scrim ae-picker-scrim" data-edit-action="close-sheet"></div><section class="ae-picker" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h4>${esc(title)}</h4>${body}</section>`;
-    }
-    if (overlay === "block") { title = name(selected); body = `<div class="ae-block-actions">${blockActions(true)}</div>`; }
-    if (overlay === "add") { title = "블록 추가"; body = `<div class="ae-panel-add">${addChoices()}</div>${memoryChoices()}`; }
-    if (overlay === "panel") { title = "꾸미기"; body = panelBody(); }
-    if (overlay === "text" && fieldTarget) {
-      title = labels[fieldTarget.key] ?? fieldTarget.key;
-      body = `<label class="ae-text-label" for="ae-text-value">${esc(title)} ${edited(fieldTarget) ? button("restore", "원래대로") : ""}</label><textarea id="ae-text-value" maxlength="20000">${esc(read(doc(), fieldTarget))}</textarea><div class="ae-sheet-acts">${button("close-sheet", "취소")}${button("save-text", "저장", 'class="ae-primary"')}</div>`;
-    }
-    return `<div class="ae-scrim" data-edit-action="close-sheet"></div><section class="ae-sheet${overlay === "block" ? " ae-block-sheet" : ""}${overlay === "text" ? " ae-text-sheet" : ""}${overlay === "add" && !phone() ? " ae-add-pop" : ""}" role="dialog" aria-modal="true" aria-label="${esc(title)}">${overlay === "text" ? "" : `<header><h2>${esc(title)}</h2>${button("close-sheet", icon("close"), 'aria-label="닫기"')}</header>`}<div class="ae-sheet-body">${body}</div></section>`;
+    if (!fieldTarget) return "";
+    return albumSheet({ title: labels[fieldTarget.key] ?? fieldTarget.key, body: pickerBody(), foot: pickerFoot(), close: CLOSE, pop: true, className: "ae-picker" });
   };
   const positionTools = () => {
     const h = host(), tools = h?.querySelector<HTMLElement>(".ae-tools"), section = [...h?.querySelectorAll<HTMLElement>("[data-album-block]") ?? []].find(n => n.dataset.albumBlock === selected);
@@ -251,14 +292,13 @@ export function createAlbumEditController(root: HTMLElement, api: Api, hooks: {
       tools.style.left = `${Math.max(scroll.left + 12 + half, Math.min(scroll.right - 12 - half, r.left + r.width / 2)) - hr.left}px`;
     }
   };
-  const openPerson = async (person: "me" | "partner", trigger: HTMLElement, upload = false) => {
-    clearPersonImages(); personTarget = person; personSelection = doc().people[person].photoAsset ?? ""; personBotName = ""; personMissingBot = false; personLoading = !upload;
+  const openPerson = async (person: "me" | "partner", trigger: HTMLElement) => {
+    clearPersonImages(); personTarget = person; personSelection = doc().people[person].photoAsset ?? ""; personMissingBot = false; personLoading = true;
     showSheet("person", trigger);
-    if (upload) { host()?.querySelector<HTMLInputElement>('#ae-person-image input[type="file"]')?.click(); return; }
     const run = personRun;
     const result = await readAlbumProfileImages(doc(), person, hooks.host ?? { async getCharacter() { return undefined; }, async getDatabase() { return {}; } });
     if (run !== personRun || !session || overlay !== "person") { result.images.forEach(i => URL.revokeObjectURL(i.url)); return; }
-    personImages = result.images; personBotName = result.name; personMissingBot = result.missingBot; personLoading = false; paintChrome();
+    personImages = result.images; personMissingBot = result.missingBot; personLoading = false; paintChrome();
   };
   const bindPeople = () => {
     personDispose?.(); if (!session) return;
@@ -273,33 +313,25 @@ export function createAlbumEditController(root: HTMLElement, api: Api, hooks: {
   };
   const paintChrome = () => {
     if (!session) return;
+    const place = sheetPlace(); paintedSheet = overlay && `${overlay}:${panelTab}`;
     host()?.querySelectorAll<HTMLElement>("[data-album-block]").forEach(n => n.classList.toggle("alb-editor-selected", n.dataset.albumBlock === selected));
     host()?.querySelectorAll<HTMLElement>('.ae-block-list [data-edit-action="select"]').forEach(n => n.setAttribute("aria-pressed", String(n.dataset.id === selected)));
     const side = host()?.querySelector(".ae-panel");
-    if (side) { side.querySelector(".apt-size")?.remove(); side.querySelector(".ae-block-list")?.closest("section")?.insertAdjacentHTML("beforebegin", photoTools.blockPanel(doc().blocks.find(b => b.id === selected))); }
-    const tools = host()?.querySelector(".ae-tools"); if (tools) tools.innerHTML = blockActions(false);
+    if (side && panelTab === "blocks") { side.querySelector(".apt-size")?.remove(); side.querySelector(".cells")?.insertAdjacentHTML("afterend", photoTools.blockPanel(doc().blocks.find(b => b.id === selected))); }
+    const tools = host()?.querySelector(".ae-tools"); if (tools) tools.innerHTML = blockTools();
     const slot = host()?.querySelector(".ae-overlay"); if (slot) slot.innerHTML = sheetHtml();
+    restorePlace(place);
     const base = host()?.querySelector<HTMLElement>(".ae-base"); if (base) base.inert = Boolean(overlay);
     positionTools();
-    const picker = host()?.querySelector<HTMLElement>(".ae-picker");
-    if (picker && anchorRect) {
-      const r = anchorRect, h = host()!.getBoundingClientRect();
-      picker.style.left = `${Math.max(12, Math.min(h.width - picker.offsetWidth - 12, r.left - h.left))}px`;
-      picker.style.top = `${Math.max(12, Math.min(h.height - picker.offsetHeight - 12, r.bottom - h.top + 8))}px`;
-    }
-    const more = host()?.querySelector<HTMLElement>(".ae-more-sheet");
-    if (more && !phone() && anchorRect) {
+    const pop = host()?.querySelector<HTMLElement>(".ae-overlay .asheet--pop");
+    if (pop && !phone() && anchorRect) {
       const h = host()!.getBoundingClientRect(), r = anchorRect;
-      const tools = host()?.querySelector<HTMLElement>(".ae-tools")?.getBoundingClientRect();
-      const left = overlay === "cards" && tools ? tools.left + tools.width / 2 - more.offsetWidth * .3 : r.left;
-      more.style.left = `${Math.max(12, Math.min(h.width - more.offsetWidth - 12, left - h.left))}px`;
-      more.style.top = `${Math.max(60, Math.min(h.height - more.offsetHeight - 12, r.bottom - h.top + 8))}px`;
-    }
-    const add = host()?.querySelector<HTMLElement>(".ae-add-pop");
-    if (add && returnFocus?.isConnected) {
-      const r = returnFocus.getBoundingClientRect(), h = host()!.getBoundingClientRect();
-      add.style.left = Math.max(12, Math.min(h.width - 372, r.left - h.left + r.width / 2 - 180)) + "px";
-      add.style.top = Math.max(60, Math.min(h.height - 190, r.bottom - h.top + 6)) + "px";
+      const bar = overlay === "cards" ? host()?.querySelector<HTMLElement>(".ae-tools")?.getBoundingClientRect() : undefined;
+      const left = bar?.width ? bar.left + bar.width / 2 - pop.offsetWidth * .3 : r.left;
+      // The bar the cards hang from stays readable: the list takes the room under it and scrolls.
+      if (bar?.width) pop.style.maxHeight = `${Math.max(260, h.bottom - r.bottom - 20)}px`;
+      pop.style.left = `${Math.max(12, Math.min(h.width - pop.offsetWidth - 12, left - h.left))}px`;
+      pop.style.top = `${Math.max(60, Math.min(h.height - pop.offsetHeight - 12, r.bottom - h.top + 8))}px`;
     }
     bindPeople();
   };
@@ -422,8 +454,9 @@ export function createAlbumEditController(root: HTMLElement, api: Api, hooks: {
     if (a === "retry") { await session.flush(); return; }
     if (a === "undo" || a === "redo") { session[a](); repaint(); return; }
     if (a === "panel") { if (phone()) showSheet("panel", n); else setPanel(!panel); return; }
+    if (a === "panel-tab") { panelTab = n.dataset.value as typeof panelTab; repaintPanels(); const pane = host()?.querySelector(".ae-panel"); if (pane) pane.scrollTop = 0; host()?.querySelector<HTMLElement>(`:is(.ae-panel,.ae-overlay) [data-edit-action="panel-tab"][data-value="${panelTab}"]`)?.focus({ preventScroll: true }); return; }
     if (a === "select") { paintChrome(); scrollToSelected(); return; }
-    if (a === "block-menu") { showSheet("block", n); return; }
+    if (a === "block-menu") { showSheet("block", n); scrollToSelected(); return; }
     if (a === "close-sheet") { closeSheet(); return; }
     if (a === "more") { memoryPicks.clear(); showSheet("more", n); return; }
     if (a === "cards") { if (doc().blocks.find(b => b.id === selected)?.kind === "together") showSheet("cards", n); return; }
@@ -456,7 +489,7 @@ export function createAlbumEditController(root: HTMLElement, api: Api, hooks: {
       if (candidates?.length && !doc().blocks.some(b => b.kind === kind)) insertMemories(candidates, candidates.map(c => c.item.id), kind);
       return;
     }
-    if (a === "person-menu" || a === "person-upload") { void openPerson(n.dataset.person === "partner" ? "partner" : "me", n, a === "person-upload"); return; }
+    if (a === "person-menu") { void openPerson(n.dataset.person === "partner" ? "partner" : "me", n); return; }
     if (a === "person-pick") { personSelection = n.dataset.key!; paintChrome(); return; }
     if (a === "person-remove") {
       const person = { ...doc().people[personTarget] }; delete person.photoId; delete person.photoSource;
@@ -467,8 +500,8 @@ export function createAlbumEditController(root: HTMLElement, api: Api, hooks: {
       const id = selected, generation = epoch, block = doc().blocks.find(b => b.id === id); if (!block) return;
       const photos = albumItems(block.items).reduce((n, i) => n + i.photos.length, 0);
       overlay = ""; paintChrome();
-      const body = photos ? `'${name(id)}' 블록과 안의 사진 ${photos}장 배치가 빠져요. 사진은 '사진' 패널에 남고, 되돌리기로 다시 살릴 수 있어요.` : `'${name(id)}' 블록이 빠져요. 되돌리기로 다시 살릴 수 있어요.`;
-      if (await albumConfirm(root, "블록 지우기", body) && generation === epoch && session) { const next = removeBlock(doc(), id); selected = next.blocks[0]?.id ?? ""; apply(next); }
+      const note = photos ? "안에 있던 사진은 ‘사진’에 남아요. 되돌리기로 다시 살릴 수 있어요." : "되돌리기로 다시 살릴 수 있어요.";
+      if (await confirmDelete({ title: "블록을 삭제할까요?", items: [{ title: name(id), sub: photos ? `사진 ${photos}장` : "" }], note }) && generation === epoch && session) { const next = removeBlock(doc(), id); selected = next.blocks[0]?.id ?? ""; apply(next); }
       return;
     }
     if (a === "move") { apply(moveBlock(doc(), selected, Number(n.dataset.delta))); scrollToSelected(); return; }
@@ -478,7 +511,6 @@ export function createAlbumEditController(root: HTMLElement, api: Api, hooks: {
     if (a === "theme" && ALBUM_THEMES.includes(n.dataset.theme as AlbumTheme)) { apply(setStyle(doc(), { theme: n.dataset.theme as AlbumTheme })); return; }
     if (a === "tint") { apply(setStyle(doc(), { tint: n.dataset.tint })); return; }
     if (a === "cover-remove") { if (doc().coverPhotoId) apply({ ...doc(), coverPhotoId: undefined, coverFocus: undefined }); return; }
-    if (a === "save-text" && fieldTarget) { const value = host()?.querySelector<HTMLTextAreaElement>("textarea")?.value ?? ""; overlay = ""; write(fieldTarget, value); closeSheet(); return; }
     if (a === "restore" && fieldTarget && original) { overlay = ""; write(fieldTarget, read(original, fieldTarget), true); closeSheet(); }
   };
   root.addEventListener("click", e => {
@@ -491,7 +523,7 @@ export function createAlbumEditController(root: HTMLElement, api: Api, hooks: {
       const caption = photoAction.parentElement!.querySelector<HTMLElement>("[data-album-field]")!;
       write(target(caption), ""); return;
     }
-    if (photoAction?.dataset.albumAction === "cover-tools") { focusPanel(".ae-cover-tools"); return; }
+    if (photoAction?.dataset.albumAction === "cover-tools") { focusPanel(".ae-cover"); return; }
     if (photoAction?.dataset.albumAction === "person-tools") { void openPerson(photoAction.dataset.person === "me" ? "me" : "partner", photoAction); return; }
     if (photoAction?.dataset.albumAction === "quote-remove") {
       const itemId = photoAction.closest<HTMLElement>("[data-album-item]")!.dataset.albumItem!;
@@ -571,7 +603,7 @@ export function createAlbumEditController(root: HTMLElement, api: Api, hooks: {
     if (e.key === "Enter" && !e.isComposing && n.isContentEditable && ["title", "date", "caption", "speaker", "subtitle", "periodLabel", "people.me.name", "people.partner.name"].includes(n.dataset.albumField ?? "")) { e.preventDefault(); n.blur(); return; }
     if ((e.key === "Enter" || e.key === " ") && !n.isContentEditable && n.matches("[data-album-field],[data-album-block]")) { e.preventDefault(); n.click(); if (!phone() && !n.hasAttribute("data-album-field")) host()?.querySelector<HTMLElement>(".ae-tools button")?.focus(); }
     if (e.key === "Tab" && overlay) {
-      const nodes = [...host()!.querySelectorAll<HTMLElement>(".ae-overlay button:not(:disabled),.ae-overlay textarea,.ae-overlay input:not([hidden]):not(:disabled)")].filter(n => n.getClientRects().length);
+      const nodes = [...host()!.querySelectorAll<HTMLElement>(".ae-overlay button:not(:disabled),.ae-overlay summary,.ae-overlay input:not([hidden]):not(:disabled)")].filter(n => n.getClientRects().length);
       if (e.shiftKey && document.activeElement === nodes[0]) { e.preventDefault(); nodes.at(-1)?.focus(); }
       if (!e.shiftKey && document.activeElement === nodes.at(-1)) { e.preventDefault(); nodes[0]?.focus(); }
     }
@@ -592,7 +624,7 @@ export function createAlbumEditController(root: HTMLElement, api: Api, hooks: {
     if (section) {
       const r = section.getBoundingClientRect(), boundary = landing ? r.top : r.bottom;
       // Bring the actual stored-order landing boundary into the canvas viewport.
-      const sheetTop = host()?.querySelector(".ae-sheet")?.getBoundingClientRect().top ?? sr.bottom;
+      const sheetTop = host()?.querySelector(".ae-overlay .asheet")?.getBoundingClientRect().top ?? sr.bottom;
       const visibleBottom = Math.min(sr.bottom, sheetTop), middle = sr.top + (visibleBottom - sr.top) / 2;
       if (boundary < sr.top + 16 || boundary > visibleBottom - 16) scroll.scrollTop += boundary - middle;
       const rect = section.getBoundingClientRect();
@@ -623,7 +655,7 @@ export function createAlbumEditController(root: HTMLElement, api: Api, hooks: {
     d.x = e.clientX; d.y = e.clientY;
     if (!d.lifted && Math.hypot(d.x - d.startX, d.y - d.startY) >= 4) {
       d.lifted = true; d.row.classList.add("ae-dragging"); d.row.parentElement!.append(d.indicator); host()!.append(d.ghost); host()!.querySelector(".ae-scroll")!.append(d.pageLine);
-      const tick = () => { if (!drag) return; const pane = d.row.closest<HTMLElement>(".ae-panel,.ae-sheet-body"); if (pane) { const r = pane.getBoundingClientRect(); const delta = d.y > r.bottom - 32 ? 8 : d.y < r.top + 32 ? -8 : 0; if (delta) { pane.scrollTop += delta; updateDrag(); } } d.frame = requestAnimationFrame(tick); }; d.frame = requestAnimationFrame(tick);
+      const tick = () => { if (!drag) return; const pane = d.row.closest<HTMLElement>(".ae-panel,.dialog__body"); if (pane) { const r = pane.getBoundingClientRect(); const delta = d.y > r.bottom - 32 ? 8 : d.y < r.top + 32 ? -8 : 0; if (delta) { pane.scrollTop += delta; updateDrag(); } } d.frame = requestAnimationFrame(tick); }; d.frame = requestAnimationFrame(tick);
     }
     updateDrag();
   });
@@ -633,6 +665,6 @@ export function createAlbumEditController(root: HTMLElement, api: Api, hooks: {
   return { open, clear, hydrate, async applyUpdate(next: AlbumDocument) { apply(next); return session!.flush(); }, get document() { return session ? doc() : undefined; }, get active() { return Boolean(session); }, render() {
     if (!session) return ""; if (html) return html;
     const rendered = renderAlbum(doc(), { mode: "edit", photoSrc: hooks.photoSrc, storedPhotos: photoTools.stored, uploadingPhotos: photoTools.uploads });
-    return html = `<section class="album-view album-edit" data-skin="phone"><style>${rendered.css}${ALBUM_EDIT_CONTENT_CSS}</style><div class="ae-base${panel ? " ae-has-panel" : ""}">${renderScreenBar(`<div class="ae-title"><b>${esc(doc().title)}</b><span class="ae-status" data-status="${session.status}" role="status" aria-live="polite">${session.message}</span>${button("reload", "새로 불러오기", session.status === "conflict" ? "" : "hidden")}${button("retry", "다시 저장", session.status === "error" ? "" : "hidden")}</div>${button("undo", undoIcon, `class="ae-undo" aria-label="되돌리기 (Ctrl+Z)" ${session.canUndo ? "" : "disabled"}`)}${button("redo", redoIcon, `class="ae-pc" aria-label="다시 하기 (Ctrl+Shift+Z)" ${session.canRedo ? "" : "disabled"}`)}${button("photo", icon("album") + "사진 고르기", 'class="ae-pc"')}${button("panel", icon("edit") + "꾸미기", `class="ae-pc" aria-pressed="${panel}"`)}${button("done", "완료", 'class="ae-primary ae-done"')}`, "ae-head")}<div class="ae-scroll">${rendered.html}${doc().blocks.length ? "" : button("add", icon("add") + "블록 추가")}</div>${panel ? `<aside class="ae-panel" aria-label="전체 꾸미기">${panelBody()}</aside>` : ""}<nav class="ae-dock" aria-label="꾸미기 도구">${button("photo", icon("album") + "사진")}${button("add", icon("add") + "블록 추가")}${button("panel", icon("edit") + "꾸미기")}</nav></div><div class="ae-tools" role="toolbar" aria-label="블록 꾸미기"></div><div class="ae-overlay">${sheetHtml()}</div><div class="ae-photo-overlay"></div><div class="ae-line-overlay"></div><div class="av-overlay"></div></section>`;
+    return html = `<section class="album-view album-edit" data-skin="phone"><style>${rendered.css}${ALBUM_EDIT_CONTENT_CSS}</style><div class="ae-base${panel ? " ae-has-panel" : ""}">${renderScreenBar(`<div class="ae-title"><b>${esc(doc().title)}</b><span class="ae-status" data-status="${session.status}" role="status" aria-live="polite">${session.message}</span>${button("reload", "새로 불러오기", session.status === "conflict" ? "" : "hidden")}${button("retry", "다시 저장", session.status === "error" ? "" : "hidden")}</div>${button("undo", undoIcon, `class="ae-undo" aria-label="되돌리기 (Ctrl+Z)" ${session.canUndo ? "" : "disabled"}`)}${button("redo", redoIcon, `class="ae-pc" aria-label="다시 하기 (Ctrl+Shift+Z)" ${session.canRedo ? "" : "disabled"}`)}${button("photo", icon("album") + "사진 고르기", 'class="ae-pc"')}${button("panel", icon("edit") + "꾸미기", `class="ae-pc" aria-pressed="${panel}"`)}${button("done", "완료", 'class="ae-done"')}`, "ae-head")}<div class="ae-scroll">${rendered.html}${doc().blocks.length ? "" : button("add", icon("add") + "블록 추가")}</div>${panel ? `<aside class="ae-panel" aria-label="전체 꾸미기">${panelBody()}</aside>` : ""}<nav class="ae-dock" aria-label="꾸미기 도구">${button("photo", icon("album") + "사진")}${button("add", icon("add") + "블록 추가")}${button("panel", icon("edit") + "꾸미기")}</nav></div><div class="ae-tools" role="toolbar" aria-label="블록 꾸미기"></div><div class="ae-overlay">${sheetHtml()}</div><div class="ae-photo-overlay"></div><div class="ae-line-overlay"></div><div class="av-overlay"></div></section>`;
   } };
 }

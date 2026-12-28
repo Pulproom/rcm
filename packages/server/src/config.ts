@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
 declare const __RCM_DISTRIBUTION__: boolean | undefined;
@@ -99,4 +99,18 @@ export function backupServerSettings(config:ServerConfig):Record<string,string> 
     ...(config.updateManifestUrl ? { RCM_UPDATE_MANIFEST_URL: config.updateManifestUrl } : {}),
     RCM_UPDATE_CHANNEL: config.updateChannel ?? "stable",
   };
+}
+
+export type SecretName = "VOYAGE_API_KEY" | "RCM_LLM_API_KEY" | `RCM_LLM_API_KEY_${string}` | `RCM_${string}`;
+
+export function saveSecret(path: string, name: SecretName, value: string | null): void {
+  const existing = existsSync(path) ? readFileSync(path, "utf8").split(/\r?\n/) : [];
+  const retained = existing.filter((line) => !line.trim().startsWith(`${name}=`));
+  if (value) retained.push(`${name}=${value}`);
+  const body = `${retained.filter((line, index, values) => line || index < values.length - 1).join("\n").trimEnd()}\n`;
+  writeFileSync(path, body, { encoding: "utf8", mode: 0o600 });
+}
+
+export function saveVoyageKey(path: string, apiKey: string | null): void {
+  saveSecret(path, "VOYAGE_API_KEY", apiKey);
 }

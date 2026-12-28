@@ -1,7 +1,7 @@
 import type { Hono } from "hono";
 import { z } from "zod";
 import { createEntityIdentityResolver, estimateTokens, isInitialCalibrationMemory, isMainCharacterEntity, isPersonEntityType, normalizeEntityName,
-  POLARITY_LABELS, type ChristmasLetter, type LetterContext } from "@rcm/shared";
+  LETTER_OCCASIONS, POLARITY_LABELS, type ChristmasLetter, type LetterContext } from "@rcm/shared";
 import type { RcmDatabase } from "./db.js";
 import { aliasRemovalGuard, entityIdentities, listEntities } from "./entities.js";
 import { EVERYONE_HOLDER, linkedDetailKnowledge, loadItemAccessScopes, loadPlotKnowers, storedItemAccessScope, visibleTo } from "./item-access.js";
@@ -9,6 +9,7 @@ import { listRelationshipProjections } from "./relationship-projections.js";
 
 const label = z.string().trim().min(1).max(2048);
 const letter = z.object({ id: z.string().uuid(), bot: label, chat: label, sender: label, recipient: label,
+  occasion: z.enum(LETTER_OCCASIONS).default("christmas"),
   body: z.string().trim().min(1).max(500_000) });
 const prefix = "christmas_letter:";
 const detailLabels: Record<string,string> = {stated:"진술", inferred:"추정", unresolved:"미확정"};

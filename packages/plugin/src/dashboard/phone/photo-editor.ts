@@ -1,4 +1,5 @@
 import type { HomePhoto, WallpaperPosition } from "@rcm/shared";
+import { homeScreenHeight } from "./wallpaper.js";
 
 export const photoPosition = ({x,y}: WallpaperPosition) => `${x}% ${y}%`;
 const center = () => ({ x: 50, y: 50 });
@@ -38,7 +39,7 @@ export async function editWallpaper(blob: Blob, existing?: HomePhoto): Promise<H
   const device = matchMedia("(max-width:899px)").matches ? "mobile" : "desktop";
   let mode: "desktop" | "mobile" = device;
   const paint = () => {
-    const ratio = device === mode ? innerWidth / innerHeight : mode === "desktop" ? 16/9 : 375/812;
+    const ratio = device === mode ? innerWidth / homeScreenHeight(window) : mode === "desktop" ? 16/9 : 375/812;
     frame.style.aspectRatio = String(ratio);
     frame.style.width = `min(100%, ${ratio * 44}dvh, ${ratio * 380}px)`;
     frame.classList.toggle("mobile", mode === "mobile");

@@ -4,7 +4,7 @@ import { assertUpgradeJobWritable } from './upgrade-lock.js';
 import { assertUpgradeJobSource, refreshUpgradeRun } from './upgrade-run.js';
 import { auxiliaryInputBudgetMessage, ROLEPLAY_ARCHIVE_FRAMING } from "@rcm/shared";
 import { randomUUID } from "node:crypto";
-import { estimateTokens, measureAuxiliaryPrompt, LedgerConsistencyResultSchema, type LedgerConsistencyResult, type LeasedJob, type MemoryLanguage, type RpProfile } from "@rcm/shared";
+import { estimateTokens, measureAuxiliaryPrompt, LedgerConsistencyResultSchema, type LeasedJob, type MemoryLanguage, type RpProfile } from "@rcm/shared";
 import type { RcmDatabase } from "./db.js";
 import { auxiliaryInputFingerprint, auxiliaryInputOutcome, recordAuxiliaryInput } from "./auxiliary-input-cache.js";
 import { buildEntityIdentityResolver, modelEntityContext } from "./entities.js";

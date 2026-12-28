@@ -15,10 +15,9 @@ const KEEP_SHARE = .40;
 const RECOVERY_TURNS = 9;
 const HISTORY_CUT_MOVE_BACK_RATIO = 0.15;
 
-// Risu puts the source chat message UUID in memo. Preset, lorebook, memory
-// slot (supaMemory/hypaMemory) and memo-less messages never match.
+// Only source UUIDs qualify, including those verified by historyCutProjection.
 const CHAT_MEMO = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const isChatMessage = (message: OpenAIChat | undefined): boolean => typeof message?.memo === "string" && CHAT_MEMO.test(message.memo);
+export const isChatMessage = (message: OpenAIChat | undefined): boolean => typeof message?.memo === "string" && CHAT_MEMO.test(message.memo);
 
 /** A user message and the replies after it form one turn; system/function messages belong to none. */
 export function promptTurns(messages: OpenAIChat[], chatOnly = false): Array<{ indices: number[]; completed: boolean }> {
@@ -52,6 +51,8 @@ interface HistoryWindow {
 }
 
 export interface HistoryCutInput extends HistoryWindow {
+  /** Injection replaces content in place by index. Always send the host's roles and metadata. */
+  injectedMessages?: OpenAIChat[];
   /** Last contiguously processed message. Without it nothing is cut. */
   processedThroughId?: string;
   preview?: { snapshot: CurrentContext["snapshot"]; injectedTokens: number };
@@ -95,12 +96,13 @@ export function cutHistory(input: HistoryCutInput): HistoryCutResult {
 
 function selectHistory(input: HistoryCutInput, processedIndex: number, reserve: number, previousPacketTokens?: number): HistoryCutResult {
   const { messages, anchorId, thresholdTokens, messageVisibility = [] } = input;
-  const tokens = messages.map((message) => estimateTokens(message.content));
+  const outgoing = input.injectedMessages ?? messages;
+  const tokens = outgoing.map((message) => estimateTokens(message.content));
   const total = tokens.reduce((sum, value) => sum + value, reserve);
   // A preset assistant message must not turn a pending user input into a completed turn.
   const turns = promptTurns(messages, true);
   if (!(thresholdTokens > 0) || turns.length === 0) {
-    return { messages, anchorId, removedMessages: 0, removedTokens: 0, estimatedTokens: total, moved: false };
+    return { messages: outgoing, anchorId, removedMessages: 0, removedTokens: 0, estimatedTokens: total, moved: false };
   }
   // chatFrom[k] = chat tokens kept when the request starts at turn k.
   const chatFrom = Array<number>(turns.length + 1).fill(0);
@@ -198,7 +200,7 @@ function selectHistory(input: HistoryCutInput, processedIndex: number, reserve: 
     };
   }
   return {
-    messages: removed.length ? messages.filter((_, index) => !dropped.has(index)) : messages,
+    messages: removed.length ? outgoing.filter((_, index) => !dropped.has(index)) : outgoing,
     anchorId: nextAnchor,
     removedMessages: removed.length,
     removedTokens,

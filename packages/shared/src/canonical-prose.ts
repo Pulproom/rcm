@@ -1,7 +1,6 @@
 import { z } from 'zod';
-import { ROLEPLAY_ARCHIVE_FRAMING } from './social-memory-guidance.js';
 
-// Product-owned prose slots, shared by validation and future translation tools.
+// Product-owned prose slots for language validation.
 // Identity/name/alias, dialogue, sourceQuote, evidence, date and enum slots are absent.
 const slots = (prefix: string, fields: readonly string[]) => fields.map(field => `${prefix}.${field}`);
 const detail = ['text'] as const;
@@ -33,46 +32,7 @@ export const CANONICAL_PROSE_FIELDS = {
 } as const;
 export type CanonicalProseStage = keyof typeof CANONICAL_PROSE_FIELDS;
 export const CANONICAL_LANGUAGE_NAMES = { en: 'English', ko: 'Korean', ja: 'Japanese', zh: 'Chinese' } as const;
-export const CANONICAL_LANGUAGE_UI_NAMES = { en: '영어', ko: '한국어', ja: '일본어', zh: '중국어' } as const;
-export type CanonicalTranslationItem = { id: string; text: string };
-export interface CanonicalTranslationPreview {
-  language: keyof typeof CANONICAL_LANGUAGE_NAMES; memories: number; details: number; states: number; items: number; calls: number;
-}
-export const CanonicalTranslationResultSchema = z.object({ items: z.array(z.object({ id: z.string().min(1), text: z.string() })) });
 const CANONICAL_QUOTED_SPANS = /“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|«[^»]*»|"[^"]*"|(?<![\p{L}\p{N}])'[^'\n]+'(?![\p{L}\p{N}])/gu;
-
-/** Product-owned exact-string preservation, never a judgement about meaning. */
-export function canonicalTranslationIssue(original: string, translated: string, registeredNames: readonly string[] = []) {
-  if (!translated.trim()) return 'blank' as const;
-  const quotes=original.match(CANONICAL_QUOTED_SPANS) ?? [];
-  if (quotes.some(quote=>!translated.includes(quote))) return 'quoted_text_changed' as const;
-  if (registeredNames.some(name=>name && original.includes(name) && !translated.includes(name))) return 'registered_name_changed' as const;
-  return undefined;
-}
-
-export function canonicalTranslationSystemPrompt(language: keyof typeof CANONICAL_LANGUAGE_NAMES): string {
-  const target = CANONICAL_LANGUAGE_NAMES[language];
-  return `${ROLEPLAY_ARCHIVE_FRAMING}
-
-You translate saved roleplay-memory records into ${target}, the archive's canonical language. Each item has an id and text. Return strict JSON only: {"items":[{"id":"…","text":"…"}]} with one entry for every supplied id, in the same order.
-- Rewrite any part that is not in ${target} into natural ${target}. Keep parts already in ${target} exactly as they are.
-- Keep the meaning, tense, attribution, names and numbers. Do not add, drop, soften or explain anything.
-- Keep proper names as written in the item. Quoted speech inside an item stays in its original language.
-- Never merge, split or reorder items.`;
-}
-
-/** Missing IDs are tolerated by completion. Unknown or duplicate IDs are not writable. */
-export function validateCanonicalTranslation(value: unknown, items: CanonicalTranslationItem[]) {
-  const result = CanonicalTranslationResultSchema.parse(value);
-  const allowed = new Map(items.map((item, index) => [item.id, index]));
-  let previous = -1;
-  for (const item of result.items) {
-    const index = allowed.get(item.id);
-    if (index === undefined || index <= previous) throw new Error('CANONICAL_TRANSLATION_IDS: unknown, duplicate or reordered item');
-    previous = index;
-  }
-  return result;
-}
 
 export function canonicalProseEntries(value: unknown, stage: CanonicalProseStage): Array<{ path: string; text: string }> {
   if (stage === 'audit' && value && typeof value === 'object' && 'patch' in value) value = value.patch;
@@ -108,9 +68,6 @@ export function maskCanonicalProseSpans(text: string, names: readonly string[] =
   return text.replace(new RegExp(pattern, 'gu'), ' ');
 }
 
-export function memoryHasCanonicalScriptIssue(memory: unknown, language: string, options?: { names?: readonly string[] }): boolean {
-  return inspectCanonicalProse({ memories: [memory] }, language, 'extraction', options).length > 0;
-}
 export const CanonicalScriptIssueSchema = z.object({ path: z.string(), count: z.number().int().positive() });
 export type CanonicalScriptIssue = z.infer<typeof CanonicalScriptIssueSchema>;
 export const CanonicalLanguageDiagnosticSchema = z.object({

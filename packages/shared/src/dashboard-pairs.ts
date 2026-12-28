@@ -162,6 +162,8 @@ export function buildPairs(data: DashboardData, personaEntity: string | null): P
   }
 
   const personaOther = (pair: PairSummary): string => normalizeName(pair.a) === normalizeName(personaEntity) ? pair.b : pair.a;
+  // The persona's name leads its own pairs, so a pair reads the same on every screen.
+  for (const pair of pairs.values()) if (personaEntity && normalizeName(pair.b) === normalizeName(personaEntity)) [pair.a, pair.b] = [pair.b, pair.a];
   return [...pairs.values()].sort((left, right) => left.tier - right.tier
     || (left.tier === 1 && right.tier === 1
       ? nameImportance(data, personaOther(left)) - nameImportance(data, personaOther(right))

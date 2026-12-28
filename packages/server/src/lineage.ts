@@ -40,7 +40,7 @@ import { remapInheritedSources, lineageSceneEnd } from './lineage-sources.js';
 import { storyTranslationKeyMap } from './story-spine.js';
 import { pruneTranslationCache, remapReaderTranslationId, translationCacheKey } from './translation-cache.js';
 import { inheritQuizzes } from './quiz.js';
-import { memoryTransferQueuedJobs, cancelQueuedMemoryTransferJobs } from './jobs.js';
+import { memoryTransferQueuedJobs, cancelQueuedMemoryTransferJobs } from './job-control.js';
 import { personaHintKey, readPersonaName, readViewPreferences, writeViewPreferences } from './view-preferences.js';
 
 type Candidate = { chatId: string; title: string; forkMessageId: string; forkOrdinal: number; firstSharedOrdinal: number; sharedMessages: number };
@@ -1025,7 +1025,7 @@ function cloneLineage(
         prepare(`UPDATE ${table} SET automatic_closure_evidence_json=? WHERE id=?`).run(JSON.stringify(evidence),newId);
       }
     }
-    for(const [oldId,newId] of beliefMap) {
+    for(const newId of beliefMap.values()) {
       const row=prepare("SELECT superseded_by FROM beliefs WHERE id=?").get(newId) as {superseded_by:string|null};
       if(row.superseded_by) prepare("UPDATE beliefs SET superseded_by=? WHERE id=?").run(beliefMap.get(row.superseded_by) ?? null,newId);
     }

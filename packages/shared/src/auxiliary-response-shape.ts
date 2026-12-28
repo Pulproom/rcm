@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { normalizeAuxiliaryShape, type AuxiliaryShapeAlias, type AuxiliaryShapeContext } from "./auxiliary-shape.js";
-import { extractionDraftSchema, ExtractionAuditPatchSchema, EpisodeDraftResultSchema, EpisodeCapsuleResultSchema, InitialCalibrationResultSchema, LedgerConsistencyResultSchema, RelationshipProjectionResultSchema, StorySpineConsolidationResultSchema, ReconciliationResultSchema, StateExtractionSchema, StateObservationSchema, SeedResolutionSchema, ItemAccessGrantSchema } from "./index.js";
+import { extractionDraftSchema, ExtractionAuditPatchSchema, EpisodeDraftResultSchema, EpisodeCapsuleResultSchema, InitialCalibrationResultSchema, LedgerConsistencyResultSchema, RelationshipProjectionResultSchema, StorySpineConsolidationResultSchema, ReconciliationResultSchema, StateExtractionSchema, StateObservationSchema, SeedResolutionSchema, ItemAccessGrantSchema } from "./contracts.js";
 import { MemoryGroupingResultSchema } from "./memory-grouping.js";
 import { QuizDraftSchema } from "./quiz.js";
 import { normalizeAuxiliarySourceLists } from "./source-references.js";

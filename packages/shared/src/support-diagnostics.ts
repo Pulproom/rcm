@@ -8,7 +8,7 @@ export const SETTINGS_FAILURE_GUIDANCE: Record<string, string> = {
   AUXILIARY_STATE_INPUT_TOO_LARGE: "상태 입력이 상한을 넘었어요. 다시 시도해 주세요.",
   ATOMIC_TURN_TOO_LARGE: "한 턴의 입력이 너무 길어요. ‘호출당 최대 입력 토큰’을 늘리거나 더 큰 문맥을 지원하는 모델 ID를 선택해 주세요.",
   MODEL_OUTPUT_TRUNCATED: MODEL_OUTPUT_TRUNCATED_MESSAGE,
-  TIMEOUT: "응답 시간이 초과됐어요. 설정 → 대기 시간의 ‘기억 추출·정리 · 초’를 늘려 주세요.",
+  TIMEOUT: "응답 시간이 초과됐어요. 설정 → 추출 모델의 ‘대기 시간 · 초’를 늘려 주세요.",
   AUTH_FAILED: "인증에 실패했어요. 선택한 프로바이더의 API 키·인증정보를 확인해 주세요.",
   AUXILIARY_AUTH_FAILED: "보조 모델 인증 실패: Risu 보조 모델 설정의 API 키를 확인해 주세요",
   AUXILIARY_PROVIDER_REJECTED: "모델이 요청을 거절했어요. 보조 모델 또는 모델 ID를 바꿔 주세요.",

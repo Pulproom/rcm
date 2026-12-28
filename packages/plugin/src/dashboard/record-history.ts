@@ -1,5 +1,5 @@
 import { detailAccessLine } from "./film/ui.js";
-import { formatStoryTime } from "@rcm/shared";
+import { formatPromiseTime, formatStoryTime } from "@rcm/shared";
 import type { DashboardData } from "../dashboard.js";
 import { displayText } from "../translation.js";
 import type { TranslationDisplay } from "../types.js";
@@ -14,7 +14,7 @@ import { nameHtml, personLabels } from "./film/names.js";
  */
 
 export { RecordKind, RecordType, RecordVersion, RecordChain, STATE_KIND_LABELS, POLARITY_LABELS, PROMISE_STATUS_LABELS, predicateLabel, assertionChainKey, beliefChainKey, promiseChainKey, chainKeyFor, liveChainKey, buildRecordChains } from "@rcm/shared";
-import { RecordKind, RecordType, RecordVersion, RecordChain, STATE_KIND_LABELS, POLARITY_LABELS, PROMISE_STATUS_LABELS, predicateLabel, assertionChainKey, beliefChainKey, promiseChainKey, chainKeyFor, liveChainKey, buildRecordChains } from "@rcm/shared";
+import { RecordKind, RecordVersion, RecordChain, STATE_KIND_LABELS, POLARITY_LABELS, PROMISE_STATUS_LABELS, predicateLabel } from "@rcm/shared";
 const escapeHtml = (value: unknown): string => String(value ?? "")
   .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
   .replaceAll('"', "&quot;").replaceAll("'", "&#039;");
@@ -70,6 +70,8 @@ export function renderRecordDetail(chain: RecordChain, data: Pick<DashboardData,
     if (String(item.source ?? "").trim() && !String(item.source).startsWith("user_")) meta.push(["근거", escapeHtml(item.source)]);
   }
   if (chain.kind === "promise" && item.scheduled_for) meta.push(["예정", escapeHtml(formatStoryTime(item.scheduled_for))]);
+  const firstMade = chain.kind === "promise" && item.firstMade ? formatPromiseTime(item.firstMade, "ko") : "";
+  if (firstMade) meta.push(["처음 약속", escapeHtml(firstMade)]);
   const deleted = Boolean(top?.deleted);
   const endLabel = deleted ? '<p class="rec-now__end">직접 삭제함</p>' : ended && end ? `<p class="rec-now__end">${escapeHtml(sceneRange(end, null) || "이전")}에 끝남</p>` : "";
   const card = `<div class="rec-now${ended ? " is-ended" : ""}">${endLabel}<p class="rec-now__text">${copy(top?.text ?? "", top?.textKey)}</p>${meta.length ? `<dl class="rec-now__meta">${meta.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join("")}</dl>` : ""}</div>`;

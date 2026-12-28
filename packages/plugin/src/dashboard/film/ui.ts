@@ -9,6 +9,19 @@ export const escapeHtml = (value: unknown): string => String(value ?? "")
   .replaceAll('"', "&quot;").replaceAll("'", "&#039;");
 
 /** Promise text and its scene fill the row; only the meta line shares space with the menu. */
+export const formatRelativeTime = (value: unknown): string => {
+  const time = Number(value);
+  if (!Number.isFinite(time) || time <= 0) return "아직 없음";
+  const seconds = Math.max(0, Math.floor((Date.now() - time) / 1_000));
+  if (seconds < 60) return "방금 전";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}분 전`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}시간 전`;
+  const days = Math.floor(hours / 24);
+  return days < 30 ? `${days}일 전` : new Date(time).toLocaleDateString();
+};
+
 export function promiseEntry(parts: { direction: string; scheduledFor?: string; status?: string; body: string; src: string; actions?: string; access?: string }): string {
   const meta = [parts.direction, parts.status, parts.scheduledFor ? `예정 · ${formatStoryTime(parts.scheduledFor)}` : ""].filter(Boolean).join(" · ");
   return `<li class="entry entry--promise"><div class="entry__head"><span class="entry__who">${escapeHtml(meta)}</span>${parts.actions ?? ""}</div><span class="entry__body">${parts.body}</span>${parts.access ?? ""}${parts.src ? `<div class="entry__src">${parts.src}</div>` : ""}</li>`;
@@ -19,7 +32,7 @@ type Data = Record<string, string>;
 const dataAttrs = (data?: Data): string => Object.entries(data ?? {})
   .map(([key, value]) => ` data-${key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}="${escapeHtml(value)}"`).join("");
 
-const actionAttrs = (action?: string, data?: Data): string =>
+export const actionAttrs = (action?: string, data?: Data): string =>
   `${action ? ` data-action="${escapeHtml(action)}"` : ""}${dataAttrs(data)}`;
 
 export const signalIcon = (name: string, label: string): string =>
@@ -49,6 +62,7 @@ export const ICONS: Record<string, string> = {
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   ring: '<circle cx="12" cy="12" r="9"/>',
   error: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4h.01"/>',
+  send: '<path d="M20.5 3.5 10 14"/><path d="M20.5 3.5 14 20.5 10 14 3.5 10Z"/>',
   search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>',
   more: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
   edit: '<path d="M4 20h4l11-11-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/>',
@@ -128,10 +142,27 @@ export function maskSecretInputs(root: ParentNode): void {
   root.querySelectorAll<HTMLElement>('[data-action="toggle-secret"]').forEach(button => toggleSecretInput(button, false));
 }
 
-export function connectionCheck(target: "risu" | "server" | "mcp" | "voyage" | "translation", trailing = ""): string {
+export function connectionCheck(target: "risu" | "server" | "mcp" | "voyage" | "translation"): string {
   const label = { risu: "Risu 보조 모델", server: "서버 보조 모델", mcp: "검색 보조 모델", voyage: "Voyage", translation: "참고 번역" }[target];
   const description = "짧은 확인 요청을 보내요. 호출 비용이 발생하며 설정은 저장하지 않아요.";
-  return `<div class="connection-check settings-action" data-connection-check="${target}"><button type="button" class="btn btn--quiet" data-action="test-connection" data-target="${target}" title="${description}" aria-describedby="connection-help-${target}">연결 확인</button><span class="sr-only" id="connection-help-${target}">${description}</span><span class="connection-result" role="status" aria-live="polite" aria-label="${label} 연결 확인 결과" data-connection-result></span>${trailing}</div>`;
+  return `<div class="connection-check" data-connection-check="${target}"><button type="button" class="linkrow linkrow--act" data-action="test-connection" data-target="${target}" title="${description}" aria-describedby="connection-help-${target}"><span>연결 확인</span></button><span class="sr-only" id="connection-help-${target}">${description}</span><span class="connection-result" role="status" aria-live="polite" aria-label="${label} 연결 확인 결과" data-connection-result></span></div>`;
+}
+
+/** A row that opens something: its name, what is chosen now, a chevron. */
+export function linkRow(opts: { label: string; valueHtml?: string; action: string; data?: Data; disabled?: boolean; attrs?: string }): string {
+  return `<button type="button" class="linkrow"${actionAttrs(opts.action, opts.data)}${opts.attrs ?? ""}${opts.disabled ? " disabled" : ""}><span>${escapeHtml(opts.label)}</span>${opts.valueHtml === undefined ? "" : `<small>${opts.valueHtml}</small>`}<span class="chev" aria-hidden="true">${icon("chevron")}</span></button>`;
+}
+
+type ModelCard = { name: string; provider: string; key: boolean; keyText?: string };
+export const modelCardBody = (model: ModelCard): string =>
+  `<b>${escapeHtml(model.name)}</b><span>${escapeHtml(model.provider)}</span><em class="${model.key ? "is-ok" : ""}">${model.key ? icon("check") : ""}${escapeHtml(model.keyText ?? (model.key ? "키 저장됨" : "키 없음"))}</em>`;
+/** The model a job uses, as the first row of its card. Without `model` the settings page fills it from the form. */
+export const modelCard = (key: string, attrs = "", model?: ModelCard): string => `<div class="modelcard"${model ? "" : ` data-model-card="${key}"`}${attrs}>${model ? modelCardBody(model) : ""}</div>`;
+
+/** A sheet that lives inside the settings page so its fields stay part of the form. Each string is one card. */
+export function settingsSheet(id: string, title: string, cards: string[]): string {
+  return `<dialog class="dialog film" id="${id}" data-settings-sheet aria-labelledby="${id}-title">${sheetHtml({ id: `${id}-title`, title, closeAttrs: ' data-action="settings-sheet-close"',
+    body: cards.filter(Boolean).map(card => `<div class="cells form-rows">${card}</div>`).join(""), foot: btn("적용", { kind: "primary", action: "settings-sheet-apply" }) })}</dialog>`;
 }
 
 export function seg(name: string, options: Array<{ value: string; label: string; pressed: boolean; action?: string; data?: Data }>): string {
@@ -148,14 +179,15 @@ export function tabs(items: Array<{ label: string; selected: boolean; count?: nu
   return `<div class="tabs" role="tablist" aria-label="${escapeHtml(label)}">${buttons}</div>`;
 }
 
-export function filters(items: Array<{ label: string; pressed: boolean; count?: number; icon?: string; action: string; data?: Data }>, label: string): string {
+/** The one chip row: list filters, ranges and modes that are not a two- or three-way switch (`seg`). */
+export function filters(items: Array<{ label: string; pressed: boolean; count?: number; icon?: string; action: string; data?: Data }>, label: string, className = ""): string {
   const buttons = items.map((item) => {
     const count = item.count === undefined ? "" : ` <span class="n">${item.count}</span>`;
     // Draw icon filters as tiles.
     const mark = item.icon ? `<span class="filter__ic" aria-hidden="true">${icon(item.icon)}</span>` : "";
     return `<button type="button" class="filter"${actionAttrs(item.action, item.data)} aria-pressed="${item.pressed}">${mark}${escapeHtml(item.label)}${count}</button>`;
   }).join("");
-  return `<div class="filters" role="group" aria-label="${escapeHtml(label)}">${buttons}</div>`;
+  return `<div class="filters${className ? ` ${className}` : ""}" role="group" aria-label="${escapeHtml(label)}">${buttons}</div>`;
 }
 
 export type MenuItem = { label: string; icon?: string; action: string; data?: Data; danger?: boolean; count?: number | string; hint?: string; disabled?: boolean };
@@ -193,14 +225,33 @@ export function fold(summary: string, body: string, opts: { summaryHtml?: string
   return opts.actions ? `<div class="foldbox">${details}<div class="foldbox__acts">${opts.actions}</div></div>` : details;
 }
 
+/**
+ * Rows for a card. Past `limit` the rest wait behind 더 보기, which is itself the card's last row.
+ * Pass `list` when the rows are `<li>`.
+ */
+export function cellRows(rows: string[], opts: { limit?: number; preserveKey?: string; open?: boolean; list?: string } = {}): string {
+  const wrap = (items: string[]) => opts.list === undefined ? items.join("") : `<ul class="${opts.list}">${items.join("")}</ul>`;
+  const limit = opts.limit ?? rows.length;
+  const rest = rows.slice(limit);
+  return wrap(rows.slice(0, limit)) + (rest.length ? fold("더 보기", wrap(rest), { role: "more", count: rest.length, open: opts.open, preserveKey: opts.preserveKey }) : "");
+}
+
+/**
+ * The one card every list sits in. The card paints the background, the corners and the hairlines between its
+ * children; a row only holds content. Anything added inside (a switch, a fold, 더 보기) is therefore joined to it.
+ */
+export function cells(rows: string[], opts: Parameters<typeof cellRows>[1] & { className?: string } = {}): string {
+  return rows.length ? `<div class="cells${opts.className ? ` ${opts.className}` : ""}">${cellRows(rows, opts)}</div>` : "";
+}
+
 /** Shared contact cell; `secondaryHtml` accepts escaped translation markup from `displayText`. */
 export function contactRow(opts: { names: string[]; titleHtml: string; secondary: string; secondaryHtml?: string; action: string; data?: Data; current?: boolean; kind: "person" | "relationship"; count?: string }): string {
   return `<button type="button" class="row contact-row ${opts.kind}-row"${actionAttrs(opts.action, opts.data)} data-${opts.kind === "person" ? "person" : "relationship"}-row${opts.current ? ' aria-current="true"' : ""}><span class="contact-row__avs">${opts.names.map((name) => avatar(name)).join("")}</span><span class="contact-row__body"><span class="row__title">${opts.titleHtml}</span><span class="row__sub">${opts.secondaryHtml ?? escapeHtml(opts.secondary)}</span></span><span class="row__end">${opts.count ? `<span class="row__count">${escapeHtml(opts.count)}</span>` : ""}${icon("chevron")}</span></button>`;
 }
 
-/** `titleHtml` / `subHtml` take caller-built HTML (translated text from `displayText`) in place of `title` / `sub`. */
+/** `titleHtml` / `subHtml` take caller-built HTML (translated text from `displayText`) in place of `title` / `sub`; `lead` is a number or symbol in its own column. */
 export function row(opts: {
-  slug?: string; slugEnd?: string; title: string; titleHtml?: string; sub?: string; subHtml?: string; end?: string; current?: boolean; action?: string; data?: Data;
+  lead?: string; slug?: string; slugEnd?: string; title: string; titleHtml?: string; sub?: string; subHtml?: string; end?: string; current?: boolean; action?: string; data?: Data; className?: string;
 }): string {
   const tag = opts.action ? "button" : "div";
   const type = opts.action ? ' type="button"' : "";
@@ -211,22 +262,7 @@ export function row(opts: {
   const subContent = opts.subHtml ?? (opts.sub ? escapeHtml(opts.sub) : "");
   const sub = subContent ? `<div class="row__sub">${subContent}</div>` : "";
   const end = opts.end ? `<div class="row__end">${opts.end}</div>` : "";
-  return `<${tag}${type} class="row"${current}${actionAttrs(opts.action, opts.data)}>${slug}<div class="row__title">${opts.titleHtml ?? escapeHtml(opts.title)}</div>${end}${sub}</${tag}>`;
-}
-
-/** `slugHtml`, `titleHtml` and `subtitle.html` take caller-built HTML (translated text from `displayText`). */
-export function frame(opts: {
-  slug: string; slugHtml?: string; tag?: string; date?: string; title: string; titleHtml?: string; subtitle?: { text?: string; html?: string; speaker: string };
-  record?: string; expanded?: boolean; mark?: boolean; action?: string; data?: Data;
-}): string {
-  const interactive = Boolean(opts.action || opts.record);
-  const tag = interactive ? "button" : "div";
-  const type = interactive ? ' type="button"' : "";
-  const expanded = opts.record ? ` aria-expanded="${Boolean(opts.expanded)}"` : "";
-  const slug = `<div class="frame__slug"><b title="${escapeHtml(opts.slug)}">${opts.slugHtml ?? escapeHtml(opts.slug)}</b>${opts.tag ? `<span class="tag">${escapeHtml(opts.tag)}</span>` : ""}${opts.date ? `<span>${escapeHtml(opts.date)}</span>` : ""}</div>`;
-  const subtitle = opts.subtitle ? `<p class="subtitle"><span>${opts.subtitle.html ?? escapeHtml(opts.subtitle.text)}</span><small>${escapeHtml(opts.subtitle.speaker)}</small></p>` : "";
-  const record = opts.record ? `<div class="frame__rec">${opts.record}</div>` : "";
-  return `<${tag}${type} class="frame${opts.mark ? " is-mark" : ""}"${expanded}${actionAttrs(opts.action, opts.data)}>${slug}<div class="frame__title">${opts.titleHtml ?? escapeHtml(opts.title)}</div>${subtitle}${record}</${tag}>`;
+  return `<${tag}${type} class="row${opts.lead ? " row--lead" : ""}${opts.className ? ` ${opts.className}` : ""}"${current}${actionAttrs(opts.action, opts.data)}>${opts.lead ? `<span class="row__lead">${opts.lead}</span>` : ""}${slug}<div class="row__title">${opts.titleHtml ?? escapeHtml(opts.title)}</div>${end}${sub}</${tag}>`;
 }
 
 export function errorDetails(report: string | undefined): string {
@@ -259,6 +295,97 @@ export function field(opts: { id: string; label: string; control: string; hint?:
   return `<div class="field"><label for="${escapeHtml(opts.id)}">${escapeHtml(opts.label)}</label>${opts.control}${hint}${error}</div>`;
 }
 
+const readerWho = (who: string[], between: "→" | "·" = "·"): string => who.length
+  ? `<p class="reader__who">${who.map((name) => `<span>${avatar(name, "sm")}<span class="name notranslate" translate="no">${escapeHtml(name)}</span></span>`).join(`<i>${between}</i>`)}</p>` : "";
+
+/**
+ * An edit or add screen, top to bottom: `editScreen` (back, title, who it is about, the form),
+ * `formCard` (fields as rows of one card, its hint as a footer), `formBar` (취소 and 저장, nothing else).
+ * A form never sits inside another list, and a delete is a `formDelete` row above the bar.
+ */
+export function editScreen(opts: { back: { label: string; action: string }; title: string; titleData?: string; who?: string[]; between?: "→" | "·"; metaHtml?: string; form: string; className?: string }): string {
+  const who = (opts.who ?? []).filter(Boolean);
+  return `<article class="reader is-editing${opts.className ? ` ${opts.className}` : ""}"><div class="reader__bar"><button type="button" class="back hit" data-action="${opts.back.action}">${icon("back")}<span>${escapeHtml(opts.back.label)}</span></button></div>`
+    + `<h2 class="reader__title"${opts.titleData ?? ""}>${escapeHtml(opts.title)}</h2>`
+    + readerWho(who, opts.between)
+    + (opts.metaHtml ?? "") + opts.form + "</article>";
+}
+
+export function formCard(rows: string[], opts: { title?: string; foot?: string; attrs?: string; className?: string } = {}): string {
+  const body = rows.filter(Boolean).join("");
+  if (!body) return "";
+  return `<section class="fcard"${opts.attrs ?? ""}>${opts.title ? `<h3 class="sec">${escapeHtml(opts.title)}</h3>` : ""}<div class="cells form-rows${opts.className ? ` ${opts.className}` : ""}"${opts.title ? ` role="group" aria-label="${escapeHtml(opts.title)}"` : ""}>${body}</div>${opts.foot ? `<p class="fcard__foot">${escapeHtml(opts.foot)}</p>` : ""}</section>`;
+}
+
+/** One choice of a few, on one line: the label leads and the segments follow. */
+export function segField(label: string, name: string, options: ReadonlyArray<readonly [string, string]>, selected: string): string {
+  return `<div class="field field--seg"><span class="label">${escapeHtml(label)}</span><div class="seg" role="radiogroup" aria-label="${escapeHtml(label)}">${options.map(([value, text]) => `<label><input type="radio" name="${name}" value="${escapeHtml(value)}"${selected === value ? " checked" : ""}><span>${escapeHtml(text)}</span></label>`).join("")}</div></div>`;
+}
+
+export function formDelete(label: string, action: string, data?: Data): string {
+  return formCard([`<button type="button" class="form-delete"${actionAttrs(action, data)}>${escapeHtml(label)}</button>`]);
+}
+
+export function formBar(opts: { cancel: string; save?: string; action?: string; formId?: string; data?: Data; disabled?: boolean }): string {
+  const data = { ...(opts.formId ? { formId: opts.formId } : {}), ...opts.data };
+  return `<div class="form__bar">${btn("취소", { kind: "quiet", action: opts.cancel, disabled: opts.disabled })}${btn(opts.save ?? "저장", { kind: "primary", action: opts.action ?? "submit-form", data, disabled: opts.disabled })}</div>`;
+}
+
+/**
+ * The one bar that acts on chosen rows: how many on the left, the verbs on the right, a hint above only when it helps.
+ * It floats over the end of the list (or of the page), above the phone's tab bar.
+ */
+export function selectionBar(opts: { title: string; hint?: string; verbs: string; progress?: number; errors?: string[] }): string {
+  return `<div class="selbar">${opts.hint ? `<p class="selbar__hint">${escapeHtml(opts.hint)}</p>` : ""}<b class="selbar__n" role="status">${escapeHtml(opts.title)}</b><div class="selbar__acts">${opts.verbs}</div>${opts.progress === undefined ? "" : `<div class="selbar__prog"><span style="width:${opts.progress}%"></span></div>`}${opts.errors?.length ? `<ul class="selbar__errors" role="alert">${opts.errors.map((error) => `<li>${escapeHtml(error)}</li>`).join("")}</ul>` : ""}</div>`;
+}
+
+/**
+ * A screen that asks one question: the title is the question, one line says why, a card shows what is compared.
+ * More than two answers are `choiceRows`; two answers are the buttons themselves.
+ */
+export function askScreen(opts: { bar: string; title: string; who?: string[]; between?: "→" | "·"; lead?: string; body: string; verbs: string }): string {
+  return `<article class="reader">${opts.bar}<h2 class="reader__title">${escapeHtml(opts.title)}</h2>${readerWho((opts.who ?? []).filter(Boolean), opts.between)}`
+    + `${opts.lead ? `<p class="reader__lead">${escapeHtml(opts.lead)}</p>` : ""}<div class="form">${opts.body}${opts.verbs ? `<div class="form__bar">${opts.verbs}</div>` : ""}</div></article>`;
+}
+
+/** One record inside a card: a small name over what was written. */
+export function recordRow(label: string, html: string, action = ""): string {
+  return `<div class="recrow${action ? " recrow--act" : ""}"><small>${escapeHtml(label)}</small><p>${html}</p>${action}</div>`;
+}
+
+/** A short name and its value on one line. */
+export function pairRow(label: string, valueHtml: string): string {
+  return `<div class="pairrow"><span>${escapeHtml(label)}</span><b>${valueHtml}</b></div>`;
+}
+
+/** Answers to pick from. Nothing is picked until the user picks; the button that needs it carries `needsChoice`. */
+export function choiceRows(label: string, options: Array<{ value: string; label?: string; hint?: string; html?: string }>, picked: string, opts: { foot?: string } = {}): string {
+  return formCard(options.map((option) => `<label class="check check--pick"><input type="radio" name="answer" value="${escapeHtml(option.value)}" data-action="choose-answer"${option.value === picked ? " checked" : ""}><span>${option.html ?? `${escapeHtml(option.label)}${option.hint ? `<small>${escapeHtml(option.hint)}</small>` : ""}`}</span></label>`),
+    { foot: opts.foot, attrs: ` role="radiogroup" aria-label="${escapeHtml(label)}"` });
+}
+
+/**
+ * The one frame every dialog uses: a sheet from the bottom on a phone, a centred panel on a wide screen.
+ * The title asks the question, the confirming button names its verb. Goes inside `<dialog class="dialog film">`.
+ */
+/** `titleHtml` takes translated text from `displayText` in place of `title`. */
+export function sheetHtml(opts: { id: string; title: string; titleHtml?: string; body: string; foot?: string; closeAttrs?: string }): string {
+  return `<div class="dialog__grip" aria-hidden="true"></div><header class="dialog__bar"><h2 id="${opts.id}">${opts.titleHtml ?? escapeHtml(opts.title)}</h2><button type="button" class="dialog__close" aria-label="닫기" title="닫기"${opts.closeAttrs ?? ' value="cancel"'}>${icon("close")}</button></header><div class="dialog__body">${opts.body}</div>${opts.foot ? `<footer class="dialog__foot">${opts.foot}</footer>` : ""}`;
+}
+
+/**
+ * One line in a sheet's card: a picture or symbol, what it is, its value at the end, and a chevron when it opens something.
+ * The `Html` slots take caller-built HTML; `attrs` carries the action.
+ */
+export function sheetRow(opts: { title: string; sub?: string; icon?: string; leadHtml?: string; end?: string; endHtml?: string; opens?: boolean; tone?: "accent" | "danger"; tag?: "button" | "label" | "div"; attrs?: string }): string {
+  const tag = opts.tag ?? "button";
+  return `<${tag}${tag === "button" ? ' type="button"' : ""} class="dlgitem dlgitem--row${opts.tone ? ` is-${opts.tone}` : ""}"${opts.attrs ? ` ${opts.attrs}` : ""}>${opts.leadHtml ?? ""}${opts.icon ? icon(opts.icon) : ""}<span class="dlgitem__body">${escapeHtml(opts.title)}${opts.sub ? `<small>${escapeHtml(opts.sub)}</small>` : ""}</span>${opts.end ? `<span class="dlgitem__end">${escapeHtml(opts.end)}</span>` : ""}${opts.endHtml ?? ""}${opts.opens ? `<span class="dlgitem__go" aria-hidden="true">${icon("chevron")}</span>` : ""}</${tag}>`;
+}
+
+/** A symbol over a word, for a handful of verbs or kinds that sit side by side. */
+export const sheetTile = (iconName: string, label: string, attrs: string): string =>
+  `<button type="button" class="dlgtile" ${attrs}>${icon(iconName)}<span>${escapeHtml(label)}</span></button>`;
+
 export type AccessEditorKind = "memory" | "detail" | "dialogue" | "promise" | "physical_milestone";
 // Only second-hand knowing is named; seeing or living it is the default reading of a name.
 const ACCESS_BASIS_LABELS: Record<string, string> = { told: "전해 들음", heard: "간접 전언·소문", inferred: "추측" };
@@ -271,7 +398,7 @@ const ACCESS_BASIS_OPTIONS: Record<import("@rcm/shared").ItemAccessBasis, string
 };
 export function accessHolderRow(name = "", basis = "witnessed", index = 0): string {
   const id = `access-holder-${index}`;
-  return `<div class="access-holder-row">${field({ id, label: "인물", control: `<input id="${id}" class="input notranslate" translate="no" name="holder" value="${escapeHtml(name)}" placeholder="인물 이름">` })}${field({ id: `${id}-basis`, label: "알게 된 경로", control: `<select id="${id}-basis" class="select" name="basis">${Object.entries(ACCESS_BASIS_OPTIONS).map(([value, label]) => `<option value="${value}"${value === basis ? " selected" : ""}>${label}</option>`).join("")}</select>` })}${btn("제외", { kind: "quiet", action: "remove-access-holder" })}</div>`;
+  return `<div class="form__row access-holder-row">${field({ id, label: "인물", control: `<input id="${id}" class="input notranslate" translate="no" name="holder" value="${escapeHtml(name)}" placeholder="인물 이름">` })}${field({ id: `${id}-basis`, label: "알게 된 경로", control: `<select id="${id}-basis" class="select" name="basis">${Object.entries(ACCESS_BASIS_OPTIONS).map(([value, label]) => `<option value="${value}"${value === basis ? " selected" : ""}>${label}</option>`).join("")}</select>` })}${iconBtn("close", "제외", { action: "remove-access-holder" })}</div>`;
 }
 
 /** Uses the same active grants as retrieval, for both details and dialogue. */
@@ -279,18 +406,24 @@ export function accessLine(labelHtml: string, action = "", heading = "아는 인
   return `<div class="detail-know"><span class="detail-know__k" role="img" aria-label="${heading}">${icon("eye")}</span><span class="detail-know__v notranslate" translate="no">${labelHtml}</span>${action}</div>`;
 }
 
+/** Who knows an item, as display markup. Names carry their basis only when it is second-hand. */
+export function accessLabel(detail: any): string {
+  const holders: Array<{ name: string; basis?: string }> = Array.isArray(detail?.access?.holders) ? detail.access.holders : [];
+  const names = holders.map((item) => `${escapeHtml(item.name)}${ACCESS_BASIS_LABELS[item.basis ?? ""] ? `<span class="detail-know__how">(${ACCESS_BASIS_LABELS[item.basis ?? ""]})</span>` : ""}`).join(" · ");
+  return detail?.access?.everyone === true ? "모두" : names || (detail?.access?.narratorOnly ? "작가만" : "확인 필요");
+}
+
+/** What the names of an access record mean: a single-card scene lists who was there. */
+export const accessHeading = (detail: any, kind: AccessEditorKind): string => kind === "memory" && detail.cardShape === 1 ? "장면에 있던 인물" : "아는 인물";
+
 export function detailAccessLine(memoryId: string, detail: any, editing: boolean, kind: AccessEditorKind = "detail", participants: string[] = [], canHideDialogue = false): string {
   const holders: Array<{ name: string; basis?: string }> = Array.isArray(detail?.access?.holders) ? detail.access.holders : [];
   if (editing) {
     const speakers = [...new Set([...participants, String(detail.speaker ?? "")].map(name => name.trim()).filter(Boolean))];
     const speaker = kind === "dialogue" ? field({ id: "dialogue-speaker", label: "말한 사람", control: `<select id="dialogue-speaker" class="select notranslate" translate="no" name="speaker" required>${speakers.map(name => `<option value="${escapeHtml(name)}"${name === String(detail.speaker ?? "").trim() ? " selected" : ""}>${escapeHtml(name)}</option>`).join("")}</select>` }) : "";
-    const hideDialogueBtn = kind === "dialogue" && canHideDialogue
-      ? btn("대사 빼기", { kind: "danger", action: "hide-dialogue", data: { memoryId, dialogueId: String(detail.id) } })
-      : "";
-    return `<form id="detail-access-form" class="form detail-know-form" data-memory-id="${escapeHtml(memoryId)}" data-detail-id="${escapeHtml(String(detail.id))}" data-item-kind="${kind}">${speaker}<div class="access-holder-list">${holders.map((item, index) => accessHolderRow(item.name, item.basis, index)).join("")}</div>${btn("인물 추가", { kind: "quiet", action: "add-access-holder", icon: "plus" })}<p class="sub">인물이 없으면 작가만 아는 기록이에요. 직접 들은 대사는 ‘직접 목격·청취’, 대사로 전달받은 별개의 사건은 ‘직접 전달받음’을 골라 주세요.</p>${everyoneCheck("detailAccessEveryone", detail?.access?.everyone === true, "모두 아는 기억")}<div class="form__bar">${hideDialogueBtn}${btn("취소", { kind: "quiet", action: "cancel-detail-access" })}${btn("저장", { kind: "primary", action: "submit-form", data: { formId: "detail-access-form" } })}</div></form>`;
+    const people = formCard([`<div class="access-holder-list">${holders.map((item, index) => accessHolderRow(item.name, item.basis, index)).join("")}</div>`,
+      `<button type="button" class="form-add" data-action="add-access-holder">인물 추가</button>`], { foot: "인물이 없으면 작가만 아는 기록이에요. 직접 들은 대사는 ‘직접 목격·청취’, 대사로 전달받은 별개의 사건은 ‘직접 전달받음’을 골라 주세요." });
+    return `<form id="detail-access-form" class="form detail-know-form" data-memory-id="${escapeHtml(memoryId)}" data-detail-id="${escapeHtml(String(detail.id))}" data-item-kind="${kind}">${formCard([speaker])}${people}${formCard([everyoneCheck("detailAccessEveryone", detail?.access?.everyone === true, "모두 아는 기억")])}${kind === "dialogue" && canHideDialogue ? formDelete("대사 빼기", "hide-dialogue", { memoryId, dialogueId: String(detail.id) }) : ""}${formBar({ cancel: "cancel-detail-access", formId: "detail-access-form" })}</form>`;
   }
-  const names = holders.map((item) => `${escapeHtml(item.name)}${ACCESS_BASIS_LABELS[item.basis ?? ""] ? `<span class="detail-know__how">(${ACCESS_BASIS_LABELS[item.basis ?? ""]})</span>` : ""}`).join(" · ");
-  const label = detail?.access?.everyone === true ? "모두" : names || (detail?.access?.narratorOnly ? "작가만" : "확인 필요");
-  const heading = kind === "memory" && detail.cardShape === 1 ? "장면에 있던 인물" : "아는 인물";
-  return accessLine(label, iconBtn("edit", "아는 인물 수정", { action: "edit-detail-access", data: { itemKind: kind, memoryId, detailId: String(detail.id) }, expanded: false }), heading);
+  return accessLine(accessLabel(detail), iconBtn("edit", "아는 인물 수정", { action: "edit-detail-access", data: { itemKind: kind, memoryId, detailId: String(detail.id) }, expanded: false }), accessHeading(detail, kind));
 }

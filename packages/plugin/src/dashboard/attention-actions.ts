@@ -4,8 +4,8 @@ import type { DashboardData } from "../dashboard.js";
 import { reconciliationTarget } from "@rcm/shared";
 export { reconciliationTarget } from "@rcm/shared";
 
-export type AttentionFilter = "all" | "duplicate" | "conflict" | "audit" | "small";
-export type AttentionViewState = { selectedId: string; query: string; filter: AttentionFilter; mobileDetail: boolean };
+/** `answer` and `editingId` belong to one record, so another record never inherits them. */
+export type AttentionViewState = { selectedId: string; query: string; mobileDetail: boolean; startGroup?: "line"; answer?: { id: string; value: string }; editingId?: string };
 type AttentionData = Pick<DashboardData, "reconciliationReviews" | "extractionAudits">;
 
 /** Hydrate only the record whose reader is open; list candidates stay compact. */
@@ -21,39 +21,35 @@ export async function loadAttentionDetail(client: Pick<ServerClient, 'request'>,
   } catch (error) { item.detailError = String(error); }
   finally { item.detailLoading = false; }
 }
-type AttentionMutationAction = "resolve-reconciliation" | "resolve-small-review" | "resolve-small-review-bulk" | "retry-extraction-audit" | "resolve-conflict" | "delete-conflict";
+type AttentionMutationAction = "resolve-reconciliation" | "resolve-small-review" | "resolve-small-review-bulk" | "retry-extraction-audit" | "resolve-conflict";
 type ReconciliationResolution = "merge" | "distinct" | "update" | "discard";
 type MutationResult = { kind: "reconciliation"; reviewId: string; resolution: ReconciliationResolution }
   | { kind: "small" | "audit" | "conflict" };
-type ConfirmConflictDelete = (message: string, options: { confirm: string; danger: boolean }) => Promise<boolean>;
 
-const isAttentionFilter = (value: string | undefined): value is AttentionFilter =>
-  ["all", "duplicate", "conflict", "audit", "small"].includes(value ?? "");
-
-export const createAttentionView = (): AttentionViewState => ({ selectedId: "", query: "", filter: "all", mobileDetail: false });
+export const createAttentionView = (): AttentionViewState => ({ selectedId: "", query: "", mobileDetail: false });
 
 export function isAttentionMutationAction(action: string | undefined): action is AttentionMutationAction {
-  return ["resolve-reconciliation", "resolve-small-review", "resolve-small-review-bulk", "retry-extraction-audit", "resolve-conflict", "delete-conflict"].includes(action ?? "");
+  return ["resolve-reconciliation", "resolve-small-review", "resolve-small-review-bulk", "retry-extraction-audit", "resolve-conflict"].includes(action ?? "");
 }
 
 export interface AttentionController {
-  applyTabFilter(filter: string | undefined): void;
+  /** Entering the tab starts a fresh list; `line` puts the reader on 대사와 이름 first. */
+  open(group?: string): void;
   applySearch(): void;
   handleViewAction(action: string | undefined, target: HTMLElement): boolean;
   mutate(action: AttentionMutationAction, target: HTMLElement, chat: string, data: AttentionData,
-    showSmallReviewSaved: (message: string) => void, confirmDelete: ConfirmConflictDelete): Promise<MutationResult | undefined>;
+    showSmallReviewSaved: (message: string) => void): Promise<MutationResult | undefined>;
 }
 
 /** The caller keeps the shared refresh, dirty-form and error boundaries. */
 export function createAttentionController(view: AttentionViewState, root: HTMLElement,
   render: () => void, client: Pick<ServerClient, "request">, syncSources: (chatId: string) => Promise<void>): AttentionController {
+  /** A two-way button names its answer; 저장 sends the picked row. */
+  const answerOf = (target: HTMLElement, kind: "duplicate" | "conflict"): string | undefined => target.dataset.resolution
+    ?? (view.answer?.id === `${kind}:${target.dataset.id}` ? view.answer?.value : undefined);
   return {
-    applyTabFilter(filter) {
-      if (!isAttentionFilter(filter)) return;
-      view.filter = filter;
-      view.selectedId = "";
-      view.query = "";
-      view.mobileDetail = false;
+    open(group) {
+      Object.assign(view, { selectedId: "", query: "", mobileDetail: false, startGroup: group === "line" ? group : undefined, answer: undefined, editingId: undefined });
     },
     applySearch() {
       const query = view.query.trim().toLocaleLowerCase();
@@ -63,36 +59,45 @@ export function createAttentionController(view: AttentionViewState, root: HTMLEl
         row.hidden = !match;
         if (match) visible += 1;
       });
+      root.querySelectorAll<HTMLElement>("[data-attention-group]").forEach((group) => { group.hidden = !group.querySelector("[data-attention-row]:not([hidden])"); });
       const empty = root.querySelector<HTMLElement>("[data-attention-search-empty]");
       if (empty) empty.hidden = !query || visible > 0;
     },
     handleViewAction(action, target) {
-      if (action === 'choose-small-review-source') {
+      if (action === "choose-answer") {
+        // The answer is kept here, not redrawn: the picked radio stays put and only the button wakes up.
         const input = target as HTMLInputElement;
         input.checked = true;
-        const save = root.querySelector<HTMLButtonElement>('[data-source-selection="true"]');
+        view.answer = { id: root.querySelector<HTMLElement>("[data-attention-detail]")?.dataset.attentionDetail ?? view.selectedId, value: input.value };
+        const save = root.querySelector<HTMLButtonElement>('[data-needs-choice="true"]');
         if (save) save.disabled = false;
         return true;
       }
-      if (action === "attention-filter") {
-        const next = target.dataset.filter;
-        if (!isAttentionFilter(next)) return true;
-        view.filter = next;
-        view.selectedId = "";
+      if (action === "edit-review") {
+        view.editingId = target.dataset.id;
+      } else if (action === "attention-later") {
+        const rows = [...root.querySelectorAll<HTMLElement>("[data-attention-row]")].filter((row) => !row.hidden);
+        const at = rows.findIndex((row) => row.getAttribute("aria-current") === "true");
+        view.selectedId = rows[at + 1]?.dataset.id ?? rows[0]?.dataset.id ?? "";
         view.mobileDetail = false;
+        view.editingId = undefined;
       } else if (action === "select-attention") {
         view.selectedId = target.dataset.id ?? "";
+        view.editingId = undefined;
         view.mobileDetail = Boolean(view.selectedId);
       } else if (action === "attention-back") {
         view.mobileDetail = false;
+        view.editingId = undefined;
       } else return false;
       render();
+      if (action === "edit-review") root.querySelector<HTMLElement>(".reconciliation-edit :is(input, textarea)")?.focus({ preventScroll: true });
       return true;
     },
-    async mutate(action, target, chat, data, showSmallReviewSaved, confirmDelete) {
+    async mutate(action, target, chat, data, showSmallReviewSaved) {
       if (action === "resolve-reconciliation") {
         const reviewId = target.dataset.id ?? "";
-        const resolution = target.dataset.resolution as ReconciliationResolution;
+        const resolution = answerOf(target, "duplicate") as ReconciliationResolution | undefined;
+        if (!resolution) return;
         const review = data.reconciliationReviews.find((item) => item.id === reviewId);
         if (!review) return;
         const targetId = resolution === "merge" || resolution === "update" ? reconciliationTarget(review)?.id : undefined;
@@ -114,10 +119,9 @@ export function createAttentionController(view: AttentionViewState, root: HTMLEl
           ? data.extractionAudits.flatMap(audit => (audit.smallReviews ?? []).filter((item: any) => item.status === "pending" && (target.dataset.resolution !== "keep_as_written" || (item.kind === "dialogue" || item.kind === "passage") && item.canKeepAsWritten) && visibleIds.has(`small:${audit.id}:${item.id}`)).map((item: any) => ({auditId: audit.id, candidateId: item.id})))
           : [{auditId: target.dataset.auditId, candidateId: target.dataset.id}];
         if (!items.length) return;
-        if (target.dataset.sourceSelection === 'true') {
-          const selected = root.querySelector<HTMLInputElement>('input[name="small-review-source"]:checked');
-          if (!selected) return;
-          Object.assign(items[0]!, {sourceChoiceId: selected.value});
+        if (target.dataset.needsChoice === "true") {
+          if (view.answer?.id !== `small:${items[0]!.auditId}:${items[0]!.candidateId}`) return;
+          Object.assign(items[0]!, { sourceChoiceId: view.answer.value });
         }
         if (target.dataset.resolution === 'retry') await syncSources(decodeURIComponent(chat));
         const response = await client.request<{items: Array<{message: string; status?: string; reason?:string}>; counts?:{kept:number;pending:number;missingSource:number;skipped:number;stale:number}}>(`/v1/chats/${chat}/small-reviews/resolve`, {method: "POST", body: JSON.stringify({items, action: target.dataset.resolution})});
@@ -146,12 +150,9 @@ export function createAttentionController(view: AttentionViewState, root: HTMLEl
         await client.request(`/v1/chats/${chat}/extraction-audits/${encodeURIComponent(auditId)}/retry`, { method: "POST" });
         return { kind: "audit" };
       }
-      if (action === "resolve-conflict") {
-        await client.request(`/v1/chats/${chat}/conflicts/${encodeURIComponent(target.dataset.id ?? "")}`, { method: "PATCH", body: JSON.stringify({ resolution: target.dataset.resolution }) });
-      } else {
-        if (!await confirmDelete("확인 완료한 충돌 기록을 삭제할까요?", { confirm: "충돌 기록 삭제", danger: true })) return;
-        await client.request(`/v1/chats/${chat}/conflicts/${encodeURIComponent(target.dataset.id ?? "")}`, { method: "DELETE" });
-      }
+      const resolution = answerOf(target, "conflict");
+      if (!resolution) return;
+      await client.request(`/v1/chats/${chat}/conflicts/${encodeURIComponent(target.dataset.id ?? "")}`, { method: "PATCH", body: JSON.stringify({ resolution }) });
       return { kind: "conflict" };
     },
   };

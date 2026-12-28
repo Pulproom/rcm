@@ -1,11 +1,11 @@
-import { mailIconUrl } from "./mail-icon.js";
+import { mailIconUrl, plainMailIconUrl } from "./mail-icon.js";
 
 export const LETTER_PAPER_CSS = `
 .letter-paper {
   --paper:#fcf7ee; --ink:#49382d; --red:#c8423b; --green:#3f6b4d; --hand:"Kyobo25","Nanum Pen Script","Gowun Batang",serif;
   --lh:28px; --gutter:24px; color:var(--ink);
   position:relative; flex:none; box-sizing:border-box; width:min(100%,540px); margin:auto; overflow-wrap:anywhere;
-  padding:45px var(--gutter) 30px; background:var(--paper); border-radius:12px;
+  --letter-top:45px; padding:var(--letter-top) var(--gutter) 30px; background:var(--paper); border-radius:12px;
   box-shadow:0 0 0 1px #6e503414,0 1px 2px #281c1224,0 22px 48px -16px #281c126b;
 }
 .letter-paper::before {
@@ -20,21 +20,39 @@ export const LETTER_PAPER_CSS = `
 .letter-paper p {
   margin:0; padding:0 2px; font:400 16px/var(--lh) var(--hand); user-select:text; -webkit-user-select:text;
   white-space:pre-wrap; word-break:keep-all; overflow-wrap:anywhere;
-  background:linear-gradient(transparent calc(var(--lh) - 1px),#b08c6838 0) 0 0 / 100% var(--lh);
+  background:linear-gradient(transparent calc(var(--lh) - 1px),var(--letter-rule,#b08c6838) 0) 0 0 / 100% var(--lh);
 }
 .letter-sprig { display:block; width:112px; height:auto; margin:20px auto 8px; }
-@media (min-width:600px) { .letter-paper { --gutter:44px; padding-top:56px; } }
+.letter-new-year {
+  --ink:#f4efe5; --green:#e6cfaa; --letter-rule:#cbd6ec28;
+  --letter-top:51px;
+  background:
+    url("data:image/svg+xml,%3Csvg viewBox='0 0 120 120' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.71' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect filter='url(%23n)' opacity='.063' width='120' height='120'/%3E%3C/svg%3E") 0 0 / 120px,
+    linear-gradient(#14233c,#192944 115px);
+  background-blend-mode:screen;
+  print-color-adjust:exact; -webkit-print-color-adjust:exact;
+}
+.letter-new-year::before {
+  inset:25px 9px auto; height:1px;
+  background:linear-gradient(to right,#ddc49c46 calc(50% - 39px),transparent calc(50% - 39px) calc(50% + 39px),#ddc49c46 calc(50% + 39px));
+}
+.letter-new-year::after { inset:25px 9px 9px; border:1px solid #ddc49c36; border-top:0; border-radius:0 0 6px 6px; }
+.letter-firework { position:absolute; top:0; left:50%; translate:-50% 0; width:78px; height:54px; pointer-events:none; }
+.letter-new-year .letter-to { color:#ebce9e; }
+.letter-greeting { display:block; margin:15px auto 7px; width:176px; max-width:100%; }
+@media (min-width:600px) { .letter-paper { --gutter:44px; --letter-top:56px; } }
 `;
 
 export const MAIL_CSS = `
 .lock .lock-post { position:absolute; z-index:2; right:10px; top:18px; width:54px; aspect-ratio:1; }
-.lock-post::before, .postbox-empty::before { content:""; display:block; width:100%; aspect-ratio:1; background:center / contain no-repeat url("${mailIconUrl}"); }
+body:has(> .christmas-snow:not([hidden])) { --mail-icon:url("${mailIconUrl}"); }
+.lock-post::before, .postbox-empty::before { content:""; display:block; width:100%; aspect-ratio:1; background:center / contain no-repeat var(--mail-icon,url("${plainMailIconUrl}")); }
 .lock-post::before { filter:drop-shadow(0 2px 2px #260c1733); }
 @container lock-home (max-width: 520px) {
   .lock .lock__date { margin-inline:50px; font-size:clamp(45px,16vw,80px); }
   .lock .lock__date--free { font-size:26px; }
 }
-@container lock-home (min-width: 900px) { .lock .lock-post { top:22px; right:32px; width:68px; } }
+@container lock-home (min-width: 900px) { .lock .lock-post { top:30px; right:6px; width:68px; } }
 dialog.postbox { margin:auto 0 0 auto; width:min(100%,440px); max-width:100%; height:min(86dvh,820px); max-height:100dvh; padding:0; border:0; border-radius:24px 24px 0 0; background:var(--house); color:var(--ink); font:var(--t-body)/1.5 var(--sans); box-shadow:var(--shadow); overflow:hidden; }
 .postbox[open] { display:grid; grid-template-rows:auto minmax(0,1fr) auto; }
 .postbox::backdrop { background:var(--scrim); }
@@ -43,6 +61,10 @@ dialog.postbox { margin:auto 0 0 auto; width:min(100%,440px); max-width:100%; he
 .postbox header { display:grid; grid-template-columns:56px 1fr 56px; align-items:center; text-align:center; min-height:56px; border-bottom:1px solid var(--rule); }
 .postbox header svg { width:20px; margin:auto; }
 .postbox-scroll { padding:16px; overflow:auto; overscroll-behavior:contain; overflow-wrap:anywhere; }
+.postbox .seg { display:flex; margin-bottom:8px; }
+.postbox .seg button { flex:1; padding-inline:4px; min-height:40px; }
+.postbox section .postbox-row { width:100%; }
+.postbox section .postbox-row + .postbox-row { border-top:1px solid var(--rule); }
 .postbox-empty { display:grid; justify-items:center; text-align:center; gap:12px; padding:64px 0; }
 .postbox-empty::before { width:82px; }
 .postbox section { padding:12px 16px; border-radius:18px; background:var(--screen); margin-bottom:16px; }
@@ -82,16 +104,19 @@ dialog.postbox.postbox-reading {
 dialog.postbox-reading[open] { display:flex; flex-direction:column; }
 dialog.postbox-reading::backdrop { background:rgba(28,20,14,.30); backdrop-filter:blur(5px); }
 ${LETTER_PAPER_CSS}
-.postbox .letter-tool {
-  position:absolute; top:15px; right:8px; width:44px; height:44px;
-  display:grid; place-items:center; font:400 22px/1 system-ui,sans-serif; color:#786659;
+.letter-tools {
+  position:absolute; top:var(--letter-top); right:calc(var(--gutter) - 14px);
+  display:flex; align-items:center; height:calc(19px * 1.4);
 }
-.postbox .letter-download { right:52px; }
-.postbox .letter-download svg { width:19px; height:19px; }
-.postbox .letter-to { margin-right:72px; }
+.postbox .letter-tool { display:grid; place-items:center; width:44px; height:44px; color:#786659; }
+.letter-tool svg { display:block; width:20px; height:20px; }
+.letter-download svg { translate:0 1px; }
+.postbox .letter-to { margin-right:80px; }
 .letter-actions { display:grid; gap:8px; margin-top:20px; text-align:center; }
 .letter-actions .postbox-primary { margin:0; }
 .letter-actions [role=alert], .postbox .letter-tool:hover { color:#a12a28; }
+.letter-new-year .letter-tool { color:#c8d2e3; }
+.letter-new-year .letter-tool:hover, .letter-new-year .letter-actions [role=alert] { color:#ffe3a9; }
 .letter-paper button:focus-visible { outline:2px solid var(--green); outline-offset:-5px; }
 @media (min-width:600px) {
   dialog.postbox.postbox-reading { padding-block:48px; }

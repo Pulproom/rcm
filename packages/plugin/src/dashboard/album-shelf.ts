@@ -34,7 +34,7 @@ export function renderAlbumShelf(summaries: AlbumSummary[], options: AlbumShelfO
       { label: "새 기억으로 업데이트", action: "update-album", icon: "refresh", data: { albumId: album.id } },
       { label: "복제", action: "duplicate-album", icon: "copy", data: { albumId: album.id } },
       { label: "HTML 파일로 저장", action: "export-album-html", icon: "download", data: { albumId: album.id } },
-      { label: "앨범 지우기", action: "delete-album", icon: "delete", danger: true, data: { albumId: album.id } },
+      { label: "앨범 삭제", action: "delete-album", icon: "delete", danger: true, data: { albumId: album.id } },
     ] }).replace('<summary ', `<summary data-action="album-menu" data-album-id="${esc(album.id)}" `);
     return `<article class="album-card" data-album-id="${esc(album.id)}"><button type="button" class="album-shelf-thumb" data-action="open-album" data-album-id="${esc(album.id)}" aria-label="${esc(album.title)} 열기">${renderAlbumMiniCover(album, options.photoUrl)}${(album.newMemoryCount ?? 0) > 0 ? `<span class="album-shelf-tag"><i aria-hidden="true"></i>새 기억 ${album.newMemoryCount}</span>` : ""}</button><div class="album-shelf-meta"><button type="button" class="album-shelf-title" data-action="open-album" data-album-id="${esc(album.id)}" title="${esc(album.title)}">${esc(album.title)}</button>${actions}<small>${names}</small><small>${album.periodLabel ? `<span>${esc(album.periodLabel)}</span> ` : ""}<span>${album.periodLabel ? "· " : ""}장면 ${album.sceneCount ?? 0}</span></small></div></article>`;
   }).join("");

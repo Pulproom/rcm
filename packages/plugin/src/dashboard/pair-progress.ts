@@ -1,7 +1,14 @@
 import type { PairProgress, PairProgressItem, PairProgressUnavailableReason } from "@rcm/shared";
-import { btn, escapeHtml, fold, icon, menu } from "./film/ui.js";
+import { nameHtml } from "./film/names.js";
+import { avatar, btn, escapeHtml, field, fold, formCard, icon, menu, segField } from "./film/ui.js";
 import { sceneNumbers } from "./scenes.js";
-import { avatarColorStyle } from "./person-colors.js";
+
+/** What each default item asks of one person, said about the other. Custom items keep the owner's own wording. */
+const ITEM_FOR: Record<string, (name: string) => string> = {
+  knows_residence: name => `${name}네 집 위치 알기`,
+  visited_home: name => `${name}네 집에 가 보기`,
+  met_family_friends: name => `${name}네 가족·친구 만나기`,
+};
 
 export function renderProgress(pair: PairProgress | undefined, memories: any[], reason?: PairProgressUnavailableReason, personLabel = (name: string) => name): string {
   if (!pair) {
@@ -15,51 +22,47 @@ export function renderProgress(pair: PairProgress | undefined, memories: any[], 
   }
   const items = pair.items.filter(item => !item.hidden);
   const hidden = pair.items.filter(item => item.hidden);
-  const pending = items.filter(item => item.cells.some(cell => cell.state !== "done"));
-  const done = items.filter(item => item.cells.every(cell => cell.state === "done"));
   const cells = items.flatMap(item => item.cells);
   const count = cells.filter(cell => cell.state === "not_yet").length;
   const hasUnknown = pair.items.some(item => item.cells.some(cell => cell.state === "unknown"));
   const data = { persona: pair.persona, character: pair.character };
   const numbers = sceneNumbers(memories);
-  const row = (item: PairProgressItem) => {
-    // Show the shared unknown state once when neither side has been confirmed.
-    const allUnknown = item.cells.every(cell => cell.state === "unknown");
-    const sourceCells = item.cells.filter(cell => cell.state !== "not_yet");
-    const sourceText = (cell: PairProgressItem["cells"][number]) => {
-      if (cell.state === "unknown") return "확인 전";
-      if (cell.source === "user") return "직접 체크";
-      if (cell.source === "setup") return "처음 설정";
-      const memory = memories.find(candidate => candidate.id === cell.memoryId);
-      return memory
-        ? `<button type="button" class="prog__source" data-action="open-timeline-memory" data-memory-id="${escapeHtml(memory.id)}">S#${numbers.get(String(memory.id)) ?? "?"} 「${escapeHtml(memory.title)}」</button>`
-        : "장면 기록";
-    };
-    const sameSource = item.mode === "each" && sourceCells.length === 2 && sourceCells.every(cell =>
-      cell.state === sourceCells[0]!.state && cell.source === sourceCells[0]!.source && cell.memoryId === sourceCells[0]!.memoryId);
-    const sources = allUnknown ? ["확인 전"] : sameSource ? [`둘 다 ${sourceText(sourceCells[0]!)}`]
-      : sourceCells.map(cell => `${item.mode === "each" ? `${escapeHtml(cell.side)}의 · ` : ""}${sourceText(cell)}`);
-    const tick = (side: string) => {
-      const cell = item.cells.find(candidate => candidate.side === side)!;
-      const on = cell.state === "done";
-      const label = side === "mutual" ? `${personLabel(pair.persona)}와 ${personLabel(pair.character)} 서로` : `${personLabel(side)}의`;
-      return `<button type="button" class="prog__tick${cell.state === "unknown" ? " is-unknown" : ""}" aria-pressed="${on}" aria-label="${escapeHtml(label)} ${escapeHtml(item.label)} · ${on ? "아직으로 되돌리기" : "했음으로 바꾸기"}" data-action="progress-cell" data-persona="${escapeHtml(pair.persona)}" data-character="${escapeHtml(pair.character)}" data-item-id="${escapeHtml(item.id)}" data-side="${escapeHtml(side)}" data-state="${on ? "not_yet" : "done"}"><span>${on ? icon("check") : ""}</span></button>`;
-    };
-    const subtitle = sources.length ? sources.join("<br>") : item.custom ? "직접 추가" : "기본 항목";
-    const ticks = item.mode === "mutual" ? `<span class="prog__both">${tick("mutual")}</span>` : tick(pair.persona) + tick(pair.character);
-    const rowMenu = menu({ label: `${item.label} 메뉴`, items: [{
-      label: item.custom ? "삭제" : "숨기기", icon: item.custom ? "delete" : "eye",
+  const mixed = count > 0 && hasUnknown;
+  /** One thing one person does toward the other, or both do together. A cell is stored under whose home, family or side it is: `owner`. */
+  const row = (item: PairProgressItem, doer: string | null, owner: string) => {
+    const cell = item.cells.find(candidate => candidate.side === owner);
+    if (!cell) return "";
+    const on = cell.state === "done";
+    const template = item.custom ? undefined : ITEM_FOR[item.id];
+    const label = doer !== null && template ? template(personLabel(owner)) : item.label;
+    const memory = on && cell.source === "scene" ? memories.find(candidate => candidate.id === cell.memoryId) : undefined;
+    const source = memory ? `<button type="button" class="prog__source hit" data-action="open-timeline-memory" data-memory-id="${escapeHtml(memory.id)}" aria-label="S#${numbers.get(String(memory.id)) ?? "?"} 장면 열기">S#${numbers.get(String(memory.id)) ?? "?"}</button>`
+      : on && cell.source === "setup" ? '<span class="prog__note">처음 설정</span>'
+      : mixed && cell.state === "unknown" ? '<span class="prog__note">확인 전</span>' : "";
+    const who = doer === null ? "서로" : `${personLabel(doer)} → ${personLabel(owner)}`;
+    const tick = `<button type="button" class="prog__tick${cell.state === "unknown" ? " is-unknown" : ""}" aria-pressed="${on}" aria-label="${escapeHtml(who)} · ${escapeHtml(label)} · ${on ? "아직으로 되돌리기" : "했음으로 바꾸기"}" data-action="progress-cell" data-persona="${escapeHtml(pair.persona)}" data-character="${escapeHtml(pair.character)}" data-item-id="${escapeHtml(item.id)}" data-side="${escapeHtml(owner)}" data-state="${on ? "not_yet" : "done"}"><span>${on ? icon("check") : ""}</span></button>`;
+    // The item is one record for both directions, so removing it says so.
+    const both = item.mode === "each" ? "둘 다 " : "";
+    const rowMenu = menu({ label: item.label, items: [{
+      label: `${both}${item.custom ? "삭제" : "숨기기"}`, icon: item.custom ? "delete" : "eye",
       action: item.custom ? "progress-remove" : "progress-hide", data: { ...data, itemId: item.id }, danger: item.custom,
-    }] });
-    return `<div class="prog__row"><span class="prog__tx"><span class="prog__t">${escapeHtml(item.label)}</span><span class="prog__s">${subtitle}</span></span>${ticks}${rowMenu}</div>`;
+    }], face: { className: "prog__t", html: escapeHtml(label) } });
+    return `<div class="prog__row${on ? " is-done" : ""}">${tick}${rowMenu}${source}</div>`;
   };
-  const form = `<details class="prog__add" data-preserve-open="progress-add"><summary class="btn btn--quiet hit">${icon("add")}추가</summary><form id="pair-progress-form" class="form" data-persona="${escapeHtml(pair.persona)}" data-character="${escapeHtml(pair.character)}"><label class="field"><span>진도 이름</span><input class="input" name="label" maxlength="120" required placeholder="예: 처음 손잡기"></label><p class="hint prog__hint">이름 그대로 메인 모델에게 전해지고, 보조 모델이 장면을 보고 체크해요.</p><fieldset class="anniversary-kind"><legend class="label">방식</legend><div class="seg"><label><input type="radio" name="mode" value="each" checked><span>각자</span></label><label><input type="radio" name="mode" value="mutual"><span>서로</span></label></div></fieldset><div class="form__bar">${btn("추가", { kind: "primary", action: "submit-form", data: { formId: "pair-progress-form" } })}</div></form></details>`;
+  const group = (head: string, rows: string[]) => rows.length ? `<div class="prog__group"><div class="pov__head"><h3>${head}</h3></div>${rows.join("")}</div>` : "";
+  const direction = (doer: string, owner: string) => group(`${avatar(personLabel(doer), "sm")}${nameHtml(personLabel(doer))}<span class="pov__to">→ ${escapeHtml(personLabel(owner))}</span>`,
+    items.filter(item => item.mode === "each").map(item => row(item, doer, owner)));
+  const groups = direction(pair.persona, pair.character) + direction(pair.character, pair.persona)
+    + group(`<span class="prog__two">${avatar(personLabel(pair.persona), "sm")}${avatar(personLabel(pair.character), "sm")}</span><span class="name">서로</span>`, items.filter(item => item.mode === "mutual").map(item => row(item, null, "mutual")));
+  const ring = '<i></i>';
+  const form = `<details class="prog__add" data-preserve-open="progress-add"><summary class="btn btn--quiet hit">추가</summary><form id="pair-progress-form" class="form" data-persona="${escapeHtml(pair.persona)}" data-character="${escapeHtml(pair.character)}">${formCard([
+    field({ id: "progress-label", label: "진도 이름", control: '<input id="progress-label" class="input" name="label" maxlength="120" required placeholder="예: 처음 손잡기">' }),
+    segField("방식", "mode", [["each", "각자"], ["mutual", "서로"]], "each"),
+    `<div class="prog__ways" aria-hidden="true"><span data-way="each">${ring}${escapeHtml(personLabel(pair.persona))} → ${escapeHtml(personLabel(pair.character))}</span><span data-way="each">${ring}${escapeHtml(personLabel(pair.character))} → ${escapeHtml(personLabel(pair.persona))}</span><span data-way="mutual">${ring}서로 한 번</span></div>`,
+  ])}<div class="form__bar">${btn("추가", { kind: "primary", action: "submit-form", data: { formId: "pair-progress-form" } })}</div></form></details>`;
   const restore = hidden.length ? fold("숨긴 항목", hidden.map(item => `<div class="prog__restore"><span>${escapeHtml(item.label)}</span>${btn("복원", { kind: "quiet", action: "progress-restore", data: { ...data, itemId: item.id } })}</div>`).join(""), { count: hidden.length }) : "";
-  const column = (name: string) => `<span class="prog__person" title="${escapeHtml(name)}"><i style="${avatarColorStyle(name)}" aria-hidden="true"></i><span>${escapeHtml(name)}</span></span>`;
-  const columns = items.length ? `<div class="prog__cols"><span></span>${column(personLabel(pair.persona))}${column(personLabel(pair.character))}<span></span></div>` : "";
-  const completed = done.length ? `<details class="prog__fold" open data-preserve-open="progress-done"><summary>모두 했음 <span class="n">${done.length}</span></summary>${done.map(row).join("")}</details>` : "";
   const confirm = hasUnknown ? `<div class="prog__actions">${btn("나머지는 아직", { kind: "quiet", action: "progress-remaining_not_yet", data })}</div>` : "";
-  const card = `<div class="prog__card">${items.length ? `${columns}${pending.map(row).join("")}${completed}` : '<p class="sub">표시할 항목이 없어요.</p>'}${confirm}</div>`;
+  const card = `<div class="prog__card">${items.length ? `${groups}` : '<p class="sub">표시할 항목이 없어요.</p>'}${confirm}</div>`;
   const body = `<div class="sec-head"><h2 class="sec">두 사람의 진도 <span class="n">${!count && hasUnknown ? "확인 전" : `아직 ${count}`}</span></h2>${form}</div>${card}${restore}`;
-  return `<section class="psec prog">${items.length > 0 && !pending.length ? fold("두 사람의 진도 · 모두 했음", body, { role: "section" }) : body}</section>`;
+  return `<section class="psec prog">${items.length > 0 && cells.every(cell => cell.state === "done") ? fold("두 사람의 진도 · 모두 했음", body, { role: "section" }) : body}</section>`;
 }

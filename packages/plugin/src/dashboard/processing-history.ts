@@ -1,5 +1,5 @@
 import { readSourceTransport, operationLabel, settingsFailureMessage, type ProcessingCall, type ProcessingHistory, type ProcessingJob, type ProcessingModel, type ProcessingTotals, type ProcessingUnit } from '@rcm/shared';
-import { btn, empty, escapeHtml as esc, fold, icon, loading } from './film/ui.js';
+import { btn, empty, escapeHtml as esc, filters, fold, icon, loading } from './film/ui.js';
 import { sourceRecoverySummary } from '@rcm/shared';
 import type { ServerClient } from '../api-client.js';
 import { modelResponseFailureDetail } from '../support-diagnostics.js';
@@ -63,7 +63,7 @@ function callTable(job:ProcessingJob,view:ProcessingView,models:ProcessingModel[
   const paging=page || job.moreCalls ? `<div class="ph-paging">${page?.offset?btn('이전 호출',{kind:'quiet',action:'processing-calls',data:{chatId,jobId:job.id,offset:String(Math.max(0,page.offset-40))}}):''}${(page?page.nextOffset!==null:job.moreCalls)?btn('다음 호출',{kind:'quiet',action:'processing-calls',data:{chatId,jobId:job.id,offset:String(page?.nextOffset ?? 40)}}):''}</div>`:'';
   const recovery=sourceRecoverySummary(job.technical.sourceRecoveryMetadata as any);
   const withheld=Array.isArray(job.technical.withheldRecognitions)?job.technical.withheldRecognitions as Array<{holder?:string;what?:string}>:[];
-  const withheldNote=withheld.length?`<section class="ph-withheld"><h4>보류한 인물 인지 ${withheld.length}건</h4><ul>${withheld.map(item=>`<li><b>${esc(item.holder || '인물')}</b> ${esc(item.what || '인식 기록')}</li>`).join('')}</ul><p>연결된 기억에 이 인물이 사실을 알게 된 장면이 없어 보류했어요.</p>${job.technical.withheldReviewable?btn('상태에서 확인',{kind:'quiet',action:'processing-review',data:{chatId,attentionFilter:'small'}}):''}</section>`:'';
+  const withheldNote=withheld.length?`<section class="ph-withheld"><h4>보류한 인물 인지 ${withheld.length}건</h4><ul>${withheld.map(item=>`<li><b>${esc(item.holder || '인물')}</b> ${esc(item.what || '인식 기록')}</li>`).join('')}</ul><p>연결된 기억에 이 인물이 사실을 알게 된 장면이 없어 보류했어요.</p>${job.technical.withheldReviewable?btn('확인 필요에서 보기',{kind:'quiet',action:'processing-review',data:{chatId,attentionGroup:'line'}}):''}</section>`:'';
   return `${omitTable?'':table('호출','시간',rows,job.totals)}${paging}${job.notes.map(n=>`<p class="ph-note">${esc(n)}</p>`).join('')}${recovery?`<p class="ph-note">${esc(recovery)}</p>`:''}${withheldNote}`;
 }
 
@@ -156,7 +156,7 @@ function allRows(units:ProcessingUnit[],view:ProcessingView):string {
 
 export function renderProcessingHistory(view:ProcessingView):string {
   const history=view.history;
-  const segment=`<div class="ph-scope" role="group" aria-label="처리 범위">${(['chat','all'] as const).map(scope=>`<button type="button" data-action="processing-scope" data-scope="${scope}" aria-pressed="${view.scope===scope}">${scope==='chat'?'이 채팅':'모든 채팅'}</button>`).join('')}</div>`;
+  const segment=filters((['chat','all'] as const).map(scope=>({label:scope==='chat'?'이 채팅':'모든 채팅',pressed:view.scope===scope,action:'processing-scope',data:{scope}})),'처리 범위','ph-scope');
   if(!history) return `${segment}${view.error?`<div class="ph-error" role="alert">${esc(view.error)}${btn('다시 시도',{kind:'quiet',action:'processing-refresh'})}</div>`:loading()}`;
   const totals=`<div class="ph-totals" aria-label="오늘 합계"><div><span>오늘 호출</span><b>${stripNumber(history.today.calls)}</b></div><div><span>입력 토큰</span><b${(history.today.input??0)>=1_000_000?' class="ph-total-wide"':''}>${stripNumber(history.today.input)}</b></div><div><span>출력 토큰</span><b${(history.today.output??0)>=1_000_000?' class="ph-total-wide"':''}>${stripNumber(history.today.output)}</b></div>${view.scope==='all'?`<p>오늘 처리가 있었던 채팅 ${stripNumber(history.today.chats)}개</p>`:''}${missingNote(history.today.missingTokens)}</div>`;
   const days=new Map<string,ProcessingUnit[]>();

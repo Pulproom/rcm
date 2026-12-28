@@ -7,6 +7,14 @@ import { syncManualCognition } from "./social-knowledge.js";
 import type { RcmDatabase } from "./db.js";
 import { pruneDetailAccessEdits } from "./item-access.js";
 
+/** These tables have no chat foreign key. Clear only the chats being removed, in the deletion transaction. */
+export function deleteChatCaches(db: RcmDatabase, chatIds: readonly string[]): void {
+  const ids = chatIds.map(() => "?").join(",");
+  for (const table of ["memory_fts", "memory_detail_fts", "translation_cache"]) {
+    db.prepare(`DELETE FROM ${table} WHERE chat_id IN (SELECT id FROM chats WHERE id IN (${ids}))`).run(...chatIds);
+  }
+}
+
 /**
  * Delete every chat-scoped derived record while preserving the source message
  * ledger, chat configuration and lineage row. Reset, reprocess and explicit

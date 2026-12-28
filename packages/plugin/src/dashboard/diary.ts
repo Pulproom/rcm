@@ -1,12 +1,9 @@
-import { normalizeName, memoryIdOf, memoryStoryTime, arrayMatchesPair, itemMatchesPair, memoryMatchesPair, mergePromiseHistory } from "./pair-records.js";
-import { landmarkLabel } from "@rcm/shared";
-export { buildAnniversaries, anniversaryDayOffset, earliestFirstMetStoryTime, daysSinceFirstMet, landmarkLabel, LANDMARK_LABELS, type Anniversary } from "@rcm/shared";
-import {
-  compareParsedStoryTimes,
-  parseStoryTime,
-} from "@rcm/shared";
 import type { DashboardData } from "../dashboard.js";
-import { isRecognitionMemory } from "@rcm/shared";
+import {
+  arrayMatchesPair, compareParsedStoryTimes, isRecognitionMemory, itemMatchesPair, landmarkLabel,
+  memoryIdOf, memoryMatchesPair, memoryStoryTime, mergePromiseHistory, normalizeName, parseStoryTime,
+} from "@rcm/shared";
+export { buildAnniversaries, anniversaryDayOffset, earliestFirstMetStoryTime, daysSinceFirstMet, landmarkLabel, LANDMARK_LABELS, type Anniversary } from "@rcm/shared";
 import { intimacyLabelTranslationKey, milestoneLabel, type PairSummary } from "./pairs.js";
 
 export type DiaryEntry = {

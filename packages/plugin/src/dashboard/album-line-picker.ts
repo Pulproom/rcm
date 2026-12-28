@@ -1,6 +1,7 @@
 import { AlbumItemSchema, albumCoverQuote, albumDay, albumLine, type AlbumDocument, type AlbumItem, type AlbumMaterials } from "@rcm/shared";
 import { insertBlock } from "../album/edit.js";
-import { escapeHtml as esc, icon } from "./film/ui.js";
+import { albumSheet, sheetHeading } from "./album-sheet.js";
+import { cells, escapeHtml as esc, seg, sheetRow } from "./film/ui.js";
 
 export function albumMaterialLines(materials?: AlbumMaterials): { item: AlbumItem; scene: string; date: string }[] {
   if (!materials) return [];
@@ -38,20 +39,29 @@ export function createAlbumLinePicker(root: HTMLElement, hooks: {
   };
   const paint = (focus = false) => {
     const m = mount(); if (!m || !active) return;
-    const top = m.querySelector(".alp-list")?.scrollTop ?? 0;
+    const top = m.querySelector(".dialog__body")?.scrollTop ?? 0;
     const focused = document.activeElement?.matches(".alp-search"), selection = (document.activeElement as HTMLInputElement)?.selectionStart;
     const doc = hooks.document(), names = new Set([doc.people.me.name.trim(), doc.people.partner.name.trim()]);
     const rows = sourceRows().filter(r => (cover || all || names.has(r.item.fields.speaker?.trim() ?? "")) && `${albumLine(r.item)} ${r.scene}`.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
-    let group = "";
-    const tabs = `<div class="seg alp-cover-tabs" role="group" aria-label="표지 대사 입력">${button("pick", "고르기", `aria-pressed="${coverTab === "pick"}"`)}${button("write", "직접 쓰기", `aria-pressed="${coverTab === "write"}"`)}</div>`;
-    const free = `<div class="alp-free"><label><span>문장</span><textarea class="alp-free-text" maxlength="20000" placeholder="표지에 남길 문장을 써 주세요">${esc(writtenText)}</textarea></label><small class="alp-char-count">${[...writtenText].length}자</small><div><p>누가 한 말인가요?</p><div class="alp-speakers">${[doc.people.me.name, doc.people.partner.name].map(name => button("speaker", esc(name), `data-speaker="${esc(name)}" aria-pressed="${!customSpeaker && writtenSpeaker === name}"`)).join("")}${button("speaker-custom", "직접 쓰기", `aria-pressed="${customSpeaker}"`)}${button("speaker-empty", "비우기", `aria-pressed="${!writtenSpeaker && !customSpeaker}"`)}</div>${customSpeaker ? `<input class="alp-free-speaker" aria-label="말한 사람" placeholder="이름" maxlength="20000" value="${esc(writtenSpeaker)}">` : ""}</div></div>`;
-
-    m.innerHTML = `<div class="alp-scrim" data-line-action="close"></div><section class="alp-pop" role="dialog" aria-modal="true" aria-label="${cover ? "표지 대사" : "대사 고르기"}"><header><h4>${cover ? "표지 대사" : "대사 고르기"} <span>${""}</span></h4>${button("close", icon("close"), 'aria-label="닫기"')}</header>${cover ? tabs : `<div class="alp-seg">${button("own", "두 사람", `aria-pressed="${!all}"`)}${button("all", "모든 인물", `aria-pressed="${all}"`)}</div>`}${cover && coverTab === "write" ? free : `<input class="alp-search" placeholder="대사나 장면에서 찾기" aria-label="대사 찾기" value="${esc(search)}"><div class="alp-list">${rows.map(({ item, scene, date }) => {
-      const heading = [albumDay(date), scene].filter(Boolean).join(" · "), label = !cover && heading !== group ? `<p class="alp-group">${esc(heading)}</p>` : ""; group = heading;
-      return `${label}<label class="alp-opt${picked.has(item.id) ? " on" : ""}"><input type="${cover ? "radio" : "checkbox"}" name="album-line-choice" data-line-id="${esc(item.id)}"${picked.has(item.id) ? " checked" : ""}><span><p>${esc(albumLine(item))}</p><small>${esc([item.fields.speaker, cover ? albumDay(date) : ""].filter(Boolean).join(" · "))}</small></span></label>`;
-    }).join("")}${cover ? `<label class="alp-opt alp-none"><input type="radio" name="album-line-choice" data-line-id=""${picked.has("") ? " checked" : ""}><span><p>대사 없이 표지 만들기</p></span></label>` : ""}${!rows.length ? '<p class="alp-empty">고를 대사가 없어요.</p>' : ""}</div>`}<footer><small>${cover ? picked.has("") ? "대사 없음" : "한 줄" : `${picked.size}줄 골랐어요`}</small>${cover ? button("close", "취소") : ""}${button("apply", cover ? "완료" : adding ? "넣기" : "바꾸기", `class="alp-ok"${cover && coverTab === "write" ? !writtenText.trim() ? " disabled" : "" : !picked.size ? " disabled" : ""}`)}</footer></section>`;
+    const modes = (label: string, options: [string, string, boolean][]) => seg(label, options.map(([value, text, pressed]) => ({ value, label: text, pressed, data: { lineAction: value } })));
+    const tabs = cover ? modes("표지 대사 입력", [["pick", "고르기", coverTab === "pick"], ["write", "직접 쓰기", coverTab === "write"]]) : modes("대사 범위", [["own", "두 사람", !all], ["all", "모든 인물", all]]);
+    const speaker = (action: string, text: string, pressed: boolean, extra = "") => button(action, esc(text), `class="filter" aria-pressed="${pressed}" ${extra}`);
+    const free = () => `<textarea class="alp-free-text" aria-label="문장" maxlength="20000" placeholder="표지에 남길 문장을 써 주세요">${esc(writtenText)}</textarea><small class="alp-char-count">${[...writtenText].length}자</small>${sheetHeading("누가 한 말인가요?")}<div class="filters">${[doc.people.me.name, doc.people.partner.name].map(name => speaker("speaker", name, !customSpeaker && writtenSpeaker === name, `data-speaker="${esc(name)}"`)).join("")}${speaker("speaker-custom", "직접 쓰기", customSpeaker)}${speaker("speaker-empty", "비우기", !writtenSpeaker && !customSpeaker)}</div>${customSpeaker ? `<input class="alp-free-speaker" aria-label="말한 사람" placeholder="이름" maxlength="20000" value="${esc(writtenSpeaker)}">` : ""}`;
+    const line = (id: string, text: string, sub = "") => sheetRow({ tag: "label", leadHtml: `<input type="${cover ? "radio" : "checkbox"}" name="album-line-choice" data-line-id="${esc(id)}"${picked.has(id) ? " checked" : ""}>`, title: text, sub });
+    // One card per scene; the cover's choices are a single list whose last line is 대사 없음.
+    const groups: { heading: string; rows: string[] }[] = [];
+    for (const { item, scene, date } of rows) {
+      const heading = cover ? "" : [albumDay(date), scene].filter(Boolean).join(" · ");
+      if (!groups.length || groups.at(-1)!.heading !== heading) groups.push({ heading, rows: [] });
+      groups.at(-1)!.rows.push(line(item.id, albumLine(item), [item.fields.speaker, cover ? albumDay(date) : ""].filter(Boolean).join(" · ")));
+    }
+    const none = cover ? cells([line("", "대사 없이 표지 만들기")]) : "";
+    const list = () => `<input type="search" class="alp-search" placeholder="대사나 장면에서 찾기" aria-label="대사 찾기" value="${esc(search)}">${none}${groups.map(g => (g.heading ? sheetHeading(g.heading) : "") + cells(g.rows)).join("")}${rows.length ? "" : '<p class="dialog__text">고를 대사가 없어요.</p>'}`;
+    const writing = cover && coverTab === "write";
+    m.innerHTML = albumSheet({ title: cover ? "표지 대사" : "대사 고르기", close: 'data-line-action="close"', pop: true, className: "alp-pop", body: `${tabs}${writing ? free() : list()}`,
+      foot: `<span>${cover ? "" : `<b>${picked.size}줄</b> 골랐어요`}</span>${button("apply", cover ? "완료" : adding ? "넣기" : "바꾸기", `class="btn btn--primary"${(writing ? !writtenText.trim() : !picked.size) ? " disabled" : ""}`)}` });
     const base = root.querySelector<HTMLElement>(".ae-base"); if (base) base.inert = true;
-    const list = m.querySelector(".alp-list"); if (list) list.scrollTop = top;
+    const body = m.querySelector(".dialog__body"); if (body) body.scrollTop = top;
     if (focused) { const input = m.querySelector<HTMLInputElement>(".alp-search")!; input.focus({ preventScroll: true }); if (selection != null) input.setSelectionRange(selection, selection); }
     else if (focus) m.querySelector<HTMLElement>("button")?.focus();
     else m.querySelector<HTMLInputElement>(`[data-line-id="${CSS.escape([...picked].at(-1) ?? "")}"]`)?.focus({ preventScroll: true });
@@ -98,40 +108,20 @@ export function createAlbumLinePicker(root: HTMLElement, hooks: {
   root.addEventListener("keydown", e => {
     if (!active) return;
     if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); close(); }
-    if (e.key === "Tab") { const nodes = [...mount()!.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled)')]; if (e.shiftKey && document.activeElement === nodes[0]) { e.preventDefault(); nodes.at(-1)?.focus(); } else if (!e.shiftKey && document.activeElement === nodes.at(-1)) { e.preventDefault(); nodes[0]?.focus(); } }
+    if (e.key === "Tab") { const nodes = [...mount()!.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),textarea')]; if (e.shiftKey && document.activeElement === nodes[0]) { e.preventDefault(); nodes.at(-1)?.focus(); } else if (!e.shiftKey && document.activeElement === nodes.at(-1)) { e.preventDefault(); nodes[0]?.focus(); } }
   }, true);
   return { open: (id: string, add: boolean, trigger?: HTMLElement, coverMode = false, rect?: DOMRect) => { anchor = rect ?? trigger?.getBoundingClientRect(); blockId = id; adding = add; cover = coverMode; all = false; search = ""; picked = new Set(cover ? [hooks.document().coverLineId ?? albumCoverQuote(hooks.document())?.id ?? ""] : add ? [] : hooks.document().blocks.find(b => b.id === id)?.items.map(i => i.id)); previous = trigger ?? document.activeElement as HTMLElement; const currentDoc = hooks.document(); writtenText = currentDoc.coverLineUserWritten && currentDoc.coverLine ? albumLine(currentDoc.coverLine) : ""; writtenSpeaker = currentDoc.coverLineUserWritten ? currentDoc.coverLine?.fields.speaker ?? "" : ""; writtenId = currentDoc.coverLineUserWritten && currentDoc.coverLine ? currentDoc.coverLine.id : `cover-written-${crypto.randomUUID()}`; customSpeaker = Boolean(writtenSpeaker && ![currentDoc.people.me.name, currentDoc.people.partner.name].includes(writtenSpeaker)); coverTab = currentDoc.coverLineUserWritten ? "write" : "pick"; active = true; paint(true); }, close, hydrate: () => paint(), get active() { return active; } };
 }
 
 export const ALBUM_LINE_PICKER_CSS = `
 .ae-line-overlay:not(:empty){position:absolute;inset:0;z-index:65}
-.alp-scrim{position:absolute;inset:0;background:#0002}
-.alp-pop{position:absolute;z-index:20;width:340px;padding:12px;background:var(--ae-pop-bg);color:var(--ae-pop-ink);border:1px solid var(--ae-pop-rule);border-radius:12px;box-shadow:var(--ae-pop-shadow);font:13px/1.5 var(--sans,"Pretendard Variable",sans-serif);text-align:left;max-height:calc(100% - 24px);display:flex;flex-direction:column}
-.alp-pop>header{display:flex;align-items:center}.alp-pop h4{font-size:12px;font-weight:600;color:var(--ae-pop-muted);margin:2px 2px 8px;flex:1;display:flex;justify-content:space-between}.album-edit .alp-pop header button{min-width:30px;min-height:30px;height:30px;padding:0;color:var(--ae-pop-muted)}
-.alp-seg{display:flex;gap:4px;margin-bottom:8px}.album-edit .alp-seg button{height:30px;min-height:30px;padding:0 11px;border-radius:7px;background:var(--ae-pop-hover);color:var(--ae-pop-ink);font-size:12.5px}.album-edit .alp-seg button[aria-pressed=true]{background:var(--ae-pop-selected);color:var(--ae-pop-selected-ink);font-weight:650}
-.alp-search{width:100%;height:34px;flex:none;border-radius:8px;border:1px solid var(--ae-pop-rule);background:var(--ae-pop-input);color:var(--ae-pop-ink);padding:0 10px;font:13px var(--sans,"Pretendard Variable",sans-serif);margin-bottom:6px}
-.alp-list{max-height:270px;overflow:auto;scrollbar-width:thin;margin:0 -4px;padding:0 4px;min-height:0}.alp-group{font-size:11.5px;font-weight:650;color:var(--ae-pop-muted);margin:8px 8px 2px}
-.alp-opt{display:grid;grid-template-columns:16px minmax(0,1fr);gap:10px;padding:8px;border-radius:8px;cursor:pointer}.alp-opt:hover{background:var(--ae-pop-hover)}.alp-opt input{appearance:none;margin:3px 0 0;width:16px;height:16px;border-radius:5px;border:1.5px solid var(--ae-pop-muted);padding:0;background:transparent;display:grid;place-items:center}.alp-opt input:checked{background:var(--ae-pop-accent);border-color:var(--ae-pop-accent)}.alp-opt input:checked::after{content:"";width:8px;height:4px;border-left:2px solid var(--ae-pop-accent-ink);border-bottom:2px solid var(--ae-pop-accent-ink);transform:translateY(-1px) rotate(-45deg)}
-.alp-opt input[type=radio]{border-radius:50%}.alp-opt input[type=radio]:checked{border:5px solid var(--ae-pop-accent);background:transparent}.alp-opt input[type=radio]:checked::after{content:none}.alp-none p{font:500 13px/1.5 var(--sans);color:var(--ae-pop-muted)}
-.alp-opt p{font:400 14px/1.5 var(--serif,"MaruBuri",serif);color:var(--ae-pop-ink);margin:0}.alp-opt small{display:block;color:var(--ae-pop-muted);font-size:11.5px;margin-top:1px}.alp-empty{color:var(--ae-pop-muted);padding:12px 8px}
-.alp-pop>footer{display:flex;justify-content:space-between;align-items:center;margin-top:10px;padding-top:10px;border-top:1px solid var(--ae-pop-rule)}.alp-pop>footer small{color:var(--ae-pop-muted)}.album-edit .alp-pop .alp-ok{height:34px;min-height:34px;padding:0 14px;border-radius:8px;background:var(--ae-pop-accent);color:var(--ae-pop-accent-ink);font-weight:650}
-.album-edit .alp-pop button:where(:hover){background:var(--ae-pop-hover)}.album-edit .alp-pop .alp-ok:hover{background:var(--ae-pop-accent)}.album-edit .alp-pop button:focus-visible,.alp-pop input:focus-visible{outline:2px solid var(--ae-pop-accent);outline-offset:2px}
-@container(max-width:767px){.alp-pop{inset:auto 0 0!important;width:auto;max-height:90%;border-radius:16px 16px 0 0;padding:18px}.alp-list{max-height:50dvh}.alp-scrim{background:#0007}}
-
-.album-edit .alp-cover-tabs{align-self:flex-start;margin:0 0 12px;padding:2px;border-radius:9px;background:var(--ae-pop-hover)}
-.album-edit .alp-cover-tabs button{height:28px;min-height:28px;min-width:0;padding:0 12px;border-radius:7px;font-size:13px;font-weight:600;color:var(--ae-pop-muted)}
-.album-edit .alp-cover-tabs button[aria-pressed=true]{background:var(--ae-pop-bg);color:var(--ae-pop-ink);box-shadow:0 1px 3px #0002}
-.alp-free{display:grid;gap:14px;padding:0 6px 8px}
-.alp-free label>span,.alp-free p{display:block;margin:0 0 6px;font-size:12.5px;font-weight:650;color:var(--ae-pop-muted)}
-.alp-free textarea{width:100%;min-height:96px;resize:vertical;border:1px solid var(--ae-pop-rule);border-radius:12px;padding:12px 14px;font:15.5px/1.55 var(--sans);color:var(--ae-pop-ink);background:var(--ae-pop-bg)}
-.alp-free textarea:focus,.alp-free-speaker:focus{outline:2px solid var(--ae-pop-accent);outline-offset:2px}
-.alp-char-count{justify-self:end;font-size:12px;color:var(--ae-pop-muted);margin-top:-8px}
-.alp-speakers{display:flex;flex-wrap:wrap;gap:6px}
-.album-edit .alp-speakers button{height:32px;min-height:32px;min-width:0;padding:0 12px;border-radius:999px;border:1px solid var(--ae-pop-rule);font-size:13px;font-weight:600;color:var(--ae-pop-ink);background:var(--ae-pop-bg)}
-.album-edit .alp-speakers button[aria-pressed=true]{background:var(--ae-pop-selected);color:var(--ae-pop-selected-ink);border-color:var(--ae-pop-selected)}
-.alp-free-speaker{width:100%;margin-top:10px;border:1px solid var(--ae-pop-rule);border-radius:8px;padding:8px 12px;background:var(--ae-pop-input);color:var(--ae-pop-ink);font:15px var(--sans)}
-.alp-pop:has(.alp-cover-tabs){width:min(440px,calc(100% - 24px));padding:16px 18px}
-.alp-pop:has(.alp-cover-tabs) h4{font-size:17px;font-weight:700;color:var(--ae-pop-ink)}
-.alp-pop:has(.alp-cover-tabs)>footer small{margin-right:auto}
-.alp-pop:has(.alp-cover-tabs)>footer{gap:8px}
+.alp-pop .seg{display:flex;width:100%;box-sizing:border-box}
+.alp-pop .seg button{flex:1 1 0}
+.alp-search,.alp-free-text,.alp-free-speaker{box-sizing:border-box;display:block;width:100%;border:0;border-radius:var(--r-card);background:var(--screen);color:var(--ink);font:var(--t-body)/1.5 var(--sans)}
+.alp-search,.alp-free-speaker{height:44px;padding:0 14px}
+.alp-free-text{min-height:112px;padding:12px 14px;resize:vertical}
+:is(.alp-search,.alp-free-text,.alp-free-speaker)::placeholder{color:var(--ink-3)}
+:is(.alp-search,.alp-free-text,.alp-free-speaker):focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+.dialog__body>.alp-char-count{display:block;margin:6px 4px 0;text-align:right;font-size:var(--t-meta);color:var(--ink-3);font-variant-numeric:tabular-nums}
+@media(min-width:761px){.alp-pop{width:400px}}
 `;

@@ -32,6 +32,9 @@ await build({
   format: "iife",
   target: "es2022",
   banner: { js: banner },
+  define: {
+    __RCM_EARLY_NEW_YEAR__: String(Boolean(process.env.RCM_DEV_UPDATE_URL) && process.env.RCM_EARLY_NEW_YEAR === "1"),
+  },
   minify: false,
   sourcemap: true,
 });

@@ -21,7 +21,6 @@ const tabLabels: Record<Tab, string> = {
   relationships: "인물",
   world: "현재",
   reviews: "관리",
-  conflicts: "관리",
   operations: "관리",
   data: "관리",
   settings: "관리",
@@ -101,7 +100,7 @@ const shellTabs: Array<{ tab: Tab; label: string; icon: string }> = [
 const activeShellTab = (tab: Tab): Tab => {
   if (tab === "story") return "timeline";
   if (tab === "relationships") return "initial";
-  if (["conflicts", "operations", "data", "settings"].includes(tab)) return "reviews";
+  if (["operations", "data", "settings"].includes(tab)) return "reviews";
   return tab;
 };
 

@@ -1,7 +1,8 @@
 import { albumDateFormat, albumPhotoItems, albumScenes, unplacedAlbumPhotos, placeAlbumPhotos, type AlbumDocument, type AlbumMaterials } from "@rcm/shared";
 import type { albumClient, AlbumPhoto } from "../album/api.js";
 import { createInlayReader, albumPhotoError, downscaleImage, importInlay, inlayBlob, type InlayHost } from "../album/photos.js";
-import { escapeHtml as esc, icon } from "./film/ui.js";
+import { albumSheet, photoGrid, sheetHeading, uploadTile } from "./album-sheet.js";
+import { cells, escapeHtml as esc, filters, icon, seg } from "./film/ui.js";
 
 type Api = ReturnType<typeof albumClient>;
 export interface PhotoSheetTarget { sceneId?: string; blockId?: string; itemId?: string; cover?: boolean; person?: "me" | "partner"; replaceId?: string; library?: boolean }
@@ -30,17 +31,25 @@ export function createAlbumPhotoSheet(root: HTMLElement, api: Api, host: InlayHo
   const sceneName = (id?: string) => albumScenes(hooks.document()).find(s => s.id === id)?.fields.title ?? "";
   const added = (tile: Tile) => isAlbumSheetPhotoPlaced(hooks.document(), tile, stored);
   const currentTiles = () => tiles.filter(t => !skipped.has(t.key) && (tab === "inlay" ? Boolean(t.inlayId) : !t.inlayId || Boolean(t.photoId)) && (tab !== "inlay" || scope === "all" || (scope === "scene" ? t.sceneId === target.sceneId : t.chapterId === tiles.find(t => t.sceneId === target.sceneId)?.chapterId)));
-  const mark = (t: Tile) => `<span class="ap-check">${selected.has(t.key) ? selected.size ? [...selected].indexOf(t.key) + 1 : "" : ""}</span>`;
+  const mark = (t: Tile) => `<span class="agrid__mark">${selected.has(t.key) ? [...selected].indexOf(t.key) + 1 : ""}</span>`;
   const progress = () => hooks.uploadProgress?.(tiles.filter(t => t.state).map(t => ({ key: t.key, state: t.state!, message: t.message, sceneId: target.sceneId, blockId: target.blockId, cover: target.cover })));
-  const tileHtml = (t: Tile) => t.state ? `<div class="ap-tile ap-upload-${t.state}" role="status">${t.state === "uploading" ? `<span class="ap-spinner">${icon("refresh")}</span><span>올리는 중…</span>` : `<span>${esc(t.message || "사진을 올리지 못했어요.")}</span>${button("retry-upload", "다시 올리기", `data-key="${esc(t.key)}"${busy ? " disabled" : ""}`)}`}</div>` : button("tile", `${thumbs.has(t.key) || t.photoId && hooks.photoSrc(t.photoId) ? `<img src="${esc(thumbs.get(t.key) || hooks.photoSrc(t.photoId!))}" alt="">` : '<span class="ap-placeholder" aria-hidden="true"></span>'}${mark(t)}${added(t) ? '<small class="ap-placed">넣음</small>' : ""}`, `class="ap-tile" data-key="${esc(t.key)}" aria-label="${esc(t.name)}" aria-pressed="${selected.has(t.key)}"`);
-  const picker = (t: Tile) => `<div class="ap-picker">${chapters().map((ch, n) => `<details${n === 0 ? " open" : ""}><summary><i>${String(n + 1).padStart(2, "0")}</i>${esc(ch.fields.title ?? "장")}<small>장면 ${ch.children?.length ?? 1}</small></summary>${(ch.children?.some(s => s.fields.title) ? ch.children : [ch])!.map(s => `<label><input type="radio" name="place-${esc(t.key)}" data-photo-place="${esc(t.key)}" value="${esc(s.id)}"${destinations.get(t.key) === s.id ? " checked" : ""}><small>${esc(albumDateFormat(hooks.document().periodLabel).date(s.fields.date))}</small><span>${esc(s.fields.title ?? "장면")}</span></label>`).join("")}</details>`).join("")}<label><input type="radio" name="place-${esc(t.key)}" data-photo-place="${esc(t.key)}" value=""${!destinations.get(t.key) ? " checked" : ""}>자리 없이 두기</label></div>`;
-  const placement = () => `<ul class="ap-placements">${tiles.filter(t => selected.has(t.key) && !skipped.has(t.key)).map(t => `<li><div class="ap-place-row">${thumbs.get(t.key) || t.photoId && hooks.photoSrc(t.photoId) ? `<img src="${esc(thumbs.get(t.key) || hooks.photoSrc(t.photoId!))}" alt="">` : '<span class="ap-place-placeholder"></span>'}<div><b>${esc(t.name)}</b><small>${t.inlayId && t.sceneId && destinations.get(t.key) === t.sceneId ? "원래 장면으로" : "직접 고른 사진"}</small></div>${button("where", `${destinations.get(t.key) ? icon("check") + esc(sceneName(destinations.get(t.key))) : "장면 고르기"}${icon("chevron")}`, `class="ap-where" data-key="${esc(t.key)}" aria-expanded="${expanded === t.key}"`)}</div>${expanded === t.key ? picker(t) : ""}</li>`).join("")}</ul>`;
+  const tileHtml = (t: Tile) => t.state ? `<div class="agrid__state" role="status">${t.state === "uploading" ? '<i class="agrid__spin" aria-hidden="true"></i><span>올리는 중…</span>' : `<span>${esc(t.message || "사진을 올리지 못했어요.")}</span>${button("retry-upload", "다시 올리기", `data-key="${esc(t.key)}"${busy ? " disabled" : ""}`)}`}</div>` : button("tile", `${thumbs.has(t.key) || t.photoId && hooks.photoSrc(t.photoId) ? `<img src="${esc(thumbs.get(t.key) || hooks.photoSrc(t.photoId!))}" alt="">` : '<span class="ap-placeholder" aria-hidden="true"></span>'}${mark(t)}${added(t) ? '<span class="agrid__tag">넣음</span>' : ""}`, `class="ap-tile" data-key="${esc(t.key)}" aria-label="${esc(t.name)}" aria-pressed="${selected.has(t.key)}"`);
+  const picker = (t: Tile) => `<div class="ap-picker">${chapters().map((ch, n) => `<details${n === 0 ? " open" : ""}><summary><i>${String(n + 1).padStart(2, "0")}</i><span>${esc(ch.fields.title ?? "장")}</span><small>장면 ${ch.children?.length ?? 1}</small></summary>${(ch.children?.some(s => s.fields.title) ? ch.children : [ch])!.map(s => `<label><input type="radio" name="place-${esc(t.key)}" data-photo-place="${esc(t.key)}" value="${esc(s.id)}"${destinations.get(t.key) === s.id ? " checked" : ""}><small>${esc(albumDateFormat(hooks.document().periodLabel).date(s.fields.date))}</small><span>${esc(s.fields.title ?? "장면")}</span></label>`).join("")}</details>`).join("")}<label><input type="radio" name="place-${esc(t.key)}" data-photo-place="${esc(t.key)}" value=""${!destinations.get(t.key) ? " checked" : ""}>자리 없이 두기</label></div>`;
+  const placement = () => cells(tiles.filter(t => selected.has(t.key) && !skipped.has(t.key)).map(t => {
+    const src = thumbs.get(t.key) || t.photoId && hooks.photoSrc(t.photoId), place = destinations.get(t.key);
+    return `<div class="ap-place"><div class="dlgitem dlgitem--row">${src ? `<img src="${esc(src)}" alt="">` : '<span class="ae-noimg"></span>'}<span class="dlgitem__body">${esc(t.name)}<small>${t.inlayId && t.sceneId && place === t.sceneId ? "원래 장면으로" : "직접 고른 사진"}</small></span>${button("where", `<span>${place ? esc(sceneName(place)) : "장면 고르기"}</span>${icon("chevron")}`, `class="ap-where" data-key="${esc(t.key)}" aria-expanded="${expanded === t.key}"`)}</div>${expanded === t.key ? picker(t) : ""}</div>`;
+  }));
   const body = () => {
     if (stage === "place") return placement();
-    if (tab === "upload") return `<div class="ap-drop">${icon("album")}<p>사진을 여기에 놓거나 골라 주세요</p>${button("upload", "사진 고르기", busy ? "disabled" : "")}<input type="file" accept="image/*" multiple hidden></div><div class="ap-grid">${tiles.filter(t => t.key.startsWith("upload:")).map(tileHtml).join("")}</div>`;
-    const list = currentTiles(), groups = new Map<string, Tile[]>();
-    for (const tile of list) { const id = tab === "inlay" ? tile.sourceId || tile.sceneId || "" : ""; groups.set(id, [...groups.get(id) ?? [], tile]); }
-    return `${tab === "inlay" ? `<div class="ap-scope" role="group" aria-label="인레이 범위">${[["scene", "이 장면"], ["chapter", "이 챕터"], ["all", "전체"]].map(([id, text]) => button("scope", text!, `data-value="${id}" aria-pressed="${scope === id}"${id !== "all" && !target.sceneId ? " disabled" : ""}`)).join("")}</div>` : ""}${[...groups].map(([_id, items]) => `<section class="ap-group">${tab === "inlay" ? `<h3>${esc(items[0]!.date ?? "")} ${esc(items[0]!.sourceName ?? "")}<small>${items.length}장</small></h3>` : ""}<div class="ap-grid">${items.map(tileHtml).join("")}</div></section>`).join("") || '<p class="ap-empty">사진이 없어요.</p>'}`;
+    const chat = tiles.filter(t => t.inlayId).length, own = tiles.filter(t => t.photoId && !t.key.startsWith("upload:")).length;
+    const tabs = seg("사진 출처", [["inlay", `채팅 사진${chat ? ` ${chat}` : ""}`], ["album", `앨범 사진${own ? ` ${own}` : ""}`]].map(([value, label]) => ({ value: value!, label: label!, pressed: tab === value, data: { photoAction: "tab" } })));
+    const scopes = tab === "inlay" && target.sceneId ? filters([["scene", "이 장면"], ["chapter", "이 챕터"], ["all", "전체"]].map(([value, label]) => ({ label: label!, pressed: scope === value, action: "", data: { photoAction: "scope", value: value! } })), "사진 범위") : "";
+    // What was just added stays next to the tile that added it, in either tab.
+    const first = [uploadTile(`data-photo-action="upload"${busy ? " disabled" : ""}`), ...tiles.filter(t => t.key.startsWith("upload:")).map(tileHtml)];
+    const groups = new Map<string, Tile[]>();
+    for (const tile of currentTiles()) if (!tile.key.startsWith("upload:")) { const id = tab === "inlay" ? tile.sourceId || tile.sceneId || "" : ""; groups.set(id, [...groups.get(id) ?? [], tile]); }
+    const grids = [...groups.values()].map((items, n) => (tab === "inlay" ? sheetHeading([items[0]!.date, items[0]!.sourceName].filter(Boolean).join(" "), `<small>${items.length}장</small>`) : "") + photoGrid([...(n ? [] : first), ...items.map(tileHtml)], "ap-grid"));
+    return `<div class="ap-tabs">${tabs}${scopes}</div>${error ? `<p class="asheet__note asheet__note--error" role="status">${esc(error)}</p>` : ""}${grids.join("") || photoGrid(first, "ap-grid")}<input type="file" accept="image/*" multiple hidden>`;
   };
   const close = (force = false) => {
     if (busy && !force) return;
@@ -69,24 +78,25 @@ export function createAlbumPhotoSheet(root: HTMLElement, api: Api, host: InlayHo
       }
       const node = hostNode()?.querySelector<HTMLElement>(`[data-key="${CSS.escape(tile.key)}"].ap-tile`);
       if (node && thumbs.has(tile.key)) { const img = document.createElement("img"); img.src = thumbs.get(tile.key)!; img.alt = ""; node.querySelector(".ap-placeholder")?.replaceWith(img); }
-    } catch { if (generation === epoch) { error = "일부 사진을 불러오지 못했어요. 다시 열어 주세요."; const status = hostNode()?.querySelector('[role="status"]'); if (status) status.textContent = error; } }
+    } catch { if (generation === epoch) { const first = !error; error = "일부 사진을 불러오지 못했어요. 다시 열어 주세요."; if (first && !busy) paint(); } }
     finally { loading.delete(tile.key); }
   };
   const paint = (focus = false) => {
     const mount = hostNode(); if (!active || !mount) return;
-    const top = mount.querySelector(".ap-body")?.scrollTop ?? 0;
+    const top = mount.querySelector(".dialog__body")?.scrollTop ?? 0;
     const focused = document.activeElement as HTMLInputElement | null, focusKey = focused?.dataset.key, placeKey = focused?.dataset.photoPlace, placeValue = focused?.value;
     const focusAction = focused?.dataset.photoAction, focusValue = focused?.dataset.value;
     const direct = Boolean(target.sceneId || target.cover || target.blockId || target.person);
-    mount.innerHTML = `<div class="ap-scrim" data-photo-action="close"></div><section class="ap-dialog" role="dialog" aria-modal="true" aria-label="${stage === "place" ? "어디에 넣을까요?" : "사진 넣기"}" aria-busy="${busy}"><header><h2>${stage === "place" ? "어디에 넣을까요?" : "사진 넣기"}<small>${esc(sceneName(target.sceneId))}</small></h2>${button("close", icon("close"), 'aria-label="닫기"')}</header>${stage === "pick" ? `<div class="ap-tabs" role="tablist" aria-label="사진 출처">${[["inlay", "인레이"], ["album", "이 앨범"], ["upload", "새로 올리기"]].map(([key, label]) => button("tab", `${label}${key === "inlay" ? `<small>${tiles.filter(t => t.inlayId).length}</small>` : ""}`, `role="tab" data-value="${key}" aria-selected="${tab === key}"`)).join("")}</div>` : ""}<div class="ap-body">${body()}</div><p class="ap-error" role="status">${esc(error)}</p><footer><span>${stage === "place" ? '사진은 「사진」 패널에서도 고를 수 있어요' : `<b>${selected.size}장</b> 골랐어요`}</span>${stage === "place" ? button("back", "이전") : ""}${button("insert", busy ? "넣는 중…" : stage === "pick" && !direct ? "다음" : "넣기", `class="ap-primary"${busy || !selected.size ? " disabled" : ""}`)}</footer></section>`;
+    mount.innerHTML = albumSheet({ title: stage === "place" ? "어디에 넣을까요?" : "사진 넣기", body: body(), close: 'data-photo-action="close"', className: "asheet--wide ap-dialog", busy,
+      foot: `<span>${stage === "place" ? "" : `<b>${selected.size}장</b> 골랐어요`}</span>${stage === "place" ? button("back", "이전", 'class="btn btn--quiet"') : ""}${button("insert", busy ? "넣는 중…" : stage === "pick" && !direct ? "다음" : "넣기", `class="btn btn--primary"${busy || !selected.size ? " disabled" : ""}`)}` });
     const base = root.querySelector<HTMLElement>(".ae-base"); if (base) base.inert = true;
-    const scroll = mount.querySelector(".ap-body")!; scroll.scrollTop = top;
+    const scroll = mount.querySelector(".dialog__body")!; scroll.scrollTop = top;
     observer?.disconnect();
     observer = new IntersectionObserver(entries => entries.forEach(entry => {
       if (!entry.isIntersecting) return; observer?.unobserve(entry.target);
       const tile = tiles.find(t => t.key === (entry.target as HTMLElement).dataset.key); if (tile) void load(tile, epoch);
     }), { root: scroll, rootMargin: "120px" });
-    mount.querySelectorAll(".ap-tile").forEach(node => observer!.observe(node));
+    mount.querySelectorAll(".ap-tile[data-key]").forEach(node => observer!.observe(node));
     if (focus) mount.querySelector<HTMLElement>("button")?.focus();
     else if (placeKey) mount.querySelector<HTMLElement>(`[data-photo-place="${CSS.escape(placeKey)}"][value="${CSS.escape(placeValue ?? "")}"]`)?.focus({ preventScroll: true });
     else if (focusKey) mount.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusKey)}"]`)?.focus({ preventScroll: true });
@@ -208,13 +218,13 @@ export function createAlbumPhotoSheet(root: HTMLElement, api: Api, host: InlayHo
     if (n.type === "file" && n.files) void upload(n.files);
     if (n.dataset.photoPlace) { destinations.set(n.dataset.photoPlace, n.value); touched.add(n.dataset.photoPlace); paint(); }
   });
-  root.addEventListener("dragover", e => { if (active && (e.target as HTMLElement).closest(".ap-drop")) e.preventDefault(); });
-  root.addEventListener("drop", e => { if (active && (e.target as HTMLElement).closest(".ap-drop")) { e.preventDefault(); if (e.dataTransfer?.files) void upload(e.dataTransfer.files); } });
+  root.addEventListener("dragover", e => { if (active && (e.target as HTMLElement).closest(".ap-dialog")) e.preventDefault(); });
+  root.addEventListener("drop", e => { if (active && (e.target as HTMLElement).closest(".ap-dialog")) { e.preventDefault(); if (stage === "pick" && e.dataTransfer?.files.length) void upload(e.dataTransfer.files); } });
   root.addEventListener("keydown", e => {
     if (!active) return;
     if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); close(); }
     if (e.key === "Tab") {
-      const nodes = [...hostNode()?.querySelectorAll<HTMLElement>('button:not(:disabled),input,summary') ?? []].filter(n => n.getClientRects().length);
+      const nodes = [...hostNode()?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not([hidden]),summary') ?? []].filter(n => n.getClientRects().length);
       if (e.shiftKey && document.activeElement === nodes[0]) { e.preventDefault(); nodes.at(-1)?.focus(); }
       else if (!e.shiftKey && document.activeElement === nodes.at(-1)) { e.preventDefault(); nodes[0]?.focus(); }
     }

@@ -7,7 +7,7 @@ import { cachedSourceReceipt, ServerRequestError, type ServerClient } from './ap
 import { messageDisplay, resolveMessageSource, resolveSourceInput, yumiSourceRecord, yumiSourceRecordId, type ResolvedMessageSource } from "./message-source.js";
 import { sha256 } from "./sha256.js";
 import { parseSetupText, readTranslatorLore } from "./setup-sources.js";
-import { promptTurns } from "./history-cut.js";
+import { isChatMessage, promptTurns } from "./history-cut.js";
 import { hasRecentPocketSlot, pocketSlotEnabled, slotWriteConfirmed, storyChat, updatePocketSlot, withPocketSlotWrite } from "./pocket-memory-slot.js";
 
 export const MEMORY_MARKER = "[[RCM]]";
@@ -920,6 +920,54 @@ export async function resolvedSetupProjection(messages: OpenAIChat[]): Promise<R
     .filter((message) => message.content && message.content !== "[Start a new chat]");
   if (projected.length === 0) return undefined;
   return { fingerprint: await sha256(JSON.stringify(projected)), messages: projected };
+}
+
+/** Analysis only. Risu's systemizeChat removes memo and writes a literal role prefix. */
+export async function historyCutProjection(messages: OpenAIChat[], visibility: CurrentContext["messageVisibility"]) {
+  if (!messages.some(m => m.role === "system" && m.removable && !m.memo)) return messages;
+  const candidates: Array<{ index: number; role: "user" | "assistant"; id?: string; hash?: string }> = [];
+  for (const [index, message] of messages.entries()) {
+    if (message.role === "user" || message.role === "assistant") {
+      if (isChatMessage(message)) candidates.push({ index, role: message.role, id: message.memo });
+      continue;
+    }
+    if (message.role !== "system" || message.removable !== true || message.memo || message.name || message.attr?.includes("nameAdded")) continue;
+    const role = /^(user|assistant): /.exec(message.content)?.[1];
+    if (role !== "user" && role !== "assistant") continue;
+    if (message.content.includes(MEMORY_MARKER) || message.content.match(MEMORY_CONTEXT_PATTERN)) return;
+    candidates.push({ index, role });
+  }
+  if (!candidates.some(c => !c.id)) return messages;
+  await Promise.all(candidates.map(async c => {
+    if (!c.id) c.hash = await sha256(`${c.role}\0${messages[c.index]!.content.slice(c.role.length + 2)}`);
+  }));
+  const source = visibility?.filter(row => row.visibility === "active" && row.role !== "system") ?? [];
+  const matches = (candidate: typeof candidates[number], row: typeof source[number]) =>
+    row.role === candidate.role && (candidate.id ? row.id === candidate.id
+      : !!candidate.hash && (row.contentHash === candidate.hash || row.displayContentHash === candidate.hash));
+
+  // Locate the window once, then require every row in order. Repeated user inputs
+  // are common, so prefer a surviving UUID or the last reply as the reference.
+  let pivot = candidates.findLastIndex(c => c.id);
+  if (pivot < 0) pivot = candidates.findLastIndex(c => c.role === "assistant");
+  if (pivot < 0) return;
+  const reference = candidates[pivot]!;
+  const at = source.findIndex(row => matches(reference, row));
+  if (at < 0 || source.findLastIndex(row => matches(reference, row)) !== at) return;
+  const start = at - pivot;
+  const projected = messages.slice();
+  for (const [offset, candidate] of candidates.entries()) {
+    // The initial greeting precedes the first stored chat row and has no source ID.
+    if (offset === 0 && start === -1 && !candidate.id && candidate.role === "assistant") continue;
+    const row = source[start + offset];
+    if (!row || !matches(candidate, row)) return;
+    if (candidate.id) continue;
+    const message = messages[candidate.index]!;
+    const identified = { ...message, role: candidate.role, memo: row.id };
+    if (!isChatMessage(identified)) return;
+    projected[candidate.index] = identified;
+  }
+  return projected;
 }
 
 /** Memo IDs visible in the configured recent source-turn window. */

@@ -1,5 +1,5 @@
 import type { RcmDatabase } from "./db.js";
-import { releaseJob } from "./jobs.js";
+import { releaseJob } from "./job-control.js";
 
 import { CHAT_WORK_HELD_MESSAGE as CHAT_WORK_HELD } from "@rcm/shared";
 export { CHAT_WORK_HELD_MESSAGE as CHAT_WORK_HELD } from "@rcm/shared";

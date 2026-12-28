@@ -1,4 +1,4 @@
-import { validateCanonicalTranslation, SceneMergeSynthesisSchema, type SceneMergeSynthesis } from '@rcm/shared';
+import { SceneMergeSynthesisSchema, type SceneMergeSynthesis } from '@rcm/shared';
 import { inspectCanonicalProse, normalizeAuxiliaryResponse } from "@rcm/shared";
 import { jobStateRecovery, recordJobShapeNormalizations, recordJobStateRecovery, recordJobLlmCall, repairBudgetSpent, stateRepairBudgetSpent, settleJobLlmCall, stageJobModelOutput } from "./job-progress.js";
 import { expandEventWritingFormat, extractionDraftSchema } from "@rcm/shared";
@@ -60,7 +60,7 @@ import {
   type ThinkingLevel,
 } from "@rcm/shared";
 import type { RcmDatabase } from "./db.js";
-import { saveSecret } from "./admin.js";
+import { saveSecret } from "./config.js";
 import { normalizeAndValidateSetupEvidence } from "./initial-calibration.js";
 import { cachedAuxiliaryPage, storeValidatedAuxiliaryPage, type CachedAuxiliaryPurpose } from "./auxiliary-page-cache.js";
 
@@ -632,19 +632,6 @@ async function fetchJson(url: string, init: RequestInit, signal: AbortSignal, ti
 }
 
 type ServerLlmPurpose = import("@rcm/shared").AuxiliaryPurpose;
-
-export async function translateCanonicalWithServerLlm(store: ServerLlmStore, job: LeasedJob, signal: AbortSignal) {
-  const messages = [{ role: 'system' as const, content: job.systemPrompt! }, { role: 'user' as const, content: job.userPrompt! }];
-  const validate = (output: string, purpose: ServerLlmPurpose) => validateCanonicalTranslation(parseServerJson(store, job.id, output, purpose), job.canonicalTranslation!.items);
-  const first = await callProvider(store, job.id, messages, signal, 'canonical_translation');
-  try { return validate(first, 'canonical_translation'); }
-  catch (error) {
-    const repaired = await callRepairProvider(() => callProvider(store, job.id, buildAuxiliaryRepairMessages({
-      originalMessages: messages, invalidOutput: first, validationError: error, request: { kind: 'canonical_translation' },
-    }), signal, 'canonical_translation_repair'));
-    return validate(repaired, 'canonical_translation_repair');
-  }
-}
 
 export async function groupMemoriesWithServerLlm(store: ServerLlmStore, job: LeasedJob, signal: AbortSignal): Promise<MemoryGroupingResult> {
   const stage = job.memoryGrouping!;

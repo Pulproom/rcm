@@ -1,6 +1,7 @@
 import { EntityBirthdaySchema } from "@rcm/shared";
 import type { ServerClient } from "../api-client.js";
 import type { DashboardData } from "../dashboard.js";
+import { confirmDelete } from "./film/sheet.js";
 import { renderPersonColorPicker } from "./person.js";
 
 export interface PeopleViewState {
@@ -9,7 +10,7 @@ export interface PeopleViewState {
   prominence: "all" | "primary" | "supporting" | "reference";
   editing: boolean;
   mobileDetail: boolean;
-  management: "" | "merge" | "delete";
+  management: "" | "merge";
 }
 
 export interface SocialEditor {
@@ -46,12 +47,10 @@ export interface EntityDeletePreview {
   entity?: { id: string; name: string };
   impact?: Record<string, number>;
   revision?: number;
-  busy?: boolean;
 }
 
 export interface PeopleManagementState {
   mergePreview?: EntityMergePreview;
-  deletePreview?: EntityDeletePreview;
 }
 
 export const createPeopleView = (): PeopleViewState => ({ selectedId: "", query: "", prominence: "all", editing: false, mobileDetail: false, management: "" });
@@ -63,9 +62,9 @@ export interface PeopleActionHost {
   prepareEditor(action: "select-person" | "new-person" | "edit-person"): void;
 }
 
-type ManagementAction = "preview-entity-merge" | "cancel-entity-merge" | "merge-entities-final" | "open-entity-delete" | "confirm-entity-delete";
+type ManagementAction = "preview-entity-merge" | "cancel-entity-merge" | "merge-entities-final" | "open-entity-delete";
 export function isPeopleManagementAction(action: string | undefined): action is ManagementAction {
-  return ["preview-entity-merge", "cancel-entity-merge", "merge-entities-final", "open-entity-delete", "confirm-entity-delete"].includes(action ?? "");
+  return ["preview-entity-merge", "cancel-entity-merge", "merge-entities-final", "open-entity-delete"].includes(action ?? "");
 }
 
 export interface PeopleController {
@@ -75,7 +74,7 @@ export interface PeopleController {
   enterMerge(): void;
   saveColor(form: HTMLFormElement, color: string | null, refresh: () => Promise<void>): Promise<void>;
   savePerson(action: "save-initial-entity" | "add-initial-entity", target: HTMLElement, chat: string): Promise<boolean | undefined>;
-  deleteInitialPerson(target: HTMLElement, chat: string, confirmDelete: (message: string) => Promise<boolean>): Promise<boolean | undefined>;
+  deleteInitialPerson(target: HTMLElement, chat: string): Promise<boolean | undefined>;
   manage(action: ManagementAction, target: HTMLElement, chat: string): Promise<{ refresh: boolean; resetRelationship?: boolean; message?: string } | undefined>;
   setPersona(target: HTMLElement, chatId: string): Promise<string>;
   socialEditor(action: "new-social" | "edit-social" | "edit-address", target: HTMLElement): SocialEditor;
@@ -138,14 +137,13 @@ export function createPeopleController(peopleView: PeopleViewState, management: 
         peopleView.management = "";
         peopleView.mobileDetail = false;
         management.mergePreview = undefined;
-        management.deletePreview = undefined;
       } else if (action === "open-person-color") {
         if (!getChatId()) return true;
         const entity = getData().entities.find(item => item.id === target.dataset.entityId);
         if (!entity) return true;
         const dialog = document.createElement("dialog");
-        dialog.className = "dialog person-color-dialog";
-        dialog.setAttribute("aria-label", `${entity.name} 색상`);
+        dialog.className = "dialog film person-color-dialog";
+        dialog.setAttribute("aria-labelledby", "person-color-title");
         dialog.innerHTML = renderPersonColorPicker(entity, getChatId()!);
         root.append(dialog);
         dialog.addEventListener("close", () => { dialog.remove(); root.querySelector<HTMLElement>('[data-action="open-person-color"]')?.focus({ preventScroll: true }); }, { once: true });
@@ -210,9 +208,9 @@ export function createPeopleController(peopleView: PeopleViewState, management: 
       if (!id) { peopleView.selectedId = ""; peopleView.mobileDetail = false; }
       return true;
     },
-    async deleteInitialPerson(target, chat, confirmDelete) {
+    async deleteInitialPerson(target, chat) {
       const name = target.dataset.name ?? "이 인물";
-      if (!await confirmDelete(`${name}을(를) 초기 이름 장부에서 삭제할까요? 연결된 초기 관계축도 함께 제거돼요.`)) return;
+      if (!await confirmDelete({ title: "인물을 삭제할까요?", items: [{ person: name, title: name }], note: "연결된 초기 관계도 함께 사라져요." })) return;
       await client.request(`/v1/chats/${chat}/initial-calibration/entities/${encodeURIComponent(target.dataset.id ?? "")}`, { method: "DELETE" });
       peopleView.selectedId = "";
       peopleView.editing = false;
@@ -245,30 +243,21 @@ export function createPeopleController(peopleView: PeopleViewState, management: 
         const name = normalize(target.dataset.personName);
         const entity = getData().entities.find((item) => [item.name, item.displayName].some((value) => normalize(value) === name));
         if (!entity) throw new Error("삭제할 인물을 찾지 못했어요.");
-        management.deletePreview = undefined;
-        peopleView.management = "delete";
-        peopleView.mobileDetail = true;
-        render(false);
-        const preview = await client.request<EntityDeletePreview>(`/v1/chats/${chat}/entities/${encodeURIComponent(String(entity.id))}/delete-preview`, { method: "POST", body: "{}" });
-        // The panel names the person the way the list does.
-        management.deletePreview = { ...preview, entity: { ...preview?.entity, id: preview?.entity?.id ?? entity.id, name: entity.displayName || entity.name || preview?.entity?.name } };
-        render(false);
-        return { refresh: false };
-      } else if (action === "confirm-entity-delete") {
-        management.deletePreview = { ...management.deletePreview, busy: true };
-        render(false);
+        const path = `/v1/chats/${chat}/entities/${encodeURIComponent(String(entity.id))}`;
+        const preview = await client.request<EntityDeletePreview>(`${path}/delete-preview`, { method: "POST", body: "{}" });
+        // The sheet names the person the way the list does. 장면 stay, so their count is not a loss.
+        const deletedName = String(entity.displayName || entity.name || preview?.entity?.name || "");
+        const impact = Object.entries(preview?.impact ?? {}).filter(([key, value]) => Number(value) > 0 && key !== "기억 속 등장");
+        if (!await confirmDelete({ title: "인물을 삭제할까요?", items: [{ person: deletedName, title: deletedName, sub: impact.map(([key, value]) => `${key} ${Number(value).toLocaleString()}`).join(" · ") }],
+          note: "장면은 남고, 등장 인물에서만 빠져요. 되돌릴 수 없어요." })) return { refresh: false };
         try {
-          await client.request(`/v1/chats/${chat}/entities/${encodeURIComponent(target.dataset.id ?? "")}?revision=${encodeURIComponent(target.dataset.revision ?? "")}`, { method: "DELETE" });
+          await client.request(`${path}?revision=${encodeURIComponent(String(preview?.revision ?? ""))}`, { method: "DELETE" });
         } catch (error) {
-          management.deletePreview = { ...management.deletePreview, busy: false };
           const text = String(error);
           throw new Error(text.includes("ENTITY_DELETE_BUSY") ? "기억 정리가 진행 중이라 지금은 삭제할 수 없어요. 잠시 후 다시 시도해 주세요."
-            : text.includes("ENTITY_DELETE_STALE") ? "확인한 뒤 기록이 바뀌었어요. 인물 삭제를 다시 열어 확인해 주세요."
+            : text.includes("ENTITY_DELETE_STALE") ? "확인하는 사이 기록이 바뀌었어요. 인물 삭제를 다시 눌러 주세요."
               : text.includes("ENTITY_IS_PERSONA") ? "페르소나는 삭제할 수 없어요. 먼저 페르소나 지정을 해제해 주세요." : text);
         }
-        const deletedName = String(management.deletePreview?.entity?.name ?? "");
-        management.deletePreview = undefined;
-        peopleView.management = "";
         peopleView.selectedId = "";
         peopleView.mobileDetail = false;
         return { refresh: true, resetRelationship: true, message: deletedName ? `${deletedName} 삭제됨` : "인물 삭제됨" };

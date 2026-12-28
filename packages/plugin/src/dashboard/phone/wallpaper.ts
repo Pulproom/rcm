@@ -15,6 +15,22 @@ export function applyWallpaper(document: Document, settings: Wallpaper) {
   delete dataset.scene;
 }
 
+/**
+ * The height the home photo and snow are laid out on. A phone's address bar and keyboard resize the page while it is
+ * being scrolled, so touch devices use the screen itself; elsewhere the window is the screen.
+ */
+export function homeScreenHeight(view: Window): number {
+  if (!view.matchMedia("(pointer:coarse)").matches) return view.innerHeight;
+  // iOS never swaps screen.width and screen.height, so the width in use tells which way the device is held.
+  const { width, height } = view.screen;
+  const short = Math.min(width, height), long = Math.max(width, height);
+  return view.innerWidth > short * 1.2 ? short : long;
+}
+
+export function holdHomeScreen(view: Window) {
+  view.document.documentElement.style.setProperty("--home-screen", `${homeScreenHeight(view)}px`);
+}
+
 export function wallpaperPicker(settings: Wallpaper): string {
   const current = settings.homeWallpaper ?? "bloom";
   return `<div class="field field--wallpaper"><span class="label">홈 배경</span>
@@ -62,7 +78,7 @@ export const WALLPAPER_CSS = `
 :root[data-photo-pending] .app { --lock-wallpaper:var(--house); }
 :root[data-scene]:has(.lock,.home--loading) { scrollbar-gutter:auto; scrollbar-width:none; }
 :root[data-scene] body.film:has(.lock,.home--loading) { isolation:isolate; }
-:root[data-scene] body.film:has(.lock,.home--loading)::before { content:""; position:fixed; inset:0; pointer-events:none; z-index:-2;
+:root[data-scene] body.film:has(.lock,.home--loading)::before { content:""; position:fixed; inset:0 0 auto; height:var(--home-screen,100dvh); pointer-events:none; z-index:-2;
   background-image:var(--photo-shade),var(--home-photo); background-size:cover; background-position:var(--photo-desktop); }
 @media(max-width:899px) {
   :root[data-scene] body.film:has(.lock,.home--loading)::before { background-position:var(--photo-mobile); }
@@ -79,7 +95,8 @@ body:has(> .christmas-snow:not([hidden])) .lock__widgets {
   position: relative; overflow: visible;
   & > .lw:first-child { border-radius: var(--r-glass) 0 0 var(--r-glass); }
   & > .lw:last-child { border-radius: 0 var(--r-glass) var(--r-glass) 0; }
-  &::after {
+  & > .lw:only-child { border-radius: var(--r-glass); }
+  body:has(> .christmas-snow[data-hat="true"]) &::after {
     content: ""; position: absolute; pointer-events: none;
     width: clamp(66px, 19%, 76px); aspect-ratio: 3 / 2; top: 0; right: 0;
     transform: translate(39%, -51%) rotate(30deg);
@@ -99,9 +116,9 @@ body:has(> .christmas-snow:not([hidden])) .lock__widgets::before {
 }
 @keyframes drift-settle {from{transform:scaleY(.28)} to{transform:scaleY(1)}}
 @media(max-width:899px) {
-  :root[data-scene] .lock__time .lock__date { margin:clamp(48px,8dvh,106px) 0 0; }
+  :root[data-scene] .lock__time .lock__date { margin:clamp(48px,calc(var(--home-screen,100dvh) * .08),106px) 0 0; }
   :root[data-scene] .lock__time .lock__date:not(.lock__date--free) { font-size:clamp(54px,17vw,82px); }
-  :root[data-scene] .lock__time .lock__widgets { margin-top:clamp(42px,8.8dvh,95px); }
+  :root[data-scene] .lock__time .lock__widgets { margin-top:clamp(42px,calc(var(--home-screen,100dvh) * .088),95px); }
   :root[data-scene] .lock__notes { margin-top:26px; }
 }
 @media(prefers-reduced-transparency:reduce) {

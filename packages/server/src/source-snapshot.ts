@@ -1,6 +1,6 @@
 import type { TurnPrepareRequest } from '@rcm/shared';
 import type { RcmDatabase } from './db.js';
-import { sha256 } from './lifecycle.js';
+import { sha256 } from './source-fingerprint.js';
 
 const revisionKey = (chatId: string) => `source_snapshot_revision:${chatId}`;
 export function sourceSnapshotRevision(db: RcmDatabase, chatId: string): number {

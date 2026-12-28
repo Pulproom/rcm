@@ -4,14 +4,13 @@ import { countBlockingExtractionAudits } from "./evidence-review.js";
 import { listDashboardConflicts } from "./conflicts.js";
 import { countPendingSmallReviews } from "./small-review.js";
 import { markSourceDeleted } from "./albums.js";
-import { assertUserChat, userChatSql } from './chat-work.js';
+import { assertUserChat, hasActiveChatWork, userChatSql } from './chat-work.js';
 import { assertChatUnlocked, upgradeLockSql } from './upgrade-lock.js';
 import { lineageRevisionKey } from './lineage-revisions.js';
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { clearAuxiliaryInputs } from './auxiliary-input-cache.js';
 import type { RcmDatabase } from "./db.js";
 import type { EmbeddingService } from "./embedding.js";
-import { deleteDerivedRows, renewMemoryEpoch } from "./derived-state.js";
+import { deleteChatCaches, deleteDerivedRows, renewMemoryEpoch } from "./derived-state.js";
 import { materializeInitialRelationshipProjections } from "./initial-calibration.js";
 import { calendarEventsKey } from "./calendar-events.js";
 import { memoryBookmarksKey, memoryPreferencesKey } from "./memory-bookmarks.js";
@@ -222,12 +221,12 @@ export function deleteChats(db: RcmDatabase, embeddings: EmbeddingService, chatI
     WHERE status='inherited' AND parent_chat_id IN (${placeholders})
       AND child_chat_id NOT IN (${placeholders})`).all(...unique, ...unique) as Array<{ child_chat_id: string }>;
   children.forEach(child=>assertChatUnlocked(db,child.child_chat_id));
-  unique.forEach((chatId) => embeddings.removeChat(chatId));
   return db.transaction(() => {
     // Resolve before deleting any ancestor, including multi-generation bulk cleanup.
     for (const child of children) writePersonaHint(db, child.child_chat_id, readPersonaName(db, child.child_chat_id));
-    db.prepare(`DELETE FROM memory_fts WHERE chat_id IN (${placeholders})`).run(...unique);
+    deleteChatCaches(db, unique);
     for (const chatId of unique) {
+      embeddings.removeChat(chatId);
       markSourceDeleted(db, chatId);
       renewMemoryEpoch(db,chatId);
       clearAuxiliaryInputs(db,chatId);
@@ -238,16 +237,44 @@ export function deleteChats(db: RcmDatabase, embeddings: EmbeddingService, chatI
   })();
 }
 
-export type SecretName = "VOYAGE_API_KEY" | "RCM_LLM_API_KEY" | `RCM_LLM_API_KEY_${string}` | `RCM_${string}`;
+const DAY = 86_400_000;
+const CLEANUP_KEY = "unengaged_chat_cleanup";
 
-export function saveSecret(path: string, name: SecretName, value: string | null): void {
-  const existing = existsSync(path) ? readFileSync(path, "utf8").split(/\r?\n/) : [];
-  const retained = existing.filter((line) => !line.trim().startsWith(`${name}=`));
-  if (value) retained.push(`${name}=${value}`);
-  const body = `${retained.filter((line, index, values) => line || index < values.length - 1).join("\n").trimEnd()}\n`;
-  writeFileSync(path, body, { encoding: "utf8", mode: 0o600 });
+export function recentChatCleanup(db: RcmDatabase): { at: number; count: number } {
+  const row = db.prepare("SELECT value FROM server_meta WHERE key=?").get(CLEANUP_KEY) as { value: string } | undefined;
+  return row ? JSON.parse(row.value) : { at: 0, count: 0 };
 }
 
-export function saveVoyageKey(path: string, apiKey: string | null): void {
-  saveSecret(path, "VOYAGE_API_KEY", apiKey);
+/** Candidate IDs grant no deletion authority; every guard is read under the write transaction. */
+export function deleteUnengagedChats(db: RcmDatabase, embeddings: EmbeddingService, candidates: string[], before?: number): number {
+  candidates.forEach(id=>assertUserChat(db,id));
+  return db.transaction(() => {
+    const eligible = db.prepare(`SELECT c.id FROM chats c WHERE c.id=? AND ${userChatSql('c')} AND c.engaged_at IS NULL
+      AND (? IS NULL OR c.last_seen_at<?)
+      AND NOT EXISTS(SELECT 1 FROM memories WHERE chat_id=c.id)
+      AND NOT EXISTS(SELECT 1 FROM jobs WHERE chat_id=c.id)
+      AND NOT EXISTS(SELECT 1 FROM messages WHERE chat_id=c.id AND source_kind='archive')
+      AND NOT EXISTS(SELECT 1 FROM server_meta WHERE key GLOB 'chat_open:*' AND value=c.id)
+      AND NOT EXISTS(SELECT 1 FROM server_meta WHERE key = 'calendar_events:' || c.id)
+      AND NOT EXISTS(SELECT 1 FROM chat_lineage WHERE child_chat_id=c.id OR parent_chat_id=c.id)`);
+    let count = 0;
+    for (const id of new Set(candidates)) {
+      // Protect all lineage endpoints, including unresolved and multi-generation families.
+      if (!eligible.get(id, before ?? null, before ?? null) || hasActiveChatWork(db, id)) continue;
+      count += deleteChats(db, embeddings, [id]);
+    }
+    return count;
+  }).immediate();
+}
+
+export function cleanupUnengagedChats(db: RcmDatabase, embeddings: EmbeddingService, timestamp = Date.now()): number {
+  return db.transaction(() => {
+    if (timestamp - recentChatCleanup(db).at < DAY) return 0;
+    const before = timestamp - 30 * DAY;
+    const ids = (db.prepare(`SELECT id FROM chats WHERE engaged_at IS NULL AND last_seen_at<? AND ${userChatSql()}`).all(before) as { id: string }[]).map(row => row.id);
+    const count = deleteUnengagedChats(db, embeddings, ids, before);
+    db.prepare("INSERT INTO server_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(CLEANUP_KEY, JSON.stringify({ at: timestamp, count }));
+    console.info(`[RCM] Unengaged chat cleanup deleted=${count}`);
+    return count;
+  }).immediate();
 }

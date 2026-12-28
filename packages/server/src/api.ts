@@ -4,23 +4,22 @@ import { closedTurnInputSql, sourceTurnMembership } from "./turn-clock.js";
 import { DashboardServerTiming } from "./dashboard-timing.js";
 import * as DashboardReadModel from "@rcm/shared";
 import {timelineRowSearchText} from "@rcm/shared";
-import { buildDashboardHomeView, buildMonthCalendarModel, resolveCalendarAnchor, storyGroups, storyActPlaces, storyScenes, sceneNumbers, timelineMemoryView, orderStoryMemories, isScene, memoryHasCanonicalScriptIssue, type DashboardModel } from '@rcm/shared';
+import { buildDashboardHomeView, buildMonthCalendarModel, resolveCalendarAnchor, storyGroups, storyActPlaces, storyScenes, sceneNumbers, timelineMemoryView, orderStoryMemories, isScene, type DashboardModel } from '@rcm/shared';
 import { dashboardJobStatus } from './dashboard-job-status.js';
-import { previewCanonicalTranslation, startCanonicalTranslation, completeCanonicalTranslationJob } from './canonical-translation.js';
 import { jobListMetadata } from './job-list-metadata.js';
 import { createItemAccessReadContext } from './item-access.js';
 import { isPersonEntityType } from "@rcm/shared";
 import { dashboardHomeMemory } from "@rcm/shared";
 import { auxiliaryUsageMetadata } from '@rcm/shared';
 import { recordTranslationCall } from './processing-records.js';
-import { readProcessingHistory, readProcessingToday, readProcessingUnit, readProcessingCalls, readTranslationCalls } from './processing-history.js';
+import { registerProcessingRoutes } from "./processing-api.js";
 import { automaticPacketBudget, packetFloorUsage } from "./packet-budget.js";
 import { memoryEpoch, renewMemoryEpoch } from './derived-state.js';
 import { assertUserChat, userChatSql } from './chat-work.js';
 import { incidentsSince } from './incidents.js';
 import { assertChatUnlocked, assertUpgradeJobWritable, upgradeLockSql, chatUpgradeLock, withChatWrite, withJobWrite } from './upgrade-lock.js';
 import { configureUpgradePhase2, activeUpgradeRun, previewUpgrade, startUpgrade, cancelUpgrade, resumeUpgrade, retryUpgradePhase2 } from './upgrade-run.js';
-import { legacyMemorySummary } from './legacy-memory.js';
+import { legacyMemorySummary } from './memory-contracts.js';
 import { AuxiliaryShapeDiagnosticSchema } from "@rcm/shared";
 import { recordJobShapeNormalizations, stageJobModelOutput, recordJobStateRecovery, setJobPipelineStage, type JobPipelineStage } from "./job-progress.js";
 import { projectMemoryScene, extractionDraftSchema } from "@rcm/shared";
@@ -28,7 +27,7 @@ import { chatPacketPricing, chargedCardTokens, chargedPacketTokens, chargedSecti
 import { availableMemoryKey, scopeMemoryKey } from './extraction-memory-keys.js';
 import { emitsMemoryPlot, narrationLine } from "@rcm/shared";
 import { buildEmissionPlan, factReasonsFor, omitStateLinkedDetails, buildManifest, emittedMemoryItems, emittedMemoryRecords, memoryCardHasContent, prependAlwaysCards, traceEmissionPlan, type EmissionPlan } from "./emission-plan.js";
-import { markChatEngaged, recordOpenChat, deleteUnengagedChats, recentChatCleanup } from "./chat-engagement.js";
+import { markChatEngaged, recordOpenChat } from "./chat-engagement.js";
 import { sourceSnapshotSummary, sourceSnapshotStatus, withSourceSnapshot, assertSourceSnapshotAccepted } from './source-snapshot.js';
 import { settingsFailureCode, settingsFailureMessage } from "@rcm/shared";
 import { initialMemoryGuidanceBlock, memoryGuidanceBlock, sharedPastPacket, withMemoryGuidance, clipLandmarkDisplayText } from "@rcm/shared";
@@ -68,7 +67,7 @@ import { MemoryReferences } from "./memory-references.js";
 import { finalizeMcpAnswer, mcpRecognitionIds, renderAuthorMcpAnswer } from "./mcp-answer.js";
 import { AUTHOR_ACTIVATION_KEY, longtermFloorActive, automaticDeliveryHistory, recordAutomaticDelivery, persistAutomaticActivationObservations, deliveredActivationObservation, type AutomaticActivationObservation } from "./recall-activation.js";
 import { jobListPayloadSql, projectJobListPayload, manualRetryPayload, attachAuxiliaryPlan, cancelExtractionJobs, enqueueExtractionJobs, enqueueInitialCalibration, enqueueSocialKnowledgeBackfill, failJob, leaseJob, previewSocialKnowledgeBackfill, renewJobLease, requeueCancelledMessages, resplitFailedExtractionJob } from "./jobs.js";
-import { inspectDraftEvidence, rescueDraftDialogues, describeEvidenceReview, countBlockingExtractionAudits, evidenceReviewIsBlocking } from "./evidence-review.js";
+import { inspectDraftEvidence, rescueDraftDialogues, describeEvidenceReview, countBlockingExtractionAudits, evidenceReviewIsBlocking, repairEvidenceMessageIds, sourceMessages } from "./evidence-review.js";
 import { emptyPacketManifest, mergePacketManifests, type PacketManifest } from "./packet-manifest.js";
 import { queueSourceRecovery, retrieveSourceEvidence, renderSourceEvidence, sourceEvidenceAtomKey } from "./source-evidence.js";
 import { fitAutomaticCard, planAutomaticAtoms, selectCueAnchor, selectAutomaticPortfolio, automaticRoleShares, type AutomaticPortfolioCandidate, type AutomaticAtomPriority } from "./automatic-packet.js";
@@ -117,13 +116,14 @@ import {
   normalizeStoryTime,
   RCM_API_REVISION, ItemAccessBasisSchema,
   STATE_KIND_VALUES,
+  PHYSICAL_INTIMACY_ACT_VALUES,
   renderMcpAnswer,
   RCM_SERVER_VERSION,
 } from "@rcm/shared";
-import {backupServerSettings, type ServerConfig} from "./config.js";
+import {backupServerSettings, saveSecret, saveVoyageKey, type ServerConfig} from "./config.js";
 import { openDatabase, type RcmDatabase } from "./db.js";
 import { BackupValidationError, exportCompleteArchive, exportChatArchive, restoreChatArchive, inspectCompleteArchive, previewMemoryTransplant, restoreCompleteArchive, transplantCompleteArchive } from "./backup.js";
-import { deleteChats, listAdminChats, reprocessChat, resetDerivedChat, saveSecret, saveVoyageKey } from "./admin.js";
+import { deleteChats, listAdminChats, reprocessChat, resetDerivedChat, deleteUnengagedChats, recentChatCleanup } from "./admin.js";
 import { recanonicalizeSourceLedger } from "./lifecycle.js";
 import { EmbeddingRequestError, type EmbeddingService } from "./embedding.js";
 import { completeExtractionJob, ExtractionValidationError, type DialogueRecoveryCandidate } from "./extraction-completion.js";
@@ -147,7 +147,8 @@ import { normalizeUnitScore } from "./scores.js";
 import { listReconciliationReviews, prepareReconciliation, resolveReconciliationReview } from "./reconciliation.js";
 import { recordProgressSent, prepareStateExtraction, usesStateExtraction } from "./state-extraction.js";
 import { memoryAdditionStopsAfterEvents } from "@rcm/shared";
-import { applyExtractionAuditPatch } from "./extraction-audit.js";
+import { applyExtractionAuditPatch, blockingAuditFamily, resolveAuditAttempts } from "./extraction-audit.js";
+import { completeSourceCoverage } from "./source-coverage.js";
 import { episodeOverview, episodeActivity, retryEpisode, releaseManualEpisode, syncEpisodeMembership } from "./episodes.js";
 import { resolveSceneCharacters, resolveNarrationViewpoint, narrationViewpointKey, storedNarrationViewpoint } from "./perspectives.js";
 import { hasBufferedSource, ingestionSummary, ingestionSourceCounts } from "./ingestion-state.js";
@@ -198,6 +199,20 @@ const equalToken = (actual: string, expected: string): boolean => {
   const right = Buffer.from(expected);
   return left.length === right.length && timingSafeEqual(left, right);
 };
+
+const allowedActs: ReadonlySet<string> = new Set(PHYSICAL_INTIMACY_ACT_VALUES);
+type ManualIntimacyInput = {
+  participantA?: string; participantB?: string; act?: string; customLabel?: string; initiator?: string;
+  interactionContext?: string; circumstance?: string; sourceMessageId?: string; autoInject?: boolean;
+};
+
+function manualLedgerSource(db: RcmDatabase, chatId: string, messageId?: string) {
+  if (!messageId) return undefined;
+  return db.prepare(`SELECT message_id,ordinal FROM messages
+    WHERE chat_id=? AND message_id=? AND memory_excluded=0
+      AND lifecycle IN ('committed','client_pruned') AND host_visibility IN ('active','all_before')`)
+    .get(chatId, messageId) as { message_id: string; ordinal: number } | undefined;
+}
 
 function ledgerConflictResponse(conflict: NonNullable<ReturnType<typeof findSocialRelationConflict>>) {
   return { error: conflict.code === "REVERSE_RELATION_EXISTS"
@@ -354,7 +369,7 @@ export function createApp(dependencies: Dependencies): Hono {
     const health = {
       ok: true, version: RCM_SERVER_VERSION, apiRevision: RCM_API_REVISION, instanceId: serverInstanceId,
       vectorEnabled, embeddingReady: embeddings.ready, embedding: embeddings.status, reranker: reranker.status, serverTranslationCache: true, completeMemoryBackup: true,
-      serverLlm: llmStore.publicConfig, translationConnection:translationConnection.publicConfig, mcpSelector:mcpSelector.publicConfig, serverWorker: serverWorker.status, capabilities: { memoryCompression: true, stateReconciliationV2: true, stateReconciliationV3: true, pipelineProgressV2: true, providerJsonMode: true, pipelineRetryStatus: true, landmarkAuditPatches: true, manualTimelineMemory: true, storyOverviewEditing: true, turnMemoryToolOpportunity: true, relationshipLandmarks: true, physicalIntimacyAutoInject: true, recallPortfolioV2: true, mcpAtomDelta: true, memoryToolReadiness: true, initialCalibration: true, initialRelationshipProjection: true, relationshipProjectionCursor: true, offscreenPromises: true, extractionAudit: true, atomAccess: true, beliefLifecycle: true, reconciliationReview: true, messageVisibility: true, sourceRangeOrganization: true, stagedMemoryGrouping: true, perspectiveResolution: true, ingestionState: true, relationshipScaleV2: true, qualitativeRelationships: true, memoryDetails: true, memoryLineEditing: true, intimacyMilestones: true, npcProminence: true, adaptiveExtraction: true, multilingualCanonicalMemory: true, canonicalTranslation: true, extractionGrouping: true, promptCoverageSuppression: true, durableLedger: true, chatLineage: true, manualLineageTransfer: true, dashboardLineageProbe: true, readOnlyLineageProbe: true, recallCoverage: true, socialKnowledge: true, lineageAcknowledgement: true, packetContractV2: true, physicalIntimacy: true, typedLandmarks: true, resolvedRelationshipBaseline: true, manualLedgerEditing: true, memoryToolControl: true, shortMemoryRefs: true, multiGenerationLineage: true, quoteReviewRemoved: true, injectionManifest: true, ledgerHistory: true, typedSexMilestones: true, deepRecall: true, aspectProvenance: true, creativeUnknownStates: true, retrievalPlannerV2: true, extractionBatches: true, episodeRegeneration: true, canonicalSuffixRegeneration: true, fullColdStartSync: true, storySpine: true, storySpineV2: true, memoryQuiz: true, quizManagement: true, memoryBudgetPresets: true, holderMemoryTraces: true, canonicalSourceNormalization: true, editProtection: true, cognitiveActivation: true, serverServiceTier: true, sceneMerge: true, dialogueHiding: true, memoryLineStoryRewriteOption: true, calendarEvents: true, dashboardProjection: true, dashboardViews: true, ...(retrievalTrace.dashboardAvailable ? { retrievalDiagnostics: true } : {}) },
+      serverLlm: llmStore.publicConfig, translationConnection:translationConnection.publicConfig, mcpSelector:mcpSelector.publicConfig, serverWorker: serverWorker.status, capabilities: { memoryCompression: true, stateReconciliationV2: true, stateReconciliationV3: true, pipelineProgressV2: true, providerJsonMode: true, pipelineRetryStatus: true, landmarkAuditPatches: true, manualTimelineMemory: true, storyOverviewEditing: true, turnMemoryToolOpportunity: true, relationshipLandmarks: true, physicalIntimacyAutoInject: true, recallPortfolioV2: true, mcpAtomDelta: true, memoryToolReadiness: true, initialCalibration: true, initialRelationshipProjection: true, relationshipProjectionCursor: true, offscreenPromises: true, extractionAudit: true, atomAccess: true, beliefLifecycle: true, reconciliationReview: true, messageVisibility: true, sourceRangeOrganization: true, stagedMemoryGrouping: true, perspectiveResolution: true, ingestionState: true, relationshipScaleV2: true, qualitativeRelationships: true, memoryDetails: true, memoryLineEditing: true, intimacyMilestones: true, npcProminence: true, adaptiveExtraction: true, multilingualCanonicalMemory: true, extractionGrouping: true, promptCoverageSuppression: true, durableLedger: true, chatLineage: true, manualLineageTransfer: true, dashboardLineageProbe: true, readOnlyLineageProbe: true, recallCoverage: true, socialKnowledge: true, lineageAcknowledgement: true, packetContractV2: true, physicalIntimacy: true, typedLandmarks: true, resolvedRelationshipBaseline: true, manualLedgerEditing: true, memoryToolControl: true, shortMemoryRefs: true, multiGenerationLineage: true, quoteReviewRemoved: true, injectionManifest: true, ledgerHistory: true, typedSexMilestones: true, deepRecall: true, aspectProvenance: true, creativeUnknownStates: true, retrievalPlannerV2: true, extractionBatches: true, episodeRegeneration: true, canonicalSuffixRegeneration: true, fullColdStartSync: true, storySpine: true, storySpineV2: true, memoryQuiz: true, quizManagement: true, memoryBudgetPresets: true, holderMemoryTraces: true, canonicalSourceNormalization: true, editProtection: true, cognitiveActivation: true, serverServiceTier: true, sceneMerge: true, dialogueHiding: true, memoryLineStoryRewriteOption: true, calendarEvents: true, dashboardProjection: true, dashboardViews: true, ...(retrievalTrace.dashboardAvailable ? { retrievalDiagnostics: true } : {}) },
     };
     Object.assign(health.capabilities, {
       methodOverride: true,
@@ -372,6 +387,7 @@ export function createApp(dependencies: Dependencies): Hono {
       mcpSelector:true,
       managedServerRestart: true,
       christmasMail: true,
+      newYearMail: true,
     });
     return context.json(health);
   });
@@ -405,7 +421,7 @@ export function createApp(dependencies: Dependencies): Hono {
       const body=await context.req.json().catch(()=>({}));
       for (const key of ['sourceChatId','targetChatId','parentChatId']) if (typeof body[key]==='string') assertUserChat(db,body[key]);
     }
-    const readOnlyPost = context.req.method === 'POST' && /\/(?:lineage\/(?:probe|preview)|memory-transplant\/preview|memory-additions\/(?:sources|preview)|canonical-translation\/preview|memory-groups\/preview|memory-compression\/preview|extraction-batches\/[^/]+\/preview-regeneration|entities\/(?:[^/]+\/delete-preview|merge-preview))$/.test(context.req.path);
+    const readOnlyPost = context.req.method === 'POST' && /\/(?:lineage\/(?:probe|preview)|memory-transplant\/preview|memory-additions\/(?:sources|preview)|memory-groups\/preview|memory-compression\/preview|extraction-batches\/[^/]+\/preview-regeneration|entities\/(?:[^/]+\/delete-preview|merge-preview))$/.test(context.req.path);
     const sourceWrite = context.req.method === 'POST' && (/\/(?:reprocess|gap-recovery|jobs\/(?:retry-failed|requeue-cancelled|[^/]+\/resplit)|episodes\/[^/]+\/(?:retry|release)|extraction-audits\/[^/]+\/retry|social-knowledge\/backfill|story-spine\/rebuild|embeddings\/retry-failed|initial-calibration\/(?:retry|confirm|skip)|memory-(?:additions|groups)\/(?:create|[^/]+\/(?:apply|retry))|extraction-batches\/[^/]+\/regenerate-(?:episode|canonical)|regenerations\/[^/]+\/apply(?:-with-keep)?)$/.test(context.req.path)
       || context.req.path.endsWith('/small-reviews/resolve') && (await context.req.json().catch(()=>null))?.action === 'retry');
     const projectionRetry = context.req.method === 'PATCH' && context.req.path.endsWith('/relationships')
@@ -435,50 +451,7 @@ export function createApp(dependencies: Dependencies): Hono {
     await next();
   });
   registerChristmasMail(app, db);
-  const processingQuery = z.object({ offset:z.coerce.number().int().min(0).max(100_000).default(0),
-    translationOffset:z.coerce.number().int().min(0).max(100_000).default(0),
-    timezoneMinutes:z.coerce.number().int().min(-840).max(840).default(0) });
-  app.get('/v1/chats/:id/processing', context => {
-    const query=processingQuery.parse(context.req.query());
-    return context.json(readProcessingHistory(db,{chatId:context.req.param('id'),...query}));
-  });
-  app.get('/v1/processing', context => context.json(readProcessingHistory(db,processingQuery.parse(context.req.query()))));
-  app.get('/v1/processing/today', context => {
-    const query=processingQuery.parse(context.req.query()),chatId=context.req.query('chatId');
-    if(chatId) assertUserChat(db,chatId);
-    return context.json(readProcessingToday(db,chatId,query.timezoneMinutes));
-  });
-  app.get('/v1/chats/:id/processing/runs/:runId',context=>{
-    const query=processingQuery.parse(context.req.query());
-    const unit=readProcessingUnit(db,context.req.param('id'),`run:${context.req.param('runId')}`,query.offset);
-    return unit?context.json(unit):context.json({error:'Run not found'},404);
-  });
-  app.get('/v1/chats/:id/processing/jobs/:jobId',context=>{
-    const unit=readProcessingUnit(db,context.req.param('id'),`job:${context.req.param('jobId')}`);
-    return unit?context.json(unit):context.json({error:'Job not found'},404);
-  });
-  app.get('/v1/chats/:id/processing/jobs/:jobId/calls',context=>{
-    const query=processingQuery.parse(context.req.query());
-      if(!db.prepare('SELECT 1 FROM processing_jobs WHERE id=? AND chat_id=? UNION ALL SELECT 1 FROM jobs WHERE id=? AND chat_id=?').get(context.req.param('jobId'),context.req.param('id'),context.req.param('jobId'),context.req.param('id'))) return context.json({error:'Job not found'},404);
-    return context.json(readProcessingCalls(db,context.req.param('jobId'),query.offset));
-  });
-  app.get('/v1/processing/translations/:day',context=>{
-    const query=processingQuery.parse(context.req.query()),chatId=context.req.query('chatId'),day=context.req.param('day');
-    if(chatId) assertUserChat(db,chatId);
-    if(!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(Date.parse(`${day}T00:00:00Z`))) return context.json({error:'Invalid day'},400);
-    return context.json(readTranslationCalls(db,chatId,day,query.timezoneMinutes,query.offset));
-  });
-  app.post('/v1/chats/:id/processing/translations',async context=>{
-    if(!db.prepare('SELECT 1 FROM chats WHERE id=?').get(context.req.param('id'))) return context.json({code:'CHAT_NOT_FOUND',error:'Chat not found'},404);
-    const record=z.object({id:z.string().uuid(),slot:z.enum(['model','static','memory','otherAx','translate','emotion','submodel']),
-      model:z.string().max(200).optional(),provider:z.string().max(200).optional(),
-      startedAt:z.number().int().min(Date.now()-86_400_000).max(Date.now()+60_000),durationMs:z.number().int().min(0).max(3_600_000),
-      itemCount:z.number().int().min(1).max(500),completedItems:z.number().int().min(0).max(500).optional(),outcome:z.enum(['succeeded','failed']),
-      usage:z.record(z.string(),z.number().nonnegative()).optional(),code:z.string().regex(/^[A-Z][A-Z0-9_]{0,79}$/).optional()}).strict().parse(await context.req.json());
-    if((record.completedItems??0)>record.itemCount)return context.json({error:'Invalid completed item count'},400);
-    recordTranslationCall(db,{...record,chatId:context.req.param('id'),site:'risu',failure:record.code?{code:record.code}:undefined});
-    return context.json({ok:true});
-  });
+  registerProcessingRoutes(app, db);
   app.get("/v1/chats/:id/dashboard-version", context => context.json({ version: dashboardVersion() }));
   function dashboardReaders(chatId:string, home:boolean, screen=false) {
     // Lazily share successful projections, keeping each dataset's failure boundary.
@@ -607,20 +580,12 @@ export function createApp(dependencies: Dependencies): Hono {
     const order = () => coordinates ? value.items.map(item => Object.assign(item, coordinates.get(item.id))) : orderStoryMemories(value.items, value.items.filter(isScene));
     const ordered = timing ? timing.measure("order", order) : order();
     let number = 0;
-    const language = home ? "" : (db.prepare("SELECT memory_language FROM chats WHERE id=?").get(chatId) as {
-      memory_language: string;
-    } | undefined)?.memory_language ?? "en";
-    const names = home ? [] : readDashboardEntities(chatId).items.flatMap(item => [item.name, item.displayName, ...(item.aliases ?? [])]).filter(Boolean);
     ordered.forEach((item, index) => {
       if (!coordinates) {
         item.dashboardOrder = index + 1;
         if (isScene(item))
           item.sceneNumber = ++number;
       }
-      if (!home)
-        item.canonicalMixed = memoryHasCanonicalScriptIssue(item, language, {
-          names
-        });
     });
     dashboardRows.delete(key);
     dashboardRows.set(key, {
@@ -996,7 +961,6 @@ export function createApp(dependencies: Dependencies): Hono {
       memory_language: string;
     } | undefined)?.memory_language ?? "en";
     const entities = readDashboardEntities(chatId).items;
-    const names = entities.flatMap((item: any) => [item.name, item.displayName, ...(item.aliases ?? [])]).filter(Boolean);
     const translated = new Map<string, string>();
     if (term && query.display === "ko" && language !== "ko") {
       const sources = new Map<string, string>();
@@ -1021,7 +985,6 @@ export function createApp(dependencies: Dependencies): Hono {
     }
     const search = (memory: any) => !term || timelineRowSearchText(
       memory, numbers.get(memory.id), language === "ko" ? "en" : query.display, translated,
-      memory.canonicalMixed ?? memoryHasCanonicalScriptIssue(memory, language, { names }),
     ).includes(term);
     const matching = filtered.matching.filter(search);
     const matchingIds = new Set(matching.map(item => item.id));
@@ -1086,11 +1049,9 @@ export function createApp(dependencies: Dependencies): Hono {
         "updated_at",
         "episode",
         "dashboardOrder",
-        "canonicalMixed"
       ].map(key => [key, item[key]])),
       timelineListRow: true,
       matchesSearch: search(item),
-      canonicalMixed: item.canonicalMixed,
       capsuleChildCount: item.episode?.resolution === "compression" ? item.capsuleChildCount : matching.filter(child => child.capsule_parent_id === item.id).length,
       sceneNumber: numbers.get(item.id)
     });
@@ -1349,6 +1310,7 @@ export function createApp(dependencies: Dependencies): Hono {
     if (screen === "story" && datasets.storySpine?.ok && datasets.memories?.ok) {
       const spine = datasets.storySpine.value;
       const selection = DashboardReadModel.storySelection(spine, query);
+      const detail = selection.seasons.find(season => season.key === query.detailPart)?.part;
       const ids = new Set(datasets.memories.value.items.map((item: any) => item.id));
       const project = (group: any, visible: boolean) => {
         const { flows, beats, activeTransitions, ...metadata } = group;
@@ -1363,7 +1325,7 @@ export function createApp(dependencies: Dependencies): Hono {
         value: {
           ...spine,
           arcs: (spine.arcs ?? []).map((part: any) => ({
-            ...project(part, part === selection.season?.part),
+            ...project(part, part === selection.season?.part || part === detail),
             segments: (part.segments ?? []).map((group: any) => project(group, groups.get(group) === selection.act?.key))
           })),
           currentProgress: (spine.currentProgress ?? []).map((group: any) => project(group, groups.get(group) === selection.act?.key)),
@@ -2265,11 +2227,11 @@ export function createApp(dependencies: Dependencies): Hono {
   });
   app.get('/v1/chats/:id/story-spine/rebuild/estimate',context=>context.json(estimateStoryRebuild(db,context.req.param('id'))));
   app.get("/v1/chats/:id/initial-calibration", (context) => context.json(initialCalibrationLedger(db, context.req.param("id"))));
-  app.post("/v1/chats/:id/initial-calibration/confirm", (context) => {
-    return withChatWrite(db, context.req.param('id'), () => {
+  function finishCalibration(context: Context, chatId: string, action: "confirm" | "skip") {
+    return withChatWrite(db, chatId, () => {
       try {
-        const chatId = context.req.param("id");
-        const pending = resolveInitialCalibrationConfirmation(db, chatId, "confirm");
+        if (action === "skip" && initialCalibrationView(db, chatId).status === "unseeded") beginInitialCalibration(db, chatId, "new_root", undefined);
+        const pending = resolveInitialCalibrationConfirmation(db, chatId, action);
         if (pending.alreadyResolved) return context.json({ ok: true, queuedJobs: 0, calibration: initialCalibrationLedger(db, chatId) });
         const chat = db.prepare("SELECT profile,include_user_messages,extraction_group_turns FROM chats WHERE id=?").get(chatId) as { profile: "companion" | "simulation"; include_user_messages: number; extraction_group_turns: number };
         const queuedJobs = enqueueExtractionJobs(db, chatId, chat.profile, pending.forceBackfill, chat.include_user_messages === 1, chat.extraction_group_turns, pending.forceBackfill ? "ledger" : "current", pending.extractionReview, undefined, pending.backfillRunId);
@@ -2280,24 +2242,9 @@ export function createApp(dependencies: Dependencies): Hono {
         return context.json({ error: error instanceof Error ? error.message : String(error) }, 409);
       }
     });
-  });
-  app.post("/v1/chats/:id/initial-calibration/skip", (context) => {
-    return withChatWrite(db, context.req.param('id'), () => {
-      try {
-        const chatId = context.req.param("id");
-        if (initialCalibrationView(db, chatId).status === "unseeded") beginInitialCalibration(db, chatId, "new_root", undefined);
-        const pending = resolveInitialCalibrationConfirmation(db, chatId, "skip");
-        if (pending.alreadyResolved) return context.json({ ok: true, queuedJobs: 0, calibration: initialCalibrationLedger(db, chatId) });
-        const chat = db.prepare("SELECT profile,include_user_messages,extraction_group_turns FROM chats WHERE id=?").get(chatId) as { profile: "companion" | "simulation"; include_user_messages: number; extraction_group_turns: number };
-        const queuedJobs = enqueueExtractionJobs(db, chatId, chat.profile, pending.forceBackfill, chat.include_user_messages === 1, chat.extraction_group_turns, pending.forceBackfill ? "ledger" : "current", pending.extractionReview, undefined, pending.backfillRunId);
-        if (queuedJobs) serverWorker.wake();
-        return context.json({ ok: true, queuedJobs, calibration: initialCalibrationLedger(db, chatId) });
-      } catch (error) {
-        if (error instanceof Error && error.message === 'CHAT_UPGRADING') throw error;
-        return context.json({ error: error instanceof Error ? error.message : String(error) }, 409);
-      }
-    });
-  });
+  }
+  app.post("/v1/chats/:id/initial-calibration/confirm", context => finishCalibration(context, context.req.param("id"), "confirm"));
+  app.post("/v1/chats/:id/initial-calibration/skip", context => finishCalibration(context, context.req.param("id"), "skip"));
   app.post("/v1/chats/:id/initial-calibration/retry", async (context) => {
     try {
       const chatId = context.req.param("id");
@@ -2570,7 +2517,7 @@ export function createApp(dependencies: Dependencies): Hono {
     if (llmStore.config.engine === "server") return context.json({ job: null });
     if(body.modelSettingsFingerprint) db.prepare("INSERT INTO server_meta(key,value) VALUES('risu_model_settings_fingerprint',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(body.modelSettingsFingerprint);
     let leased;
-    try {leased=leaseJob(db,body.workerId,config.leaseSeconds,{canonicalTranslation:body.capabilities?.canonicalTranslation===true,recoverUnstartedLease:true,stateContract:body.capabilities?.stateExtractionV2===true,stateWriting:body.capabilities?.stateWritingFormat===true,eventWriting:body.capabilities?.eventWritingFormat===true,eventWritingE1e:body.capabilities?.eventWritingFormatE1e===true,eventWritingE1f:body.capabilities?.eventWritingFormatE1f===true,stateWritingR10:body.capabilities?.stateWritingFormatR10===true,stateWritingR11:body.capabilities?.stateWritingFormatR11===true});}
+    try {leased=leaseJob(db,body.workerId,config.leaseSeconds,{recoverUnstartedLease:true,stateContract:body.capabilities?.stateExtractionV2===true,stateWriting:body.capabilities?.stateWritingFormat===true,eventWriting:body.capabilities?.eventWritingFormat===true,eventWritingE1e:body.capabilities?.eventWritingFormatE1e===true,eventWritingE1f:body.capabilities?.eventWritingFormatE1f===true,stateWritingR10:body.capabilities?.stateWritingFormatR10===true,stateWritingR11:body.capabilities?.stateWritingFormatR11===true});}
     catch(error) {
       if((error as {code?:string}).code==="PLUGIN_UPDATE_REQUIRED")return context.json({code:"PLUGIN_UPDATE_REQUIRED",error:"기억 플러그인을 업데이트해 주세요."},409);
       throw error;
@@ -2648,12 +2595,12 @@ export function createApp(dependencies: Dependencies): Hono {
       WHERE j.id=? AND j.lease_owner=? AND j.status='leased'`).get(context.req.param("id"), body.workerId) as { type: string; chat_id: string; payload_json: string; attempts: number; profile: any; memory_language: any } | undefined;
       if (!job) return context.json({ error: "Lease not found" }, 409);
       const expectedLanguage = (JSON.parse(job.payload_json || "{}") as { memoryLanguage?: string }).memoryLanguage ?? job.memory_language;
-      if (job.type !== 'canonical_translation' && job.type !== 'memory_group' && job.type !== "relationship_projection" && job.type !== "initial_calibration" && job.type !== "story_consolidation" && job.type !== "ledger_consistency" && job.type !== "quiz" && (body.result as { language?: unknown } | null)?.language !== expectedLanguage) {
+      if (job.type !== 'memory_group' && job.type !== "relationship_projection" && job.type !== "initial_calibration" && job.type !== "story_consolidation" && job.type !== "ledger_consistency" && job.type !== "quiz" && (body.result as { language?: unknown } | null)?.language !== expectedLanguage) {
         return context.json({ error: `Canonical language must be ${expectedLanguage}` }, 400);
       }
       try {
         if (body.reconciliation?.stateRecovery) recordJobStateRecovery(db, context.req.param("id"), body.reconciliation.stateRecovery, body.workerId);
-        const completed = job.type === 'canonical_translation' ? completeCanonicalTranslationJob(db, context.req.param('id'), body.workerId, body.result, embeddings) : job.type === 'memory_group' ? completeMemoryGroupJob(db, context.req.param('id'), body.workerId, body.result) : job.type === "episode"
+        const completed = job.type === 'memory_group' ? completeMemoryGroupJob(db, context.req.param('id'), body.workerId, body.result) : job.type === "episode"
           ? completeEpisodeJob(db, context.req.param("id"), body.workerId, EpisodeCapsuleResultSchema.parse(body.result), body.reconciliation, body.audit)
           : job.type === "initial_calibration"
             ? completeInitialCalibrationJob(db, context.req.param("id"), body.workerId, InitialCalibrationResultSchema.parse(body.result))
@@ -3253,7 +3200,7 @@ export function createApp(dependencies: Dependencies): Hono {
         || embeddings.retryDue;
       const version = createHash('sha256').update(JSON.stringify({ worker, chatStatus, busy, incidentCursor: feed.incidentCursor },
         (key, value) => key === 'controlLeaseUntil' ? undefined : value)).digest('hex');
-      return { ok: true, worker, ...(chatStatus ? { chatStatus } : {}), idleWatch: { version, busy }, ...feed };
+      return { ok: true, worker, ...(chatStatus ? { chatStatus } : {}), idleWatch: { version, busy, activeWait: true }, ...feed };
     };
     let result = read();
     const waitMs = typeof raw.waitMs === 'number' && Number.isFinite(raw.waitMs) ? Math.max(0, Math.min(45_000, raw.waitMs)) : 0;
@@ -3265,9 +3212,9 @@ export function createApp(dependencies: Dependencies): Hono {
     const changeToken = () => JSON.stringify([connectionChanges.get(), db.pragma('data_version', { simple: true }),
       serverWorker.idleWaitToken(body.chatId), embeddings.idleWaitToken]);
     let observedChanges = waitMs > 0 ? changeToken() : undefined;
-    // Long idle intervals still observe remote jobs and incidents within one second.
-    // The client keeps scanning the host and can cancel this wait on any local wake.
-    while (body.chatId && !result.idleWatch.busy && !result.incidents.length && raw.statusVersion === result.idleWatch.version && Date.now() < until && db.open && !context.req.raw.signal.aborted) {
+    // Busy is part of the version. Wake on transitions and progress, not on
+    // every second spent waiting for the same running model call.
+    while (body.chatId && !result.incidents.length && raw.statusVersion === result.idleWatch.version && Date.now() < until && db.open && !context.req.raw.signal.aborted) {
       await new Promise<void>(resolve => {
         const signal = context.req.raw.signal;
         const finish = () => { clearTimeout(timer); signal.removeEventListener('abort', finish); resolve(); };
@@ -3661,23 +3608,6 @@ export function createApp(dependencies: Dependencies): Hono {
       }
     });
   });
-  for (const operation of ['preview', 'start'] as const) app.post(`/v1/chats/:id/canonical-translation/${operation}`, async context => {
-    const body = await context.req.json() as { memoryIds?: unknown };
-    if (!Array.isArray(body.memoryIds) || !body.memoryIds.length || !body.memoryIds.every(id => typeof id === 'string' && id.length)) return context.json({ error: '기억을 선택해 주세요.' }, 400);
-    const memoryIds = body.memoryIds as string[], chatId = context.req.param('id');
-    const budget = { maxInputTokens: llmStore.config.maxInputTokens, maxOutputTokens: llmStore.config.maxOutputTokens, llmTimeoutMs: llmStore.config.llmTimeoutMs };
-    try {
-      if (operation === 'preview') return context.json(previewCanonicalTranslation(db, chatId, memoryIds, budget));
-      return withChatWrite(db, chatId, () => {
-        const result = startCanonicalTranslation(db, chatId, memoryIds, budget);
-        serverWorker.wake();
-        return context.json(result, 202);
-      });
-    } catch (error: any) {
-      if (error.message === 'CHAT_UPGRADING') throw error;
-      return context.json({ error: error.message, code: error.code }, 409);
-    }
-  });
   for (const operation of ['preview', 'create'] as const) app.post(`/v1/chats/:id/memory-groups/${operation}`, async (context) => {
     try {
       const body = await context.req.json() as { batchIds?: unknown; postExtractionReview?: unknown };
@@ -3798,18 +3728,41 @@ export function createApp(dependencies: Dependencies): Hono {
         db.prepare("UPDATE extraction_audits SET status='stale',error='Source fingerprint is no longer current',updated_at=? WHERE id=?").run(Date.now(), audit.id);
         return context.json({ error: "Source fingerprint is no longer current" }, 409);
       }
-      const pending = db.prepare("SELECT id FROM jobs WHERE chat_id=? AND status IN ('queued','leased') AND json_extract(payload_json,'$.retryOfAuditId')=?").get(chatId, audit.id) as { id: string } | undefined;
+      const family = blockingAuditFamily(db, chatId, audit.id);
+      const origin = family.root ?? audit;
+      const pending = db.prepare(`SELECT id FROM jobs WHERE chat_id=? AND status IN ('queued','leased')
+        AND json_extract(payload_json,'$.retryOfAuditId') IN (SELECT value FROM json_each(?))`)
+        .get(chatId, JSON.stringify(family.root ? family.members.map(row => row.id) : [audit.id])) as { id: string } | undefined;
       if (pending) return context.json({ ok: true, jobId: pending.id });
-      const originalJob = db.prepare("SELECT status,payload_json FROM jobs WHERE id=?").get(audit.job_id) as { status: string; payload_json: string } | undefined;
+      const originalJob = db.prepare("SELECT status,payload_json FROM jobs WHERE id=? AND chat_id=?").get(origin.job_id, chatId) as { status: string; payload_json: string } | undefined;
       const originalPayload = JSON.parse(originalJob?.payload_json ?? "{}");
+      // A successful legacy retry could leave its grandparent failed. The
+      // persisted batch owns the result; never ingest its events twice.
+      if (family.root && originalPayload.batchId) {
+        const applied = db.prepare(`SELECT final_json, draft_json FROM extraction_batches
+          WHERE id=? AND chat_id=? AND job_id=? AND kind='extract' AND status='applied'
+            AND source_fingerprint_json=? AND final_json IS NOT NULL`)
+          .get(originalPayload.batchId,chatId,origin.job_id,audit.source_fingerprint_json) as {final_json:string;draft_json:string|null}|undefined;
+        if (applied) {
+          db.transaction(() => {
+            completeSourceCoverage(db,chatId,origin.job_id,originalPayload,{
+              memoryKeys:JSON.parse(applied.final_json).memories.map((memory:{key:string})=>memory.key),
+              memoryScope:originalPayload.batchId, skippedSource:JSON.parse(applied.draft_json ?? "{}").skippedSource,
+            });
+            resolveAuditAttempts(db,chatId,family.members);
+          })();
+          serverWorker.wake();
+          return context.json({ok:true,jobId:origin.job_id});
+        }
+      }
       let retryDraft = JSON.parse(audit.draft_json);
       if (readSmallReviews(retryDraft).length) return context.json({error: "작은 확인 목록에서 후보별로 다시 확인해 주세요."}, 409);
-      const issues = inspectDraftEvidence(db, chatId, sourceMessageIds, retryDraft);
       const sourceRecovery = !evidenceReviewIsBlocking(originalJob?.status, originalPayload);
       const dialogueRecovery: DialogueRecoveryCandidate[] = [];
-      // Already-applied state is not replayed to repair optional evidence.
-      if (sourceRecovery && issues.some((issue) => issue.blocking)) return context.json({ error: "이미 적용된 상태의 근거는 개별 수정이 필요해요. 중복 누적을 막기 위해 전체 재시도를 하지 않았어요." }, 409);
       if (sourceRecovery) {
+        // Select optional targets before repair. Never replay already-applied state.
+        const issues = inspectDraftEvidence(db, chatId, sourceMessageIds, retryDraft);
+        if (issues.some((issue) => issue.blocking)) return context.json({ error: "이미 적용된 상태의 근거는 개별 수정이 필요해요. 중복 누적을 막기 위해 전체 재시도를 하지 않았어요." }, 409);
         const pendingRefs: string[] = JSON.parse(audit.patch_json ?? "{}")?.keepPendingItemRefs ?? [];
         const passages = (retryDraft.sourcePassages ?? []).filter((_item: unknown, index: number) => pendingRefs.includes(`source:${index}`)
           || issues.some((issue) => issue.path.startsWith(`sourcePassages[${index}]`)));
@@ -3835,11 +3788,12 @@ export function createApp(dependencies: Dependencies): Hono {
         if (!passages.length && !dialogueRecovery.length) return context.json({ error: "자동으로 다시 확인할 발췌가 없어요. 보류된 항목의 진단을 확인해 주세요." }, 409);
         retryDraft = { language: retryDraft.language, entities: [], memories, stateObservations: [], sourcePassages: passages };
       }
+      repairEvidenceMessageIds(retryDraft, sourceMessages(db, chatId, sourceMessageIds));
       const timestamp = Date.now();
       const jobId = randomUUID();
       db.transaction(() => {
         db.prepare(`INSERT INTO jobs(id,chat_id,type,status,payload_json,attempts,created_at,updated_at) VALUES(?,?,'audit_retry','queued',?,0,?,?)`)
-          .run(jobId, chatId, JSON.stringify({ ...originalPayload, promptContract: originalPayload.promptContract ?? null, sourceMessageIds, sourceFingerprint: expectedFingerprint, auditDraft: retryDraft, sourceRecovery, sourceRecoveryMetadata: sourceRecovery ? { targets: expectedFingerprint.map(({ messageId, ordinal }) => ({ messageId, ordinal })), matchKinds: originalPayload.sourceRecoveryMetadata?.matchKinds ?? [] } : undefined, dialogueRecovery, trigger: 'retry', retryOfAuditId: audit.id, retryOfJobId: audit.job_id, llmCallStats: { total: 0, repairs: 0, byPurpose: {} }, postExtractionReview: true }), timestamp, timestamp);
+          .run(jobId, chatId, JSON.stringify({ ...manualRetryPayload(originalPayload), promptContract: originalPayload.promptContract ?? null, sourceMessageIds, sourceFingerprint: expectedFingerprint, auditDraft: retryDraft, sourceRecovery, sourceRecoveryMetadata: sourceRecovery ? { targets: expectedFingerprint.map(({ messageId, ordinal }) => ({ messageId, ordinal })), matchKinds: originalPayload.sourceRecoveryMetadata?.matchKinds ?? [] } : undefined, dialogueRecovery, trigger: 'retry', retryOfAuditId: origin.id, retryOfJobId: origin.job_id, llmCallStats: { total: 0, repairs: 0, byPurpose: {} }, postExtractionReview: true }), timestamp, timestamp);
       })();
       serverWorker.wake();
       return context.json({ ok: true, jobId });
@@ -4065,7 +4019,7 @@ export function createApp(dependencies: Dependencies): Hono {
     if(!['rows','story','initial','world','relationships'].includes(context.req.query('view') ?? ''))return context.json(readDashboardMemories(context.req.param('id')));
     const view=context.req.query('view'),chatId=context.req.param('id');
     const all=cachedDashboardMemories(chatId),numbers=sceneNumbers(all.items);
-    const project=(item:any)=>({...Object.fromEntries(['id','cardShape','memoryKey','recognitionOnly','type','title','participants','knownBy','locations','story_time','story_time_normalized','landmark','landmarkKinds','active','bookmarked','pinned','alwaysInject','capsule_parent_id','userOnlyRetry','source_ordinal','source_end_ordinal','created_revision','created_at','updated_at','episode','dashboardOrder','canonicalMixed'].map(key=>[key,item[key]])),
+    const project=(item:any)=>({...Object.fromEntries(['id','cardShape','memoryKey','recognitionOnly','type','title','participants','knownBy','locations','story_time','story_time_normalized','landmark','landmarkKinds','active','bookmarked','pinned','alwaysInject','capsule_parent_id','userOnlyRetry','source_ordinal','source_end_ordinal','created_revision','created_at','updated_at','episode','dashboardOrder'].map(key=>[key,item[key]])),
       ...(view==='rows' || view==='relationships' && item.bookmarked ? {content:item.content} : {}),
       ...(view==='story' ? {keyDialogues:dashboardHomeMemory(item).keyDialogues} : {}),sceneNumber:numbers.get(item.id)});
     if(view==='rows')return context.json({items:all.items.filter(item=>!context.req.query('parent') || item.capsule_parent_id===context.req.query('parent')).map(project)});
@@ -4594,21 +4548,18 @@ export function createApp(dependencies: Dependencies): Hono {
   app.get("/v1/chats/:id/physical-intimacy",context=>context.json(readDashboardPhysicalIntimacy(context.req.param("id"))));
   app.post("/v1/chats/:id/physical-intimacy", async (context) => {
     const chatId = context.req.param("id");
-    const body = await context.req.json() as { participantA?: string; participantB?: string; act?: string; customLabel?: string; initiator?: string; interactionContext?: string; circumstance?: string; sourceMessageId?: string; autoInject?: boolean };
+    const body = await context.req.json() as ManualIntimacyInput;
     return withChatWrite(db, context.req.param('id'), () => {
       const participantA = body.participantA?.trim() ?? "";
       const participantB = body.participantB?.trim() ?? "";
       const act = body.act?.trim() ?? "";
       const customLabel = body.customLabel?.trim() || null;
-      const allowedActs = new Set(["hand_holding", "embrace", "cuddling", "forehead_kiss", "cheek_kiss", "hand_kiss", "lip_kiss", "deep_kiss", "sexual_touch", "manual_sex", "oral_sex", "vaginal_sex", "anal_sex", "other"]);
       if (!participantA || !participantB || participantA.localeCompare(participantB, undefined, { sensitivity: "base" }) === 0) return context.json({ error: "서로 다른 참여자 두 명을 선택해 주세요." }, 400);
       if (!allowedActs.has(act) || (act === "other" && !customLabel)) return context.json({ error: "스킨십 종류를 확인해 주세요." }, 400);
       const contextValue = ["mutual", "initiated", "coerced", "nonconsensual", "ambiguous"].includes(body.interactionContext ?? "") ? body.interactionContext! : "ambiguous";
       const chat = db.prepare("SELECT revision FROM chats WHERE id=?").get(chatId) as { revision: number } | undefined;
       if (!chat) return context.json({ error: "Chat not found" }, 404);
-      const source = body.sourceMessageId
-        ? db.prepare("SELECT message_id,ordinal FROM messages WHERE chat_id=? AND message_id=? AND memory_excluded=0 AND lifecycle IN ('committed','client_pruned') AND host_visibility IN ('active','all_before')").get(chatId, body.sourceMessageId) as { message_id: string; ordinal: number } | undefined
-        : undefined;
+      const source = manualLedgerSource(db, chatId, body.sourceMessageId);
       if (body.sourceMessageId && !source) return context.json({ error: "연결할 수 있는 활성 원문을 찾지 못했어요." }, 400);
       const ordinal = source?.ordinal ?? (db.prepare("SELECT MAX(ordinal) ordinal FROM messages WHERE chat_id=? AND lifecycle IN ('committed','client_pruned')").get(chatId) as { ordinal: number | null }).ordinal;
       const revision = chat.revision + 1;
@@ -4640,7 +4591,7 @@ export function createApp(dependencies: Dependencies): Hono {
     const itemId = context.req.param("itemId");
     const current = db.prepare("SELECT * FROM physical_intimacy_milestones WHERE id=? AND chat_id=? AND active=1").get(itemId, chatId) as any;
     if (!current) return context.json({ error: "기록을 찾지 못했어요." }, 404);
-    const body = await context.req.json() as { participantA?: string; participantB?: string; act?: string; customLabel?: string; initiator?: string; interactionContext?: string; circumstance?: string; sourceMessageId?: string; autoInject?: boolean };
+    const body = await context.req.json() as ManualIntimacyInput;
     return withChatWrite(db, context.req.param('id'), () => {
       const participantA = body.participantA?.trim() || current.participant_a;
       const participantB = body.participantB?.trim() || current.participant_b;
@@ -4649,9 +4600,7 @@ export function createApp(dependencies: Dependencies): Hono {
       if (participantA.localeCompare(participantB, undefined, { sensitivity: "base" }) === 0 || (act === "other" && !customLabel)) return context.json({ error: "입력값을 확인해 주세요." }, 400);
       if (!intimacyMilestoneKeys(act).includes(current.milestone_key)) return context.json({ error: "이 실제 행위는 현재 최초 마일스톤 종류와 맞지 않아요. 기존 행을 삭제하고 새 최초 행위로 추가해 주세요." }, 400);
       const sourceWasEdited = Object.hasOwn(body, "sourceMessageId");
-      const source = body.sourceMessageId
-        ? db.prepare("SELECT message_id,ordinal FROM messages WHERE chat_id=? AND message_id=? AND memory_excluded=0 AND lifecycle IN ('committed','client_pruned') AND host_visibility IN ('active','all_before')").get(chatId, body.sourceMessageId) as { message_id: string; ordinal: number } | undefined
-        : undefined;
+      const source = manualLedgerSource(db, chatId, body.sourceMessageId);
       if (body.sourceMessageId && !source) return context.json({ error: "연결할 수 있는 활성 원문을 찾지 못했어요." }, 400);
       const chat = db.prepare("SELECT revision FROM chats WHERE id=?").get(chatId) as { revision: number };
       const revision = chat.revision + 1;
@@ -5112,7 +5061,7 @@ export function createApp(dependencies: Dependencies): Hono {
       const required = kind === "assertion" ? [body.subject, body.predicate, body.value] : kind === "belief" ? [body.holder, body.subject, body.predicate, body.value] : kind === "promise" ? [body.promisor, body.promisee, body.content] : [];
       if (!kind || required.length === 0 || required.some((value) => !value?.trim())) return context.json({ error: "필수 영문 정본 필드를 입력해 주세요." }, 400);
       const confidence = Math.max(0, Math.min(1, Number(body.confidence ?? (kind === "belief" ? 0.7 : 1))));
-      const source = body.sourceMessageId ? db.prepare("SELECT message_id,ordinal FROM messages WHERE chat_id=? AND message_id=? AND memory_excluded=0 AND lifecycle IN ('committed','client_pruned') AND host_visibility IN ('active','all_before')").get(chatId, body.sourceMessageId) as { message_id: string; ordinal: number } | undefined : undefined;
+      const source = manualLedgerSource(db, chatId, body.sourceMessageId);
       if (body.sourceMessageId && !source) return context.json({ error: "연결할 수 있는 활성 원문을 찾지 못했어요." }, 400);
       const ordinal = source?.ordinal ?? (db.prepare("SELECT MAX(ordinal) ordinal FROM messages WHERE chat_id=? AND lifecycle IN ('committed','client_pruned')").get(chatId) as { ordinal: number | null }).ordinal;
       const evidence = JSON.stringify(source ? [{ messageId: source.message_id }] : []);

@@ -1,4 +1,7 @@
+import { createHash } from "node:crypto";
 import type { RcmDatabase } from "./db.js";
+
+export const sha256 = (value: string): string => createHash("sha256").update(value).digest("hex");
 
 /** Host-owned ordinal fallback syntax does not identify a persistent message. */
 export function isOrdinalFallbackMessageId(chatId: string, messageId: string): boolean {

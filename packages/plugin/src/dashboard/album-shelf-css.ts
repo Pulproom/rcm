@@ -1,12 +1,12 @@
 import { holidayTin } from "../album/themes/holiday-art.js";
 
 export const ALBUM_SHELF_CSS = `
-.album-shelf { padding: 14px 0 32px; }
+.album-shelf { padding: 0 0 32px; }
 .album-shelf-head { display: flex; align-items: flex-end; gap: 16px; margin-bottom: 26px; }
 .album-shelf-head h1 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -.01em; }
 .album-shelf-head p { margin: 4px 0 0; font-size: 13px; color: var(--ink-3); }
 .album-shelf-head .album-shelf-act { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; border-radius: 4px; font-weight: 600; font-size: 14px; background: var(--tungsten); color: var(--album-accent-ink); white-space: nowrap; }
-:root[data-skin="phone"] .album-shelf-head h1 { font-size: 34px; letter-spacing: -.02em; }
+:root[data-skin="phone"] .album-shelf-head h1 { margin-top: 6px; font-size: 34px; line-height: 1.2; letter-spacing: -.02em; }
 :root[data-skin="phone"] .album-shelf-head .album-shelf-act { border-radius: 999px; background: rgba(0,122,255,.12); color: var(--accent-text); }
 :root[data-skin="film"] .album-shelf-head h1 { font-weight: 600; }
 :root[data-skin="film"] .album-shelf-kicker { font: 500 10.5px "Archivo"; font-stretch: 125%; letter-spacing: .28em; color: var(--tungsten); text-transform: uppercase; margin-bottom: 6px; }
@@ -104,9 +104,8 @@ export const ALBUM_SHELF_CSS = `
 :root[data-skin="phone"] .album-shelf-empty .album-shelf-act { border-radius: 999px; background: var(--tungsten); color: #fff; }
 
 @media (max-width: 640px) {
-  .album-shelf { padding: 4px 0 24px; }
+  .album-shelf { padding: 0 0 24px; }
   .album-shelf-head { flex-wrap: wrap; margin-bottom: 18px; }
-  .album-shelf-head h1 { font-size: 30px; }
   .album-shelf-head .album-shelf-act { height: 34px; padding: 0 12px; font-size: 13.5px; }
   .album-shelf-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 14px; }
 }
@@ -123,13 +122,8 @@ export const ALBUM_SHELF_CSS = `
 .album-shelf-menu { grid-column: 2; grid-row: 1 / span 2; justify-self: end; align-self: start; }
 .album-shelf-menu > summary { width: 36px; height: 36px; }
 .album-shelf .album-shelf-menu[open]::before { display: none; }
-.album-shelf .album-shelf-menu[open] > .menu__pop { position: absolute; inset: auto 0 auto auto; width: 210px; min-width: 0; max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); overflow-y: auto; padding: 6px; border-radius: 6px; z-index: 60; }
-.album-shelf .menu__item{background:transparent;color:var(--ink-2);border:0;border-radius:4px;box-shadow:none;font:inherit;padding:8px 12px;appearance:none}
-.album-shelf .menu__item:hover,.album-shelf .menu__item:focus-visible{background:var(--screen-3);color:var(--ink)}
-.album-shelf .menu__item--danger{color:var(--cut)}
+.album-shelf .album-shelf-menu[open] > .menu__pop { position: absolute; inset: auto 0 auto auto; width: 236px; min-width: 0; max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); overflow-y: auto; padding: 6px; border-radius: var(--r-card); background: var(--screen); z-index: 60; }
 .album-shelf .album-shelf-menu[open] > .menu__pop .menu__title { display: none; }
-.album-shelf .album-shelf-menu[open] > .menu__pop .menu__item { min-height: 40px; font-size: 14px; }
-:root[data-skin="phone"] .album-shelf .menu__pop { border-radius: 13px; }
 .album-shelf-empty { min-height: min(520px,65dvh); }
 .album-shelf-empty p { max-width: 100%; }
 .album-shelf .album-shelf-new-card { background: transparent; padding: 0; }
@@ -139,6 +133,5 @@ export const ALBUM_SHELF_CSS = `
   .nav:has([data-tab="albums"]) > button { min-width: 0; white-space: nowrap; font-size: 10.5px; }
   .album-shelf-menu > summary { width: 44px; height: 44px; }
   .album-shelf-meta { grid-template-columns: minmax(0,1fr) 44px; }
-  .album-shelf .album-shelf-menu[open] > .menu__pop .menu__item { min-height: 44px; }
 }
 `;

@@ -2,9 +2,11 @@ import { storyChat } from "../pocket-memory-slot.js";
 import { formatServerError } from "../server-errors.js";
 import { sanitizeDiagnosticText, type ChatLineageStatus, type ManualLineagePreview, type ManualLineagePreviewRequest } from "@rcm/shared";
 import type { ServerClient } from "../api-client.js";
+import { dialogHtml, dialogItems, presentSheet, type DialogItem } from "./film/sheet.js";
+import { formCard, icon } from "./film/ui.js";
 import type { RuntimeState } from "../types.js";
 import type { DashboardData } from "../dashboard.js";
-import { readCurrentContext, syncCompleteSourceLedger, syncCurrentSourceLedger } from "../context.js";
+import { readCurrentContext, syncCurrentSourceLedger } from "../context.js";
 export { syncCompleteSourceLedger, syncCurrentSourceLedger } from "../context.js";
 import { addLog, isChatMemoryEnabled, saveSettings } from "../settings.js";
 import { stopDeletedHostChatWork } from "../activity-state.js";
@@ -24,20 +26,18 @@ export type HostChatInventory = {
   charactersComplete: boolean;
 };
 
-export type DataConfirmation = { action: "rebuild" | "delete"; chatId: string; acknowledged?: boolean };
+export type DataOperation = "rebuild" | "delete";
 
 export type DataViewState = {
   inventoryStatus: "idle" | "loading" | "ready" | "unavailable";
   inventory: HostChatInventoryItem[];
   deletedChatIds?: string[];
   inventoryPartial?: boolean;
-  cleanupConfirmation?: string[];
   cleanupRunning?: boolean;
   cleanupResult?: string;
   cleanupErrorReport?: string;
   query: string;
   filter: "all" | "current" | "other";
-  confirmation?: DataConfirmation;
   backupExportPhase?: "creating" | "downloading";
   backupExportChatId?: string;
   backupExportError?: string;
@@ -289,7 +289,6 @@ export function deletedHostChats(state: RuntimeState, data: Pick<DashboardData, 
 
 export async function scanDeletedHostChats(state: RuntimeState, data: Pick<DashboardData, "adminChats">, view: DataViewState): Promise<void> {
   view.deletedChatIds = [];
-  view.cleanupConfirmation = undefined;
   view.cleanupResult = undefined; view.cleanupErrorReport = undefined;
   view.inventoryPartial = false;
   view.inventoryStatus = "loading";
@@ -326,9 +325,9 @@ export async function deleteServerChatRecords(state: RuntimeState, client: Pick<
 }
 
 
-export async function cleanupDeletedHostChats(state: RuntimeState, client: Pick<ServerClient, "request">, data: Pick<DashboardData, "adminChats">, view: DataViewState): Promise<void> {
-  if (view.cleanupRunning || !view.cleanupConfirmation || view.inventoryStatus !== "ready") return;
-  const confirmed = new Set(view.cleanupConfirmation);
+export async function cleanupDeletedHostChats(state: RuntimeState, client: Pick<ServerClient, "request">, data: Pick<DashboardData, "adminChats">, view: DataViewState, confirmedIds: string[]): Promise<void> {
+  if (view.cleanupRunning || !confirmedIds.length || view.inventoryStatus !== "ready") return;
+  const confirmed = new Set(confirmedIds);
   view.cleanupRunning = true;
   let deleted = 0;
   let skipped = 0;
@@ -371,20 +370,32 @@ export async function setRetrievalDiagnostics(client: Pick<ServerClient, "reques
   }
 }
 
+/** A chat's whole ledger goes, so the sheet offers a backup first and asks for one more switch. */
+export function confirmChatDelete(item: DialogItem, backedUp: boolean): Promise<"confirm" | "backup" | undefined> {
+  const id = "rcm-chat-delete-title";
+  const body = `${dialogItems([item])}<p class="dialog__text">RCM 백업이 없으면 되살릴 수 없어요. Risu 채팅은 그대로예요.</p>${formCard([
+    `<button type="button" class="linkrow" value="backup"><span>${backedUp ? "다시 백업하기" : "먼저 백업하기"}</span>${backedUp ? "<small>백업을 받았어요</small>" : ""}<span class="chev" aria-hidden="true">${icon("chevron")}</span></button>`,
+    '<label class="check"><input type="checkbox" name="ack"><span>원문 기록까지 지워도 돼요</span></label>',
+  ])}`;
+  return presentSheet({ id, html: dialogHtml({ id, title: "RCM 기록을 삭제할까요?", body, confirm: "삭제", danger: true }), ready: dialog => {
+    const confirm = dialog.querySelector<HTMLButtonElement>('button[value="confirm"]')!, ack = dialog.querySelector<HTMLInputElement>('input[name="ack"]')!;
+    confirm.disabled = true;
+    ack.addEventListener("change", () => { confirm.disabled = !ack.checked; });
+  } }, value => value === "confirm" || value === "backup" ? value : undefined);
+}
+
 export const createDataView = (): DataViewState => ({ inventoryStatus: "idle", inventory: [], query: "", filter: "all" });
 type RefreshData = (options?: { forceApply?: boolean }) => Promise<void>;
 type ChooseReview = (title: string, detail: string, defaultEnabled: boolean) => Promise<boolean | undefined>;
 type ConfirmTransfer = (message: string, fallback: boolean, options: MemoryTransferConfirmation) => Promise<boolean>;
 export interface DataController {
-  handleViewAction(action: string | undefined, target: HTMLElement, data: DashboardData): boolean;
   applySearch(query: string): void;
   applyFilter(value: string): void;
-  acknowledgeDelete(input: HTMLInputElement): boolean;
   loadInventory(data: DashboardData, isActive: () => boolean): Promise<void>;
-  cleanup(data: DashboardData): Promise<boolean>;
+  cleanup(data: DashboardData, chatIds: string[]): Promise<boolean>;
   exportBackup(chatId?: string): Promise<void>;
   inheritFromChat(target: HTMLElement, confirm: ConfirmTransfer, alert: (message: string) => Promise<void>, refresh: RefreshData): Promise<void>;
-  confirmOperation(getData: () => DashboardData, chooseReview: ChooseReview, openInitial: (picker?: SetupPicker) => void,
+  runOperation(operation: DataOperation, chatId: string, getData: () => DashboardData, chooseReview: ChooseReview, openInitial: (picker?: SetupPicker) => void,
     currentChatDeleted: (chatId: string) => void): Promise<{ forceApply: boolean } | undefined>;
 }
 
@@ -392,38 +403,15 @@ export interface DataController {
 export function createDataController(state: RuntimeState, view: DataViewState, root: HTMLElement,
   render: () => void, client: ServerClient): DataController {
   return {
-    handleViewAction(action, target, data) {
-      if (action === "open-deleted-chat-cleanup") {
-        if (view.inventoryStatus !== "ready" || view.cleanupRunning) return true;
-        view.confirmation = undefined;
-        view.cleanupConfirmation = deletedHostChats(state, data, view).map(chat => chat.id);
-      } else if (action === "cancel-deleted-chat-cleanup") view.cleanupConfirmation = undefined;
-      else if (action === "open-data-operation") {
-        if (view.cleanupRunning) return true;
-        view.cleanupConfirmation = undefined;
-        view.confirmation = { action: target.dataset.operation as DataConfirmation["action"], chatId: target.dataset.chatId ?? "" };
-      } else if (action === "cancel-data-operation") view.confirmation = undefined;
-      else return false;
-      render();
-      return true;
-    },
     applySearch(query) {
       view.query = query;
       const normalized = query.trim().toLocaleLowerCase();
       root.querySelectorAll<HTMLElement>("[data-data-row]").forEach((row) => { row.hidden = Boolean(normalized) && !row.textContent?.toLocaleLowerCase().includes(normalized); });
     },
     applyFilter(value) { view.filter = value as DataViewState["filter"]; render(); },
-    acknowledgeDelete(input) {
-      const confirmation = view.confirmation;
-      if (input.dataset.action !== "ack-delete" || !confirmation || confirmation.chatId !== input.dataset.chatId) return false;
-      confirmation.acknowledged = input.checked;
-      const confirm = root.querySelector<HTMLButtonElement>('[data-action="confirm-data-operation"][data-operation="delete"]');
-      if (confirm) confirm.disabled = !input.checked;
-      return true;
-    },
-    async cleanup(data) {
+    async cleanup(data, chatIds) {
       if (view.cleanupRunning) return false;
-      const cleanup = cleanupDeletedHostChats(state, client, data, view);
+      const cleanup = cleanupDeletedHostChats(state, client, data, view, chatIds);
       render();
       await cleanup;
       return true;
@@ -507,10 +495,8 @@ export function createDataController(state: RuntimeState, view: DataViewState, r
       }
       return;
     },
-    async confirmOperation(getData, chooseExtractionReviewOverride, openInitial, currentChatDeleted) {
-      if (!view.confirmation) return;
+    async runOperation(operation, chatId, getData, chooseExtractionReviewOverride, openInitial, currentChatDeleted) {
       if (view.cleanupRunning) return;
-      const { action: operation, chatId } = view.confirmation;
       if (operation === "rebuild" && state.current?.chatId !== chatId) {
         throw new Error("다시 만들 채팅을 Risu에서 먼저 열어 주세요. 해당 채팅의 설정 재료를 다시 골라야 해요.");
       }
@@ -541,7 +527,6 @@ export function createDataController(state: RuntimeState, view: DataViewState, r
       }, 120_000).catch(async (error) => {
         if (operation === "rebuild" && error?.code === "INITIAL_SETUP_REQUIRED" && state.current?.chatId === chatId) {
           const picker = { ...await loadSetupPicker(state, chatId), rebuild: { expectedSourceMessages, extractionReviewOverride: extractionReviewOverride as boolean } };
-          view.confirmation = undefined;
           openInitial(picker);
           return { setupRequired: true };
         }
@@ -560,7 +545,6 @@ export function createDataController(state: RuntimeState, view: DataViewState, r
           : `Ledger rebuild queued: ${Number(result.queuedJobs ?? 0)} job(s)`
         : `Data operation completed: ${operation}`, "MEMORY_REBUILD_REQUESTED");
       if (operation === "rebuild" && result.awaitingCalibration) openInitial();
-      view.confirmation = undefined;
       return { forceApply: operation === "delete" };
     },
   };

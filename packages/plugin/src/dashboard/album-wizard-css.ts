@@ -9,7 +9,7 @@ export const ALBUM_WIZARD_CSS = ALBUM_SCENE_PICKER_CSS + String.raw`
 .album-wizard .wizard-main { position: relative; min-width: 0; display: grid; grid-template-rows: auto auto auto; width:100%; }
 .album-wizard .scroll { min-width:0; }
 .album-wizard .chat { content-visibility:auto; contain-intrinsic-block-size:auto 90px; }
-.album-wizard .whead { display: flex; align-items: center; gap: 12px; min-height: 72px; padding: 12px 24px; border-bottom: 1px solid var(--rule); }
+.album-wizard .whead { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 24px; border-bottom: 1px solid var(--rule); }
 .album-wizard .whead .x { width: 36px; height: 36px; margin-left: -8px; display: grid; place-items: center; border-radius: 50%; color: var(--ink-2); }
 .album-wizard .whead .x:hover { background: var(--screen-3); }
 .album-wizard .whead b { font-size: 15px; font-weight: 600; }
@@ -158,8 +158,8 @@ export const ALBUM_WIZARD_CSS = ALBUM_SCENE_PICKER_CSS + String.raw`
 .album-wizard .tint{width:44px;height:44px;background:var(--swatch);border:5px solid var(--house)}
 .album-wizard .sr-only{position:absolute;width:1px;height:1px;opacity:0}
 .album-wizard label:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:3px}
-.album-wizard .wizard-sheet{position:fixed;inset:auto 0 0;max-height:90dvh;overflow:auto;z-index:20;background:var(--house);border:1px solid var(--rule-2);border-radius:16px 16px 0 0;box-shadow:0 -14px 40px #0005;padding:12px 20px}
-.album-wizard .wizard-sheet .peek{display:grid;border:0;padding:12px 0}
+.album-wizard :is(.asheet,.asheet__scrim){position:fixed;z-index:20}
+.album-wizard .wizard-sheet .peek{display:grid;position:static;border:0;padding:4px 0}
 .album-wizard .tot{margin:0}
 @container(max-width:640px){
 .album-wizard .whead .desktop-close,.album-wizard .previous{display:none}
@@ -178,7 +178,7 @@ export const ALBUM_WIZARD_CSS = ALBUM_SCENE_PICKER_CSS + String.raw`
 :root[data-skin=phone] .album-wizard{--wz-top:48px}
 @media(min-width:900px){
 .album-wizard{--wz-top:54px}
-:root[data-skin=phone] .album-wizard{--wz-top:62px;padding-top:14px}
+:root[data-skin=phone] .album-wizard{--wz-top:62px}
 }
 .album-wizard .wizard-main>div:first-child{position:sticky;top:var(--wz-top);z-index:5;background:var(--house)}
 .album-wizard .peek{top:calc(var(--wz-top) + 130px)}

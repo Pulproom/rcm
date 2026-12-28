@@ -1,6 +1,9 @@
-import type { RcmDatabase } from './db.js';
-import { DEFAULT_EXTRACTION_CONTRACTS, EPISODE_CAPSULE_CONTRACT } from './jobs.js';
+import type { RcmDatabase } from "./db.js";
 import { recognitionOnlyMemorySql } from './memory-group-search.js';
+
+export const DEFAULT_EXTRACTION_CONTRACTS: {event:"e1d"|"e1e"|"e1f";state:"r10"|"r11"|null} = {event:"e1f",state:"r11"};
+// Capsule writes events and state together; it does not use E1f/R11 extraction.
+export const EPISODE_CAPSULE_CONTRACT = 'capsule-v1';
 
 export function legacyMemorySummary(db: RcmDatabase, chatId: string): {
   totalMemories: number; legacyMemories: number; legacyBatchIds: string[];

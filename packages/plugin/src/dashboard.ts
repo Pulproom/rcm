@@ -1,4 +1,4 @@
-import { currentStatusClock, observeMemoryClock, selectStatusClock, statusClockHint } from "./status-clock.js";
+import { currentStatusClock, observeMemoryClock, selectStatusClock } from "./status-clock.js";
 import { historyCutBatchTurns, normalizeStatusClocks, latestStoryTime, storyNowTime } from "@rcm/shared";
 import { seedDashboardTranslations, mergeDashboardTranslations } from "./translation.js";
 import type { DashboardTranslations } from "@rcm/shared";
@@ -14,12 +14,12 @@ function dashboardSceneNumbers(memories:any[]):Map<string,number> {
 }
 import { storyGroups, storyActPlaces, storySelection, storyStartOrder } from "@rcm/shared";
 import { createTranslationTemplate } from "./translation.js";
-import {sourcePdfSettings, syncSourcePdfSettings} from './source-pdf-settings.js';
+import {syncSourcePdfSettings} from './source-pdf-settings.js';
 import {sourcePdfUnavailable} from '@rcm/shared';
 import { resolveChatSetting, normalizeCommonSettings } from "./settings.js";
 import { ProcessingController, createProcessingView, renderProcessingHistory, type ProcessingView } from './dashboard/processing-history.js';
-import { memoryHasCanonicalScriptIssue, CANONICAL_LANGUAGE_UI_NAMES, validateContiguousSceneMerge, type CanonicalTranslationPreview } from '@rcm/shared';
-import { canonicalTranslationConfirmation, canonicalSelectionBar, sceneMergeConfirmation, loadCanonicalMenuPreview, followCanonicalTranslation } from './dashboard/canonical-translation.js';
+import { validateContiguousSceneMerge } from '@rcm/shared';
+import { sceneMergeSelectionBar, sceneMergeConfirmation } from './dashboard/scene-merge.js';
 import { isMainCharacterEntity, isPersonEntityType } from "@rcm/shared";
 import { copyText, MANUAL_COPY_MESSAGE } from "./clipboard.js";
 import { clearPrepareFailures, safePrepareFailure, prepareFailureLabel } from "./prepare-diagnostics.js";
@@ -39,7 +39,7 @@ import { setToastDashboard } from './toasts.js';
 import { estimateBackfillCalls } from '@rcm/shared';
 import { createMemoryEvidenceLoader, groupMemoryEvidence, memoryEvidence } from './dashboard/memory-evidence.js';
 import { cachedSourceReceipt } from './api-client.js';
-import { MAX_MEMORY_BUDGET, storyReaderGroupKey as storyGroupKey } from "@rcm/shared";
+import { storyReaderGroupKey as storyGroupKey } from "@rcm/shared";
 import { settingsFailureCode, settingsFailureMessage } from "@rcm/shared";
 import { errorMessage, formatServerError, upgradeErrorReason, ServerRequestError } from "./server-errors.js";
 import { createSetupController, createSetupView, isInitialSetupAction, setupPendingIn } from "./dashboard/setup-actions.js";
@@ -47,30 +47,30 @@ export { filterTimelineMemories, timelineDefaultMemoryId, type TimelineViewState
 import { beginRetryMemorySelection, deleteRetryMemorySelection, createOrganizationController, createTimelineController, createTimelineView, timelineMemoryView, timelineDefaultMemoryId, type TimelineViewState } from "./dashboard/organization-actions.js";
 import { createPeopleController, createPeopleView, isPeopleManagementAction, type PeopleViewState, type PeopleManagementState, type SocialEditor } from "./dashboard/people-actions.js";
 import { createPairController, createPairView, isAnniversaryAction } from "./dashboard/pair-actions.js";
-import { saveChatEnableSettings, readChatSettingsChange, readChatTurnLimits, readChatMemorySettings, assertChatMemoryLanguageSupported, applyChatWorkSettings, applyCurrentChatSettings, syncChatEnabledControl, syncMemoryBudgetControls, syncScopedSettingsControls, validateSettingsNumbers } from "./dashboard/chat-settings-actions.js";
-import { createDataController, createDataView, type DataConfirmation, type DataViewState, withExtractionReviewOverride, syncCompleteSourceLedger, syncCurrentSourceLedger, requireChatMemoryEnabled, clearDeletedChatState, invalidateRestoredChatState, deletedHostChats, setRetrievalDiagnostics, transferCountSummary } from "./dashboard/data-actions.js";
+import { settingsV2, SETTINGS_SECTIONS, SERVER_SETUP_REQUIRED, regexRuleEditor, regexRuleSummary, quizManagementBusy, formatTranslationCacheStats, syncSettingsPage, chooseScopedSetting, revealSettingsControl, type SettingsSection } from "./dashboard/settings-page.js";
+export { settingsV2, SERVER_SETUP_REQUIRED } from "./dashboard/settings-page.js";
+import { dashboardChat, saveChatEnableSettings, readChatSettingsChange, readChatTurnLimits, readChatMemorySettings, assertChatMemoryLanguageSupported, applyChatWorkSettings, applyCurrentChatSettings, syncChatEnabledControl, syncMemoryBudgetControls, validateSettingsNumbers } from "./dashboard/chat-settings-actions.js";
+import { createDataController, createDataView, confirmChatDelete, type DataOperation, type DataViewState, withExtractionReviewOverride, syncCompleteSourceLedger, syncCurrentSourceLedger, requireChatMemoryEnabled, clearDeletedChatState, invalidateRestoredChatState, deletedHostChats, setRetrievalDiagnostics, transferCountSummary } from "./dashboard/data-actions.js";
 export { type HostChatInventoryItem, withExtractionReviewOverride, syncCompleteSourceLedger, requestBackupArchive, type MemoryTransferMode, type MemoryTransferConfirmation, manualMemoryLineageRequest, isMissingLineageIdentityError, type MemoryTransferPreviewResult, previewMemoryTransfer, memoryTransferConfirmation, triggerBackupDownload, clearDeletedChatState, readHostChatInventory, deletedHostChats, scanDeletedHostChats, deleteServerChatRecords, cleanupDeletedHostChats, setRetrievalDiagnostics } from "./dashboard/data-actions.js";
-import { createAttentionController, createAttentionView, loadAttentionDetail, isAttentionMutationAction, reconciliationTarget, type AttentionFilter, type AttentionViewState } from "./dashboard/attention-actions.js";
-import { smallReviewDetail, smallReviewMark } from "./dashboard/small-review.js";
+import { createAttentionController, createAttentionView, loadAttentionDetail, isAttentionMutationAction, reconciliationTarget } from "./dashboard/attention-actions.js";
+import { attentionPage, attentionTechnical } from "./dashboard/attention-page.js";
 import { birthdayMonthDays, CHAT_WORK_HELD_MESSAGE } from "@rcm/shared";
 import { googleTranslationRecords, retranslateGoogleRecords, invalidateChatTranslations, retranslateChatRecords } from "./translation.js";
 import { setupPickerNeeded, discardSetupCapture } from "./setup-sources.js";
 import { setupSourcesPage } from "./dashboard/setup-sources.js";
 import { setAvatarColors } from "./dashboard/person-colors.js";
 import { operationLabel } from "@rcm/shared";
-import { AUXILIARY_CENSORSHIP_RELAXATION } from "@rcm/shared";
 import { isProviderAuthenticationError, isProviderContextLimitError, RISU_AUXILIARY_AUTH_FAILURE_MESSAGE } from "@rcm/shared";
-import { displayedTranslationConnection, translationOutputSettingsChanged, translationConnectionSettings, readTranslationConnectionSettings, updateTranslationConnectionControls, translationNoteSettings, updateNoteStatus } from "./translation-connection-settings.js";
+import { displayedTranslationConnection, translationOutputSettingsChanged, readTranslationConnectionSettings, updateTranslationConnectionControls, updateNoteStatus } from "./translation-connection-settings.js";
 import { auxiliaryModelMissing, MODEL_SETUP_DETAIL, EMBEDDING_SETUP_DETAIL } from "./attention.js";
 import type { TranslationConnectionPublicConfig } from "@rcm/shared";
 import { backgroundTranslationEnabled, callTranslationBatch, withSceneTranslationContext, memoryLocationTranslationRecords, type TranslationRecord } from "./translation.js";
-import { defaultAuxiliaryModelConfig, SERVER_LLM_PROVIDER_OPTIONS } from "@rcm/shared";
 import { diagnosticReason, shareDiagnostic, shareLog, shareReplyTimings, supportFailure, supportJobs, supportTime } from "./support-diagnostics.js";
-import { providerCapability, updateProviderFields } from "./provider-settings.js";
-import { mcpSelectorSettings, readMcpSelectorSettings, updateMcpSelectorControls } from "./mcp-selector-settings.js";
+import { updateProviderFields } from "./provider-settings.js";
+import { readMcpSelectorSettings, updateMcpSelectorControls } from "./mcp-selector-settings.js";
 import { mcpRequestTimeoutMs, type McpSelectorPublicConfig } from "@rcm/shared";
 declare const __RCM_DISTRIBUTION__: boolean;
-import { ANNIVERSARY_KINDS, LANDMARK_KIND_VALUES, StoredLandmarkKindSchema as LandmarkKindSchema, RelationshipProjectionItemSchema, RCM_API_REVISION, RCM_PRODUCT_VERSION, RCM_PLUGIN_VERSION, compareNumericVersions, formatStoryTime, parseStoryTime, estimateTokens, joinDialogueSpans, validateCanonicalRemovalRule, type CalendarEvent, type CanonicalRemovalRule, type ChatLineageStatus, type StoredLandmarkKind as LandmarkKind, type LineageProbeRequest, type LineageProbeResponse, type MemoryLanguage, type RpProfile, type ServerLlmPublicConfig, type ServerWorkerStatus } from "@rcm/shared";
+import { ANNIVERSARY_KINDS, LANDMARK_KIND_VALUES, StoredLandmarkKindSchema as LandmarkKindSchema, RelationshipProjectionItemSchema, RCM_API_REVISION, RCM_PLUGIN_VERSION, compareNumericVersions, formatStoryTime, parseStoryTime, estimateTokens, joinDialogueSpans, validateCanonicalRemovalRule, type CalendarEvent, type CanonicalRemovalRule, type ChatLineageStatus, type StoredLandmarkKind as LandmarkKind, type LineageProbeRequest, type LineageProbeResponse, type MemoryLanguage, type RpProfile, type ServerLlmPublicConfig, type ServerWorkerStatus } from "@rcm/shared";
 import { openChristmasMail } from "./dashboard/christmas-mail.js";
 import { MAIL_CSS } from "./dashboard/phone/mail-css.js";
 import { SERVER_STATUS_TIMEOUT_MS, type ChatViewPreferences, ServerClient } from "./api-client.js";
@@ -80,7 +80,6 @@ import { addLog, rememberDiagnosticSecrets, defaults, isChatMemoryEnabled, norma
 import type { ActivityProgress, InitialCalibrationActivity, PluginSettings, RuntimeState, TranslationDisplay } from "./types.js";
 import { drainWorker, reconcileAutomaticServerPause } from "./worker.js";
 import { readServerModelConnection, testSettingsConnection } from "./connection-tests.js";
-import { connectionCheck } from "./dashboard/film/ui.js";
 import { manualRetryState, otherChatMemoryWork, updateWorkerMenuButton, widgetState } from "./attention.js";
 import { foldedOriginals } from "./dashboard/compression-view.js";
 import { createOrganizationView, memoryOrganization } from './memory-organization.js';
@@ -94,12 +93,12 @@ import { syncQuizSettings } from "./quiz-sync.js";
 import { installServerUpdate, observeServerUpdateVersion, pluginUpdateNeeded, refreshUpdateStatus } from "./updates.js";
 import { createDashboardNavigationController, dashboardScrollOwner, documentScroller, handleDashboardNavigationAction, handleSentNowNavigation, NavigationStack, type DashboardNavigationRefresh, type ViewSnapshot } from "./dashboard/navigation.js";
 import { matchPersonaEntity } from "./persona.js";
-import { buildPairs, normalizeName, entityForName, entityProminence, intimacyLabelTranslationKey, milestoneLabel, pairKey, PERSON_PROMINENCE_OPTIONS, relationshipLabelTranslationKey, relationshipSummaryLabel } from "./dashboard/pairs.js";
+import { buildPairs, entityForName, entityProminence, intimacyLabelTranslationKey, milestoneLabel, pairKey, PERSON_PROMINENCE_OPTIONS, relationshipLabelTranslationKey, relationshipSummaryLabel } from "./dashboard/pairs.js";
 import { installRelationshipFlowScrub, layoutRelationshipFlow, renderFlowReadout, type RelationshipFlowView } from "./dashboard/relationship-flow-view.js";
 import { pairSceneCount, renderRelationshipRow, renderPairDetail, type PairDiaryFilter, type PairDiarySort } from "./dashboard/pair-detail.js";
 import { landmarkLabel } from "./dashboard/diary.js";
 import { isRecognitionMemory } from "@rcm/shared";
-import { addressEditorForm, affiliationLabel, buildPersonDetail, organizationMark, profileAliases, renderPersonDetail, SOCIAL_KNOWLEDGE_LEVEL_LABELS } from "./dashboard/person.js";
+import { addressEditorForm, socialEditorForm, affiliationLabel, buildPersonDetail, organizationMark, profileAliases, renderPersonDetail, SOCIAL_KNOWLEDGE_LEVEL_LABELS } from "./dashboard/person.js";
 import { buildNowPage, overduePromiseEntries, pendingAttentionCount, renderNowPage, toggleNowAlwaysInject, type NowFilter, type NowSort, type NowView } from "./dashboard/now.js";
 import { buildRecordChains, POLARITY_LABELS, predicateLabel, PROMISE_STATUS_LABELS, STATE_KIND_LABELS } from "./dashboard/record-history.js";
 import { renderLockHome, HOME_WIDGET_DEFS, type HomeWidgetKey } from "./dashboard/phone/home.js";
@@ -111,7 +110,7 @@ import { dailyMemoryKey, selectDailyMemory, type DailyMemoryView } from "./dashb
 import { holidayForStoryDate } from "./dashboard/holidays.js";
 import { birthdayPeople, birthdaysForStoryDate } from "./dashboard/birthdays.js";
 import { birthdayMark, holidayMark, HOLIDAY_CSS } from "./dashboard/holiday-view.js";
-import { selectWallpaper, wallpaperPicker, WALLPAPER_CSS } from "./dashboard/phone/wallpaper.js";
+import { holdHomeScreen, selectWallpaper, WALLPAPER_CSS } from "./dashboard/phone/wallpaper.js";
 import { createHomePhoto } from "./dashboard/phone/home-photo.js";
 import { createHomeSnow, SNOW_CSS } from "./dashboard/snow.js";
 import { renderDailyMemory } from "./dashboard/daily-memory-view.js";
@@ -119,9 +118,10 @@ import { MemoryLandmarkPatchQueue } from "./dashboard/landmark-mutations.js";
 import { buildCrumbs, decorateFoldSummaries, handleShellNavigationAction, icon, renderFoldSummary, renderShell } from "./dashboard/shell.js";
 import { PHONE_CSS } from "./dashboard/phone/css.js";
 import { lex } from "./dashboard/lexicon.js";
-import { detailAccessLine, everyoneCheck, avatar, btn, contactRow, empty, errorDetails, field, filters, fold, frame, iconBtn, loading, menu, notice, statusList, secretInput, toggleSecretInput, maskSecretInputs, tabs as filmTabs, type MenuItem } from "./dashboard/film/ui.js";
+import { openPageSheet, confirmDelete, dialogHtml, objectOf, presentSheet, type DialogItem } from "./dashboard/film/sheet.js";
+import { accessHeading, accessLabel, accessLine, actionAttrs, cellRows, linkRow, row, sheetRow, detailAccessLine, editScreen, everyoneCheck, avatar, btn, cells, contactRow, empty, errorDetails, field, filters, fold, formatRelativeTime, formBar, formCard, formDelete, iconBtn, loading, menu, notice, segField, selectionBar, sheetHtml, statusList, toggleSecretInput, maskSecretInputs, tabs as filmTabs, type MenuItem } from "./dashboard/film/ui.js";
 import { nameHtml, personLabels } from "./dashboard/film/names.js";
-import { sceneDate, slugline } from "./dashboard/film/scene.js";
+import { sceneDate, slugline, storyClock, storyDayHeading, storyDayText } from "./dashboard/film/scene.js";
 import { actScenes, orderStoryMemories, isScene, pickFrames, sceneLocator, sceneNumbers, storyScenes } from "./dashboard/scenes.js";
 import { buildCast } from "./dashboard/film/cast.js";
 import { installMenuController } from "./dashboard/film/menu.js";
@@ -130,11 +130,11 @@ import { buildHomePairs, homePencilCounts, homeRecentMemories, injectedStateRows
 import { sentPage, sentWidget, type SentData, type SentPerson, type SentScene, type SentView } from "./dashboard/sent.js";
 
 import { recoveryCard, recoverySheet, recoveryProgress } from './dashboard/gap-recovery.js';
-import { renderUpgradeCard, renderUpgradeLine, openUpgradeSheet } from './dashboard/upgrade.js';
+import { renderUpgradeCard, upgradeCanWait, renderUpgradeLine, openUpgradeSheet } from './dashboard/upgrade.js';
 import { createMemoryEditController, isMemoryEditAction } from "./dashboard/memory-edit-actions.js";
 import { memoryDeliveryTokens, invalidateAutomaticTurnPacket, toggleAlwaysInject } from './dashboard/memory-delivery.js';
 
-export type Tab = "albums" | "overview" | "initial" | "story" | "timeline" | "relationships" | "world" | "reviews" | "conflicts" | "operations" | "data" | "settings";
+export type Tab = "albums" | "overview" | "initial" | "story" | "timeline" | "relationships" | "world" | "reviews" | "operations" | "data" | "settings";
 
 export function mergeCompleteBackupSettings(current: PluginSettings, restored: unknown): PluginSettings {
   if (!restored || typeof restored !== "object" || !supportedSettingsRevision((restored as { settingsRevision?: unknown }).settingsRevision)) return current;
@@ -167,7 +167,7 @@ export function isBenignDashboardActionError(action: string | undefined, error: 
   return (error instanceof Error && ["AbortError", "CanceledError", "CancelledError"].includes(error.name))
     || (error instanceof ServerRequestError && error.status === 409 && (action === "initial-confirm" || action === "initial-skip"));
 }
-type WorldEditor = { promiseStatus?: string; social?: boolean; kind: "assertion" | "belief" | "promise"; id?: string; mode: "create" | "edit" | "end" | "delete"; stateKind?: string; subject?: string; target?: string; relationKind?: string; lockSubject?: boolean };
+type WorldEditor = { promiseStatus?: string; social?: boolean; kind: "assertion" | "belief" | "promise"; id?: string; mode: "create" | "edit"; stateKind?: string; subject?: string; target?: string; relationKind?: string; lockSubject?: boolean };
 type IntimacyEditor = { id?: string; participantA?: string; participantB?: string };
 export function relationshipSheetEditorsAfterSwitch(
   dirty: boolean,
@@ -196,10 +196,9 @@ export function relationshipSheetEditorsAfterSwitch(
 const relationshipLandmarkKinds = new Set(["first_met", "romantic_relationship_established", "engagement", "marriage", "separation", "romantic_relationship_ended", "reunion", "divorce", "anniversary_basis"]);
 
 // Product-owned action IDs and form IDs shared by dashboard editors.
-const upgradeEditActions = new Set(`add-access-holder add-initial-entity anniversary-pick apply-probed-lineage approve-backfill backfill-social confirm-data-operation confirm-delete-world confirm-end-world confirm-entity-delete confirm-deleted-chat-cleanup decline-lineage delete delete-anniversary delete-conflict delete-initial-entity delete-intimacy delete-memory delete-queue delete-social delete-world designate-anniversary edit-address edit-detail-access edit-intimacy edit-memory edit-person edit-relationship edit-social edit-story-overview edit-world end-world go-entity-merge hide-anniversary inherit-from-chat initial-confirm initial-retry initial-skip load-story-overview-backup merge-entities-final new-anniversary new-first-met new-intimacy new-manual-memory new-person new-social new-world open-data-operation open-deleted-chat-cleanup open-entity-delete open-person-color open-setup-sources preview-entity-merge progress-remaining_not_yet progress-restore rebuild rebuild-story-spine regenerate-canonical regenerate-episode remove-access-holder reset-person-color reset-relationship-auto resolve-conflict resolve-reconciliation resolve-small-review resolve-small-review-bulk restore-cancelled restore-crumb retry-extraction-audit retry-failed revert-lineage save-initial-entity save-initial-relationship select-lineage set-persona set-profile setup-skip setup-submit swap-relation toggle-always-inject toggle-anniversary-always toggle-bookmark toggle-memory toggle-pin toggle-story-hidden toggle-story-index toggle-story-memory toggle-story-pin`.split(' '));
+const upgradeEditActions = new Set(`add-access-holder add-initial-entity anniversary-pick apply-probed-lineage approve-backfill backfill-social decline-lineage delete delete-anniversary delete-conflict delete-initial-entity delete-intimacy delete-memory delete-queue delete-social delete-world designate-anniversary edit-address edit-detail-access edit-intimacy edit-memory edit-person edit-relationship edit-social edit-story-overview edit-world end-world go-entity-merge hide-anniversary inherit-from-chat initial-confirm initial-retry initial-skip load-story-overview-backup merge-entities-final new-anniversary new-first-met new-intimacy new-manual-memory new-person new-social new-world open-data-operation open-deleted-chat-cleanup open-entity-delete open-person-color open-setup-sources preview-entity-merge progress-remaining_not_yet progress-restore rebuild rebuild-story-spine regenerate-canonical regenerate-episode remove-access-holder reset-person-color reset-relationship-auto resolve-conflict resolve-reconciliation resolve-small-review resolve-small-review-bulk restore-cancelled restore-crumb retry-extraction-audit retry-failed revert-lineage save-initial-entity save-initial-relationship select-lineage set-persona set-profile setup-skip setup-submit swap-relation toggle-always-inject toggle-anniversary-always toggle-bookmark toggle-memory toggle-pin toggle-story-hidden toggle-story-memory toggle-story-pin`.split(' '));
 for (const action of ['edit-seed','now-cleanup','resplit-extraction','gap-start','gap-retry','progress-cell','organization-add-memory','organization-compress-execute','organization-compress-manual','organization-compress-unpack','organization-create-group','organization-discard-group','organization-ungroup','organization-memory-exclusion','organization-release-hold','organization-apply-regeneration','organization-discard-regeneration']) upgradeEditActions.add(action);
 upgradeEditActions.add('toggle-now-always-inject');
-upgradeEditActions.add('translate-canonical');
 upgradeEditActions.add('merge-scenes');
 const editorFormIds = "pair-progress-form memory-form manual-memory-form story-overview-form intimacy-form social-form world-state-form relationship-form anniversary-form anniversary-new-form detail-access-form memory-line-form calendar-event-form".split(" ");
 const editorInputSelector = [...editorFormIds.map(id => "#" + id), ".person-editor", ".initial-relationship-editor"].join(", ");
@@ -210,7 +209,6 @@ for (const action of ['edit-detail-text','edit-event-reason','hide-detail','hide
 upgradeEditActions.delete('toggle-story-memory');
 // Development diagnostics never ship: the distribution build folds this away with the action itself.
 if (typeof __RCM_DISTRIBUTION__ === "undefined" || !__RCM_DISTRIBUTION__) upgradeEditActions.add("toggle-retrieval-diagnostics");
-upgradeEditActions.delete('toggle-story-index');
 function isUpgradeEditControl(control: HTMLElement): boolean {
   if (control.matches('form')) return upgradeEditForms.has(control.id) || control.matches('.person-editor, .initial-relationship-editor, .reconciliation-edit');
   if (upgradeEditActions.has(control.dataset.action ?? '')) return true;
@@ -218,7 +216,7 @@ function isUpgradeEditControl(control: HTMLElement): boolean {
   const formId = control.getAttribute('form') ?? form?.id ?? '';
   if (control.dataset.action === 'submit-form') return upgradeEditForms.has(control.dataset.formId ?? form?.id ?? '');
   if (control.matches('input,select,textarea,button[type="submit"]')) {
-    if (formId === 'settings-form') return !['chatEnabled','characterEnabled'].includes(control.getAttribute('name') ?? '');
+    if (formId === 'settings-form') return !['chatEnabled','characterEnabled'].includes(control.dataset.scopedSwitch ?? control.getAttribute('name') ?? '');
     return upgradeEditForms.has(formId) || Boolean(control.closest('.person-editor, .initial-relationship-editor, .reconciliation-edit'));
   }
   return false;
@@ -292,7 +290,7 @@ export function editableLandmarkKinds(text: string, existing: LandmarkKind[], pa
 
 /** Checkboxes commit their choice immediately; they are not text editors. */
 export function isDashboardEditingControl(element: HTMLElement): boolean {
-  return element.matches('input, select, textarea') && !['now-check','retry-memory-check','canonical-memory-check'].includes(element.dataset.action ?? '');
+  return element.matches('input, select, textarea') && !['now-check','retry-memory-check','timeline-memory-check'].includes(element.dataset.action ?? '');
 }
 
 export function restoreDashboardActionFocus(root: ParentNode, previous: HTMLElement): void {
@@ -309,15 +307,17 @@ export function resetTimelineDetailScroll(scope: ParentNode): void {
 export type StoryViewState = {
   selectedGroupId: string;
   query: string;
-  indexOpen: boolean;
   expandedMemoryId: string;
   editingOverview?: boolean;
   overviewDraft?: string;
   overviewExpanded?: boolean;
   /** The season (story part) on screen; empty follows the selected act. */
   selectedPart?: string;
-  /** A part or character detail open in the story sheet: `part|<season>` or `flow|<act>|<index>`. */
+  /** What the story sheet shows: `part|<season>`, `flow|<act>|<index>` or `beats|<act>`. */
   detailSheet?: string;
+  /** On a phone the chosen act has the page to itself; the contents wait behind 줄거리 at this scroll position. */
+  actOpen?: boolean;
+  contentsScroll?: number;
 };
 
 type StoryOverviewBackup = RuntimeState["settings"]["storyOverviewBackups"][string];
@@ -412,7 +412,7 @@ export interface DashboardData {
     mcpSelector?:McpSelectorPublicConfig;
     translationConnection?:TranslationConnectionPublicConfig;
     serverWorker?: ServerWorkerStatus;
-    capabilities?: { christmasMail?: boolean; canonicalTranslation?: boolean; memoryAlbum?: boolean; memoryLineEditing?: boolean; recallPortfolioV2?: boolean; mcpAtomDelta?: boolean; memoryToolReadiness?: boolean; initialCalibration?: boolean; initialRelationshipProjection?: boolean; relationshipProjectionCursor?: boolean; offscreenPromises?: boolean; extractionAudit?: boolean; atomAccess?: boolean; beliefLifecycle?: boolean; reconciliationReview?: boolean; perspectiveResolution?: boolean; ingestionState?: boolean; qualitativeRelationships?: boolean; memoryDetails?: boolean; intimacyMilestones?: boolean; npcProminence?: boolean; adaptiveExtraction?: boolean; multilingualCanonicalMemory?: boolean; extractionGrouping?: boolean; promptCoverageSuppression?: boolean; durableLedger?: boolean; chatLineage?: boolean; manualLineageTransfer?: boolean; dashboardLineageProbe?: boolean; readOnlyLineageProbe?: boolean; recallCoverage?: boolean; socialKnowledge?: boolean; lineageAcknowledgement?: boolean; packetContractV2?: boolean; physicalIntimacy?: boolean; typedLandmarks?: boolean; resolvedRelationshipBaseline?: boolean; manualLedgerEditing?: boolean; memoryToolControl?: boolean; shortMemoryRefs?: boolean; multiGenerationLineage?: boolean; injectionManifest?: boolean; ledgerHistory?: boolean; typedSexMilestones?: boolean; deepRecall?: boolean; aspectProvenance?: boolean; creativeUnknownStates?: boolean; retrievalPlannerV2?: boolean; extractionBatches?: boolean; episodeRegeneration?: boolean; canonicalSuffixRegeneration?: boolean; storySpine?: boolean; storySpineV2?: boolean; memoryBudgetPresets?: boolean; holderMemoryTraces?: boolean; canonicalSourceNormalization?: boolean; editProtection?: boolean; cognitiveActivation?: boolean; serverServiceTier?: boolean; chatOperationLifecycleV2?: boolean; turnLineageDiscovery?: boolean; ledgerConsistencyBarrier?: boolean; canonicalLedgerIdentity?: boolean; providerJsonMode?: boolean; stateReconciliationV3?: boolean; pipelineRetryStatus?: boolean; repairDiagnosticsV2?: boolean; operationRunAccounting?: boolean; persistentBackfillResult?: boolean; retrievalDiagnostics?: boolean; memoryQuiz?: boolean; quizManagement?: boolean; sceneMerge?: boolean; dialogueHiding?: boolean; memoryLineStoryRewriteOption?: boolean; calendarEvents?: boolean; dashboardViews?: boolean; dashboardProjection?: boolean };
+    capabilities?: { christmasMail?: boolean; newYearMail?: boolean; memoryAlbum?: boolean; memoryLineEditing?: boolean; recallPortfolioV2?: boolean; mcpAtomDelta?: boolean; memoryToolReadiness?: boolean; initialCalibration?: boolean; initialRelationshipProjection?: boolean; relationshipProjectionCursor?: boolean; offscreenPromises?: boolean; extractionAudit?: boolean; atomAccess?: boolean; beliefLifecycle?: boolean; reconciliationReview?: boolean; perspectiveResolution?: boolean; ingestionState?: boolean; qualitativeRelationships?: boolean; memoryDetails?: boolean; intimacyMilestones?: boolean; npcProminence?: boolean; adaptiveExtraction?: boolean; multilingualCanonicalMemory?: boolean; extractionGrouping?: boolean; promptCoverageSuppression?: boolean; durableLedger?: boolean; chatLineage?: boolean; manualLineageTransfer?: boolean; dashboardLineageProbe?: boolean; readOnlyLineageProbe?: boolean; recallCoverage?: boolean; socialKnowledge?: boolean; lineageAcknowledgement?: boolean; packetContractV2?: boolean; physicalIntimacy?: boolean; typedLandmarks?: boolean; resolvedRelationshipBaseline?: boolean; manualLedgerEditing?: boolean; memoryToolControl?: boolean; shortMemoryRefs?: boolean; multiGenerationLineage?: boolean; injectionManifest?: boolean; ledgerHistory?: boolean; typedSexMilestones?: boolean; deepRecall?: boolean; aspectProvenance?: boolean; creativeUnknownStates?: boolean; retrievalPlannerV2?: boolean; extractionBatches?: boolean; episodeRegeneration?: boolean; canonicalSuffixRegeneration?: boolean; storySpine?: boolean; storySpineV2?: boolean; memoryBudgetPresets?: boolean; holderMemoryTraces?: boolean; canonicalSourceNormalization?: boolean; editProtection?: boolean; cognitiveActivation?: boolean; serverServiceTier?: boolean; chatOperationLifecycleV2?: boolean; turnLineageDiscovery?: boolean; ledgerConsistencyBarrier?: boolean; canonicalLedgerIdentity?: boolean; providerJsonMode?: boolean; stateReconciliationV3?: boolean; pipelineRetryStatus?: boolean; repairDiagnosticsV2?: boolean; operationRunAccounting?: boolean; persistentBackfillResult?: boolean; retrievalDiagnostics?: boolean; memoryQuiz?: boolean; quizManagement?: boolean; sceneMerge?: boolean; dialogueHiding?: boolean; memoryLineStoryRewriteOption?: boolean; calendarEvents?: boolean; dashboardViews?: boolean; dashboardProjection?: boolean };
   };
   memories: any[];
   storySpine: any;
@@ -523,7 +523,6 @@ export function dashboardDatasetsForTab(tab: Tab): DashboardChatDataset[] {
     relationships: ["pairProgress", "memories", "relationships", "entities", "world", "socialKnowledge", "physicalIntimacy", "viewPreferences", "initialCalibration", "status"],
     world: ["memories", "world", "entities", "relationships", "viewPreferences", "calendarEvents", "initialCalibration", "conflicts", "reviews", "audits", "status"],
     reviews: ["conflicts", "reviews", "audits", "status"],
-    conflicts: ["conflicts", "status"],
     operations: ["jobs", "status"],
     data: ["status"],
     settings: ["status", "entities"],
@@ -630,112 +629,38 @@ export async function chooseSimulationBackfill(
   estimatedTokens: number,
 ): Promise<boolean | undefined> {
   if (typeof document === "undefined" || typeof window === "undefined") return undefined;
-  const dialog = document.createElement("dialog");
-  dialog.className = "review-choice-dialog";
-  dialog.setAttribute("aria-labelledby", "simulation-backfill-title");
-  dialog.innerHTML = `<div class="review-choice-dialog__body"><h2 id="simulation-backfill-title">World Simulation으로 변경</h2><p>유형만 바꾸거나, 과거 기록을 다시 추출해 World Simulation 기억까지 준비할 수 있어요.</p><fieldset class="review-choice-options"><legend>과거 기록 처리</legend><label><input type="radio" name="simulation-backfill" value="type-only" checked><span><strong>유형만 변경</strong><small>앞으로의 대화부터 World Simulation 방식으로 처리해요.</small></span></label><label><input type="radio" name="simulation-backfill" value="backfill"><span><strong>과거 기록 다시 추출</strong><small>과거 원문 약 ${escapeHtml(estimatedTokens.toLocaleString())} 입력 토큰을 처리해요. 호출량과 비용이 늘어날 수 있어요.</small></span></label></fieldset><div class="actions"><button class="btn btn--primary" type="button" value="apply">변경</button><button class="btn" type="button" value="cancel">취소</button></div></div>`;
-  document.body.append(dialog);
-  try {
-    return await new Promise<boolean | undefined>((resolve) => {
-      let settled = false;
-      const settle = (choice: boolean | undefined) => {
-        if (settled) return;
-        settled = true;
-        resolve(choice);
-      };
-      dialog.addEventListener("click", (event) => {
-        const button = (event.target as Element | null)?.closest<HTMLButtonElement>("button[value]");
-        if (!button) return;
-        if (button.value === "apply") {
-          const checked = dialog.querySelector<HTMLInputElement>('input[name="simulation-backfill"]:checked');
-          dialog.close(checked?.value ?? "type-only");
-          return;
-        }
-        dialog.returnValue = "cancel";
-        dialog.close();
-      });
-      dialog.addEventListener("cancel", (event) => {
-        event.preventDefault();
-        dialog.returnValue = "cancel";
-        dialog.close();
-      });
-      dialog.addEventListener("close", () => settle(dialog.returnValue === "backfill" ? true : dialog.returnValue === "type-only" ? false : undefined), { once: true });
-      dialog.showModal();
-    });
-  } finally {
-    dialog.remove();
-  }
-}
-
-/** Shared themed messages; native dialog supplies focus trapping and Escape. */
-/** Film dialog markup; buttons stack on phones (cancel below). A destructive confirm names its verb and uses danger-solid. */
-/** `keep` marks a dialog whose safe default is the cancel choice (e.g. an optional paid action): cancel carries the emphasis. */
-export function dialogHtml(opts: { id: string; title: string; body: string; confirm: string; cancel?: string; danger?: boolean; notice?: boolean; keep?: boolean }): string {
-  const confirm = `<button type="button" class="btn ${opts.danger ? "btn--danger-solid" : opts.keep ? "btn--secondary" : "btn--primary"}" value="confirm"${opts.notice ? " autofocus" : ""}>${escapeHtml(opts.confirm)}</button>`;
-  const cancel = opts.notice ? "" : `<button type="button" class="btn ${opts.keep ? "btn--primary" : "btn--quiet"}" value="cancel" autofocus>${escapeHtml(opts.cancel ?? "취소")}</button>`;
-  return `<h3 id="${opts.id}">${escapeHtml(opts.title)}</h3>${opts.body}<div class="dialog__actions">${cancel}${confirm}</div>`;
+  const id = "simulation-backfill-title";
+  const option = (value: string, label: string, hint: string, checked = false) => `<label class="check"><input type="radio" name="simulation-backfill" value="${value}"${checked ? " checked" : ""}><span>${label}<small>${escapeHtml(hint)}</small></span></label>`;
+  const body = formCard([
+    option("type-only", "유형만 변경", "앞으로의 대화부터 World Simulation 방식으로 처리해요.", true),
+    option("backfill", "과거 기록 다시 추출", `과거 원문 약 ${estimatedTokens.toLocaleString()} 입력 토큰을 처리해요. 호출량과 비용이 늘어날 수 있어요.`),
+  ], { title: "과거 기록 처리" });
+  return presentSheet({ id, html: dialogHtml({ id, title: "World Simulation으로 바꿀까요?", body, confirm: "변경" }) },
+    (value, dialog) => value === "confirm" ? dialog.querySelector<HTMLInputElement>('input[name="simulation-backfill"]:checked')?.value === "backfill" : undefined);
 }
 
 export async function chooseMemoryCreation(): Promise<'manual' | 'source' | undefined> {
-  const dialog = document.createElement('dialog');
-  dialog.className = 'scene-sheet film create-sheet';
-  dialog.setAttribute('aria-labelledby', 'memory-create-title');
-  const option = (action: 'manual' | 'source', glyph: string, title: string, hint: string) => `<button type="button" class="create-opt" data-action="${action}"><span class="create-opt__ico">${icon(glyph)}</span><span class="create-opt__txt"><b>${title}</b><small>${hint}</small></span><span class="chev" aria-hidden="true">${icon('chevron')}</span></button>`;
-  dialog.innerHTML = `<div class="scene-sheet__body"><h2 class="scene-sheet__title" id="memory-create-title">기억 추가</h2><div class="create-sheet__list">${option('manual', 'pencil', '직접 쓰기', '내용을 직접 입력해요')}${option('source', 'search', '원문에서 만들기', '원문을 골라 빠진 기억을 찾아요')}</div><div class="create-sheet__foot">${btn('닫기', { kind: 'quiet', action: 'close' })}</div></div>`;
-  document.body.append(dialog);
-  try {
-    return await new Promise(resolve => {
-      dialog.addEventListener('click', event => {
-        const choice = (event.target as HTMLElement).closest<HTMLElement>('[data-action]')?.dataset.action;
-        if (choice) dialog.close(choice);
-        else if (event.target === dialog) dialog.close();
-      });
-      dialog.addEventListener('close', () => resolve(dialog.returnValue === 'manual' || dialog.returnValue === 'source' ? dialog.returnValue : undefined), { once: true });
-      dialog.showModal();
-    });
-  } finally { dialog.remove(); }
+  const id = 'memory-create-title';
+  const option = (value: 'manual' | 'source', glyph: string, title: string, hint: string) => `<button type="button" class="create-opt" value="${value}"><span class="create-opt__ico">${icon(glyph)}</span><span class="create-opt__txt"><b>${title}</b><small>${hint}</small></span><span class="chev" aria-hidden="true">${icon('chevron')}</span></button>`;
+  const body = cells([option('manual', 'pencil', '직접 쓰기', '내용을 직접 입력해요'), option('source', 'search', '원문에서 만들기', '원문을 골라 빠진 기억을 찾아요')]);
+  return presentSheet({ id, html: sheetHtml({ id, title: '기억 추가', body }) }, value => value === 'manual' || value === 'source' ? value : undefined);
 }
 
-export async function confirmDashboard(message: string, notice = false, labels: { confirm?: string; cancel?: string; title?: string; danger?: boolean; keep?: boolean; bodyHtml?: string; className?: string } = {}): Promise<boolean> {
-  const dialog = document.createElement("dialog");
-  dialog.className = `dialog film${labels.className ? ` ${labels.className}` : ""}`;
-  dialog.setAttribute("aria-labelledby", "rcm-message-title");
-  dialog.innerHTML = dialogHtml({ id: "rcm-message-title", title: labels.title ?? (notice ? "RCM 안내" : "작업 확인"), body: labels.bodyHtml ?? `<p class="dialog__text">${escapeHtml(message)}</p>`, confirm: labels.confirm ?? "확인", cancel: labels.cancel, danger: labels.danger, keep: labels.keep, notice });
-  document.body.append(dialog);
-  try {
-    return await new Promise<boolean>((resolve) => {
-      // PocketRisu's plugin iframe can disallow form submission, including
-      // method="dialog". Close explicitly so pointer and keyboard activation work.
-      dialog.addEventListener("click", (event) => {
-        const button = (event.target as Element | null)?.closest<HTMLButtonElement>("button[value]");
-        if (button) dialog.close(button.value);
-      });
-      dialog.addEventListener("close", () => resolve(dialog.returnValue === "confirm"), { once: true });
-      dialog.showModal();
-    });
-  } finally { dialog.remove(); }
+export async function confirmDashboard(message: string, notice = false, labels: { confirm?: string; cancel?: string; title?: string; keep?: boolean; bodyHtml?: string; className?: string } = {}): Promise<boolean> {
+  const id = "rcm-message-title";
+  const body = labels.bodyHtml ?? (message ? `<p class="dialog__text">${escapeHtml(message)}</p>` : "");
+  return presentSheet({ id, className: labels.className, html: dialogHtml({ id, title: labels.title ?? "RCM 안내", body, confirm: labels.confirm ?? "확인", cancel: labels.cancel, keep: labels.keep, notice }) }, (value) => value === "confirm");
 }
 
-async function confirmHideLineWithStoryOption(message: string, title = "작업 확인"): Promise<{ confirmed: boolean; rewriteStory: boolean }> {
-  const dialog = document.createElement("dialog");
-  dialog.className = "dialog film";
-  dialog.setAttribute("aria-labelledby", "rcm-message-title");
-  const body = `<p class="dialog__text">${escapeHtml(message)}</p><label class="check" style="margin-top:12px"><input type="checkbox" name="rewriteStory"><span>줄거리 요약도 같이 다시 쓰기<small>틀린 내용이라 줄거리에서도 지워야 할 때만 체크해요. 자잘한 정리는 체크 없이 바로 끝나요.</small></span></label>`;
-  dialog.innerHTML = dialogHtml({ id: "rcm-message-title", title, body, confirm: "빼기", cancel: "취소" });
-  document.body.append(dialog);
-  try {
-    return await new Promise<{ confirmed: boolean; rewriteStory: boolean }>((resolve) => {
-      dialog.addEventListener("click", (event) => {
-        const button = (event.target as Element | null)?.closest<HTMLButtonElement>("button[value]");
-        if (button) dialog.close(button.value);
-      });
-      dialog.addEventListener("close", () => {
-        const checked = dialog.querySelector<HTMLInputElement>('input[name="rewriteStory"]')?.checked === true;
-        resolve({ confirmed: dialog.returnValue === "confirm", rewriteStory: checked });
-      }, { once: true });
-      dialog.showModal();
-    });
-  } finally { dialog.remove(); }
+/** Leaving an edit screen with unsaved typing. */
+const confirmDiscard = (): Promise<boolean> => confirmDelete({ title: "변경한 내용을 버릴까요?", note: "저장하지 않은 내용은 사라져요.", confirm: "버리기", cancel: "계속 수정" });
+
+async function confirmHideLineWithStoryOption(message: string, title = "기억에서 뺄까요?"): Promise<{ confirmed: boolean; rewriteStory: boolean }> {
+  const id = "rcm-message-title";
+  const body = `<p class="dialog__text">${escapeHtml(message)}</p>${formCard(['<label class="check"><input type="checkbox" name="rewriteStory"><span>줄거리 요약도 같이 다시 쓰기<small>틀린 내용이라 줄거리에서도 지워야 할 때만 켜 주세요.</small></span></label>'])}`;
+  return presentSheet({ id, html: dialogHtml({ id, title, body, confirm: "빼기" }) }, (value, dialog) => ({
+    confirmed: value === "confirm", rewriteStory: dialog.querySelector<HTMLInputElement>('input[name="rewriteStory"]')?.checked === true,
+  }));
 }
 
 async function alertDashboard(message: string): Promise<void> {
@@ -744,7 +669,7 @@ async function alertDashboard(message: string): Promise<void> {
 
 export async function applyQueuedExtractionReview(client: ServerClient, enabled: boolean, confirm = confirmDashboard): Promise<void> {
   const { jobIds } = await client.request<{ jobIds: string[] }>("/v1/jobs/extraction-review");
-  if (jobIds.length && await confirm(`모든 채팅의 대기 추출 ${jobIds.length}건에도 재검수 ${enabled ? "켜짐" : "꺼짐"}을 적용할까요? 실행 중인 작업은 유지해요.`, false, { title: "추출 재검수", confirm: "적용", cancel: "그대로", keep: true })) {
+  if (jobIds.length && await confirm(`모든 채팅의 대기 추출 ${jobIds.length}건에도 재검수 ${enabled ? "켜짐" : "꺼짐"}을 적용해요. 실행 중인 작업은 그대로예요.`, false, { title: "기다리는 작업에도 적용할까요?", confirm: "적용", cancel: "그대로", keep: true })) {
     await client.request("/v1/jobs/extraction-review", { method: "PUT", body: JSON.stringify({ jobIds, enabled }) });
   }
 }
@@ -754,7 +679,7 @@ export async function applyTranslationSettingsChange(state: RuntimeState, record
   // Source text shown as written has no stored translation to redo.
   const cached = await readCachedTranslations(state, records.filter(record => !shownAsWritten(record)), state.settings.translationProvider);
   if (!queued && !cached.length) return;
-  if (await confirm("새 설정은 앞으로 번역할 항목에 적용돼요. 이미 저장된 이 채팅의 번역도 지금 새 설정으로 다시 만들까요? 보조 모델을 쓰면 호출이 많이 생길 수 있어요.", false, { title: "참고 번역", cancel: "그대로 두기", confirm: "다시 번역", keep: true })) {
+  if (await confirm("새 설정은 앞으로 번역할 항목에 적용돼요. 이미 저장된 이 채팅의 번역도 새 설정으로 다시 만들 수 있어요. 보조 모델을 쓰면 호출이 많이 생길 수 있어요.", false, { title: "저장된 번역도 다시 만들까요?", cancel: "그대로 두기", confirm: "다시 번역", keep: true })) {
     const { chatId, serverInstanceId } = records[0]!;
     requireChatMemoryEnabled(state, chatId);
     const results = await retranslateChatRecords(state, { chatId, serverInstanceId }, cached);
@@ -780,21 +705,10 @@ export type ChatBackupImportChoice = "original" | "current" | undefined;
 
 /** Choose the only meaningful destinations for a single-chat backup. */
 export async function chooseChatBackupImport(canTransplant: boolean): Promise<ChatBackupImportChoice> {
-  const dialog = document.createElement("dialog");
-  dialog.className = "dialog film";
-  dialog.setAttribute("aria-labelledby", "rcm-chat-backup-title");
-  dialog.innerHTML = `<h3 id="rcm-chat-backup-title">채팅 백업 불러오기</h3><p class="dialog__text">이 백업을 어디에 복원할까요?</p><div class="dialog__actions"><button type="button" class="btn btn--quiet" value="cancel" autofocus>취소</button>${canTransplant ? '<button type="button" class="btn btn--secondary" value="current">현재 채팅으로 기억 이식</button>' : ""}<button type="button" class="btn btn--primary" value="original">원래 채팅에 복원</button></div>`;
-  document.body.append(dialog);
-  try {
-    return await new Promise<ChatBackupImportChoice>((resolve) => {
-      dialog.addEventListener("click", (event) => {
-        const button = (event.target as Element | null)?.closest<HTMLButtonElement>("button[value]");
-        if (button) dialog.close(button.value);
-      });
-      dialog.addEventListener("close", () => resolve(dialog.returnValue === "original" || dialog.returnValue === "current" ? dialog.returnValue : undefined), { once: true });
-      dialog.showModal();
-    });
-  } finally { dialog.remove(); }
+  const id = "rcm-chat-backup-title";
+  const option = (value: "original" | "current", title: string, hint: string) => `<button type="button" class="create-opt create-opt--plain" value="${value}"><span class="create-opt__txt"><b>${title}</b><small>${hint}</small></span><span class="chev" aria-hidden="true">${icon("chevron")}</span></button>`;
+  const body = cells([option("original", "원래 채팅에 복원", "백업을 만든 채팅으로 되돌려요"), ...(canTransplant ? [option("current", "현재 채팅으로 이식", "지금 열린 채팅에 기억을 옮겨요")] : [])]);
+  return presentSheet({ id, html: sheetHtml({ id, title: "어디에 복원할까요?", body }) }, (value) => value === "original" || value === "current" ? value : undefined);
 }
 
 const RELEASE_NOTES_ACK_KEY = "rcm.product-release-notes.v2";
@@ -863,47 +777,15 @@ export async function chooseExtractionReviewOverride(
   detail: string,
   defaultEnabled: boolean,
 ): Promise<ExtractionReviewChoice> {
-  const defaultText = defaultEnabled ? "켜짐" : "꺼짐";
   if (typeof document === "undefined" || typeof window === "undefined") return undefined;
-  const dialog = document.createElement("dialog");
-  dialog.className = "dialog film";
-  dialog.setAttribute("aria-labelledby", "review-choice-title");
-  dialog.innerHTML = `<h3 id="review-choice-title">${escapeHtml(title)}</h3><p class="dialog__text">${escapeHtml(detail)}</p><fieldset class="choices"><legend class="sr-only">추출 방식</legend><label class="check"><input type="radio" name="review-mode" value="basic" ${defaultEnabled ? "" : "checked"}><span>기본 추출<small>한 번의 추출 결과를 바로 상태 대조에 사용해요.</small></span></label><label class="check"><input type="radio" name="review-mode" value="review" ${defaultEnabled ? "checked" : ""}><span>재검수 추가<small>Gemini 3.7 Flash급 이상의 모델에서는 보통 필요하지 않아요. 기억 묶음마다 호출이 1회 추가되며 추가 보완이나 재시도 시 더 늘 수 있어요.</small></span></label></fieldset><p class="sub">이 선택은 이번 작업에만 적용되며 설정의 전역 기본값(${defaultText})은 바뀌지 않아요.</p><div class="dialog__actions"><button class="btn btn--quiet" type="button" value="cancel">취소</button><button class="btn btn--primary" type="button" value="start">시작</button></div>`;
-  document.body.append(dialog);
-  try {
-    return await new Promise<ExtractionReviewChoice>((resolve) => {
-      let settled = false;
-      const settle = (choice: ExtractionReviewChoice) => {
-        if (settled) return;
-        settled = true;
-        resolve(choice);
-      };
-      dialog.addEventListener("click", (event) => {
-        const button = (event.target as Element | null)?.closest<HTMLButtonElement>("button[value]");
-        if (!button) return;
-        const value = button.value;
-        if (value === "start") {
-          event.preventDefault();
-          const checked = dialog.querySelector<HTMLInputElement>('input[name="review-mode"]:checked');
-          dialog.close(checked?.value ?? "basic");
-          return;
-        }
-        dialog.returnValue = value;
-        dialog.close();
-      });
-      dialog.addEventListener("cancel", (event) => {
-        event.preventDefault();
-        dialog.returnValue = "cancel";
-        dialog.close();
-      });
-      dialog.addEventListener("close", () => {
-        settle(dialog.returnValue === "review" ? true : dialog.returnValue === "basic" ? false : undefined);
-      });
-      dialog.showModal();
-    });
-  } finally {
-    dialog.remove();
-  }
+  const id = "review-choice-title";
+  const option = (value: string, label: string, hint: string, checked: boolean) => `<label class="check"><input type="radio" name="review-mode" value="${value}"${checked ? " checked" : ""}><span>${label}<small>${hint}</small></span></label>`;
+  const body = `<p class="dialog__text">${escapeHtml(detail)}</p>${formCard([
+    option("basic", "기본 추출", "한 번의 추출 결과를 바로 상태 대조에 사용해요.", !defaultEnabled),
+    option("review", "재검수 추가", "Gemini 3.7 Flash급 이상의 모델에서는 보통 필요하지 않아요. 기억 묶음마다 호출이 1회 추가되며 추가 보완이나 재시도 시 더 늘 수 있어요.", defaultEnabled),
+  ], { title: "추출 방식", foot: `이번 작업에만 적용돼요. 설정의 기본값은 ${defaultEnabled ? "켜짐" : "꺼짐"}이에요.` })}`;
+  return presentSheet({ id, html: dialogHtml({ id, title, body, confirm: "시작" }) },
+    (value, dialog) => value === "confirm" ? dialog.querySelector<HTMLInputElement>('input[name="review-mode"]:checked')?.value === "review" : undefined);
 }
 
 export function episodeRegenerationComparisonText(preview: any): string {
@@ -930,19 +812,6 @@ const parseJson = <T>(value: unknown, fallback: T): T => {
 const formatTime = (value: unknown): string => {
   const time = Number(value);
   return Number.isFinite(time) && time > 0 ? new Date(time).toLocaleString() : "—";
-};
-
-const formatRelativeTime = (value: unknown): string => {
-  const time = Number(value);
-  if (!Number.isFinite(time) || time <= 0) return "아직 없음";
-  const seconds = Math.max(0, Math.floor((Date.now() - time) / 1_000));
-  if (seconds < 60) return "방금 전";
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}분 전`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}시간 전`;
-  const days = Math.floor(hours / 24);
-  return days < 30 ? `${days}일 전` : new Date(time).toLocaleDateString();
 };
 
 const status = (kind: "ok" | "warn" | "error" | "neutral", text: string): string =>
@@ -1615,6 +1484,8 @@ export function overview(state: RuntimeState, data: DashboardData, translations:
   const firstDue = dueRows[0];
   const running = data.homeView?.chapter ?? storyGroups(data.storySpine).at(-1);
   const runningPlace = data.homeView?.chapter?.place ?? (running ? storyActPlaces(data.storySpine).get(running.key) : undefined);
+  const upgradeCard = data.upgrade ? renderUpgradeCard(data.upgrade) : null;
+  const upgradeWaits = Boolean(upgradeCard && upgradeCanWait(data.upgrade!));
   return renderLockHome({
     title: emptySceneTitle,
     date: latestDate,
@@ -1644,7 +1515,8 @@ export function overview(state: RuntimeState, data: DashboardData, translations:
       ...(pencil.attention ? [{ tone: "wait" as const, text: `확인할 기록 ${pencil.attention}개`, action: "tab", data: { tab: "reviews" } }] : []),
       ...(advisoryAlert ? [{ tone: "wait" as const, text: healthTitle, action: "tab", data: { tab: "operations" } }] : []),
     ],
-    noticesHtml: alerts + splitNotice + ((data.upgrade && renderUpgradeCard(data.upgrade)) ?? recoveryCard(data.gapRecovery, data.memories, data.gapRecoveryDismissed)),
+    noticesHtml: alerts + splitNotice + (upgradeWaits ? "" : upgradeCard ?? recoveryCard(data.gapRecovery, data.memories, data.gapRecoveryDismissed)),
+    quietNoticeHtml: upgradeWaits ? upgradeCard! : "",
     emptyTitle: lex().emptyScenes,
   });
 }
@@ -1726,7 +1598,6 @@ export function noActiveChat(data: DashboardData, tab: Tab, state: RuntimeState)
     relationships: ["관계", "인물 사이의 관계를 확인해요."],
     world: ["현재", "지금 유효한 기록을 확인해요."],
     reviews: ["상태 확인", "RCM이 자동으로 바꾸지 않은 상태와 충돌을 확인해요."],
-    conflicts: ["충돌", "자동으로 덮어쓰지 않은 사실 충돌을 검토해요."],
     operations: ["처리 상태", "현재 채팅의 기억 처리와 실패한 작업을 확인해요."],
   };
   const [title, description] = headings[tab as Exclude<Tab, "data" | "settings" | "albums">] ?? headings.overview;
@@ -1741,35 +1612,27 @@ export function noActiveChat(data: DashboardData, tab: Tab, state: RuntimeState)
   return `<div class="noactive"><h2 class="sr-only">${escapeHtml(title)}</h2><p class="sub">${escapeHtml(description)}</p>${empty("현재 선택된 채팅이 없어요", detail, `<div class="decide">${btn("저장된 채팅 보기", { kind: "secondary", action: "tab", data: { tab: "data" } })}${btn("서버 설정 보기", { kind: "quiet", action: "tab", data: { tab: "settings" } })}</div>`)}${fold("상태 보기", statusList(items), { role: "section", preserveKey: "no-active-status" })}</div>`;
 }
 
-/** Deleting a person: what goes with them, counted by the server, before one irreversible button. */
-function entityDeletePanel(preview?: any): string {
-  const back = `<div class="reader__bar"><button type="button" class="back hit" data-action="close-people-management">${icon("back")}<span>인물</span></button></div>`;
-  if (!preview) return `<article class="reader">${back}${empty("불러오는 중", "삭제할 기록을 세고 있어요.")}</article>`;
-  const impact = Object.entries(preview.impact ?? {}).filter(([, value]) => Number(value) > 0);
-  const counts = impact.length ? `<dl class="kv delete-impact">${impact.map(([key, value]) => `<dt>${escapeHtml(key)}</dt><dd>${Number(value).toLocaleString()}</dd>`).join("")}</dl>` : "";
-  return `<article class="reader world-confirm" role="alert">${back}<h2 class="reader__title">인물 삭제</h2><div class="world-confirm__card"><p class="world-confirm__who world-confirm__person">${avatar(String(preview.entity?.name ?? ""), "sm")}${nameHtml(String(preview.entity?.name ?? ""))}</p>${counts}</div>${notice("이 인물과 인물에 대한 관계·인식·상태·약속 기록을 지워요. 장면은 남고, 등장 인물 목록에서만 빠져요. 되돌릴 수 없어요.", { tone: "cut" })}<div class="form__bar">${btn("취소", { kind: "quiet", action: "close-people-management" })}${btn("인물 삭제", { kind: "danger-solid", icon: "delete", action: "confirm-entity-delete", data: { id: String(preview.entity?.id ?? ""), revision: String(preview.revision ?? "") }, disabled: Boolean(preview.busy) })}</div></article>`;
-}
-
 function entityMergePanel(data: DashboardData, mergePreview?: any): string {
   const people = data.entities.filter((entity: any) => isPersonEntityType(entity.type));
-  const back = `<div class="reader__bar"><button type="button" class="back hit" data-action="close-people-management">${icon("back")}<span>인물</span></button><div class="reader__acts">${iconBtn("close", "닫기", { action: "close-people-management" })}</div></div>`;
+  const back = `<div class="reader__bar"><button type="button" class="back hit" data-action="close-people-management">${icon("back")}<span>인물</span></button></div>`;
   if (people.length < 2) return `<article class="reader">${back}${empty("합칠 수 있는 인물이 없어요", "인물이 두 명 이상일 때 중복을 합칠 수 있어요.")}</article>`;
   const options = (selected?: string, excluded?: string) => `<option value="">인물을 선택해 주세요</option>${people
     .filter((entity: any) => String(entity.id) !== excluded)
     .sort((left: any, right: any) => entityProminence(left) - entityProminence(right) || compareUiText([left.name, right.name]))
     .map((entity: any) => `<option value="${escapeHtml(entity.id)}" ${String(entity.id) === selected ? "selected" : ""}>${escapeHtml(entity.displayName || entity.name)}</option>`).join("")}`;
-  const preview = mergePreview ? `<div class="merge-preview"><p><b>${escapeHtml(mergePreview.source.name)}</b>의 연결 기록을 <b>${escapeHtml(mergePreview.target.name)}</b>(으)로 합쳐요. ${escapeHtml(mergePreview.source.name)} 항목은 목록에서 사라져요.</p>${mergePreview.impact ? `<dl class="kv">${Object.entries(mergePreview.impact).slice(0, 4).map(([key, value]) => `<dt>${escapeHtml(key)}</dt><dd>${Number(value)}</dd>`).join("")}</dl>` : ""}<div class="form__bar">${btn("미리보기 닫기", { kind: "quiet", action: "cancel-entity-merge" })}${btn("인물 합치기", { kind: "danger-solid", action: "merge-entities-final", data: { sourceId: String(mergePreview.source.id), targetId: String(mergePreview.target.id), revision: String(mergePreview.revision) }, disabled: Boolean(mergePreview.busy) })}</div></div>` : "";
-  return `<article class="reader">${back}<h2 class="reader__title">중복 인물 합치기</h2><form id="entity-merge-form" class="form"><div class="form__row">${field({ id: "merge-source", label: "합칠 인물", control: `<select id="merge-source" class="select" name="sourceId">${options(mergePreview?.source.id, mergePreview?.target.id)}</select>` })}${field({ id: "merge-target", label: "남길 인물", control: `<select id="merge-target" class="select" name="targetId">${options(mergePreview?.target.id, mergePreview?.source.id)}</select>` })}</div><div>${btn("병합 내용 확인", { kind: "secondary", action: "preview-entity-merge" })}</div></form>${preview}</article>`;
+  const pick = (name: "source" | "target", label: string) => field({ id: `merge-${name}`, label, control: `<select id="merge-${name}" class="select" name="${name}Id">${name === "source" ? options(mergePreview?.source.id, mergePreview?.target.id) : options(mergePreview?.target.id, mergePreview?.source.id)}</select>` });
+  const impact = Object.entries(mergePreview?.impact ?? {}).slice(0, 4);
+  const preview = mergePreview ? formCard([`<p class="form-note">합칠 인물의 기록을 모두 옮겨요. 합친 뒤에는 목록에서 사라져요.</p>`, impact.length ? `<dl class="kv delete-impact">${impact.map(([key, value]) => `<dt>${escapeHtml(key)}</dt><dd>${Number(value)}</dd>`).join("")}</dl>` : ""], { title: "합쳐질 기록" }) : "";
+  const bar = mergePreview
+    ? `<div class="form__bar">${btn("취소", { kind: "quiet", action: "cancel-entity-merge" })}${btn("인물 합치기", { kind: "danger-solid", action: "merge-entities-final", data: { sourceId: String(mergePreview.source.id), targetId: String(mergePreview.target.id), revision: String(mergePreview.revision) }, disabled: Boolean(mergePreview.busy) })}</div>`
+    : formBar({ cancel: "close-people-management", save: "내용 확인", action: "preview-entity-merge" });
+  return editScreen({ back: { label: "인물", action: "close-people-management" }, title: "중복 인물 합치기", who: mergePreview ? [String(mergePreview.source.name), String(mergePreview.target.name)] : [], between: "→",
+    form: `<form id="entity-merge-form" class="form">${formCard([`<div class="form__row">${pick("source", "합칠 인물")}${pick("target", "남길 인물")}</div>`])}${preview}${bar}</form>` });
 }
 
 const autoLockCheckbox = (locked = false): string => `<label class="check"><input name="locked" type="checkbox"${locked ? " checked" : ""}><span>자동 변경 막기</span></label>`;
 
-function socialEditorForm(editor: SocialEditor): string {
-  const original = editor.editing ? `data-original-holder="${escapeHtml(editor.holder)}" data-original-subject="${escapeHtml(editor.subject)}"` : "";
-  return `<form id="social-form" class="form" ${original}><div class="form__row">${field({ id: "social-holder", label: "알고 있는 사람", control: `<input id="social-holder" class="input" name="holder" value="${escapeHtml(editor.holder)}" required>` })}${field({ id: "social-subject", label: "대상 인물", control: `<input id="social-subject" class="input" name="subject" value="${escapeHtml(editor.subject)}" required>` })}</div>${field({ id: "social-level", label: "상태", control: `<select id="social-level" class="select" name="level"><option value="aware_of" ${editor.level === "aware_of" ? "selected" : ""}>${SOCIAL_KNOWLEDGE_LEVEL_LABELS.aware_of}</option><option value="interacted" ${editor.level === "interacted" ? "selected" : ""}>${SOCIAL_KNOWLEDGE_LEVEL_LABELS.interacted}</option></select>` })}${field({ id: "social-known-as", label: "알고 있는 이름·직함", control: `<input id="social-known-as" class="input" name="knownAs" value="${escapeHtml(editor.knownAs)}" placeholder="쉼표로 구분">` })}${field({ id: "social-address-terms", label: "부르는 이름", control: `<input id="social-address-terms" class="input notranslate" translate="no" name="addressTerms" value="${escapeHtml(editor.addressTerms ?? "")}" placeholder="쉼표로 구분">` })}${field({ id: "social-description", label: "기록", control: `<textarea id="social-description" class="textarea" name="description">${escapeHtml(editor.description ?? "")}</textarea>` })}${autoLockCheckbox(editor.locked)}<div class="form__bar">${btn("저장", { kind: "primary", action: "submit-form" })}${btn("취소", { kind: "quiet", action: "cancel-social" })}</div></form>`;
-}
-
-export function initialCalibrationPage(data: DashboardData, view: PeopleViewState, translations: TranslationView = new Map(), display: RuntimeState["settings"]["translationDisplay"] = "en", mergePreview?: any, socialEditor?: SocialEditor, deletePreview?: any, confirming?: "initial-confirm" | "initial-skip", accessEditing?: string, probe?: RuntimeState["lineageProbe"], worldEditor?: WorldEditor): string {
+export function initialCalibrationPage(data: DashboardData, view: PeopleViewState, translations: TranslationView = new Map(), display: RuntimeState["settings"]["translationDisplay"] = "en", mergePreview?: any, socialEditor?: SocialEditor, confirming?: "initial-confirm" | "initial-skip", accessEditing?: string, probe?: RuntimeState["lineageProbe"], worldEditor?: WorldEditor): string {
   const calibration = data.initialCalibration ?? { status: "unseeded", entities: [], relationships: [], locked: false };
   const people = dashboardPeople(data);
   const query = view.query.trim().toLocaleLowerCase();
@@ -1811,29 +1674,37 @@ export function initialCalibrationPage(data: DashboardData, view: PeopleViewStat
       secondary: `관계 ${count}`, secondaryHtml: about.length ? about.join(" · ") : undefined, count: String(scenes), action: "select-person", kind: "person",
       data: { id: String(person.id), search: [...names].join(" ") }, current: String(person.id) === String(selected?.id ?? "") });
   };
-  const myCard = me ? `<section class="contact-group mecard" data-people-group><h3 class="sec">내 카드</h3><div class="list">${personRow(me)}</div></section>` : "";
+  const myCard = me ? `<section class="contact-group mecard" data-people-group><h3 class="sec">내 카드</h3>${cells([personRow(me)])}</section>` : "";
   const groupHtml = myCard + PERSON_PROMINENCE_OPTIONS.map(({ value: key, label }, order) => {
     const items = visible.filter((person: any) => person !== me && entityProminence(person) === order);
     if (!items.length) return "";
     const rows = items.map(personRow);
-    return `<details class="fold fold--section people-group" data-people-group data-preserve-open="people-group:${key}" open>${renderFoldSummary(label, items.length)}<div class="fold__body list">${rows.slice(0, 4).join("")}${rows.length > 4 ? fold("더 보기", rows.slice(4).join(""), { role: "more", count: rows.length - 4, preserveKey: `people-more:${key}`, open: Boolean(query) }) : ""}</div></details>`;
+    return `<details class="fold fold--section people-group" data-people-group data-preserve-open="people-group:${key}" open>${renderFoldSummary(label, items.length)}<div class="fold__body">${cells(rows, { limit: 4, preserveKey: `people-more:${key}`, open: Boolean(query) })}</div></details>`;
   }).join("");
   const editor = selected && view.editing ? (() => {
     const isNew = selected.id === "__new__";
     const birthday = selected.birthday;
     const birthdaySelect = (part: "month" | "day", count: number, label: string) => `<select id="person-birthday-${part}" class="select" name="birthday${part === "month" ? "Month" : "Day"}" aria-label="생일 ${label}"><option value="">${label} 없음</option>${Array.from({ length: count }, (_, i) => `<option value="${i + 1}"${birthday?.[part] === i + 1 ? " selected" : ""}>${i + 1}${label}</option>`).join("")}</select>`;
-    const birthdayField = field({ id: "person-birthday-month", label: "생일", control: `<div class="birthday-fields">${birthdaySelect("month", 12, "월")}${birthdaySelect("day", birthday?.month ? birthdayMonthDays(birthday.month) : 31, "일")}<input class="input" type="number" step="1" name="birthdayYear" aria-label="생일 연도 (선택)" placeholder="연도 (선택)" value="${escapeHtml(birthday?.year ?? "")}"></div>`, hint: "처음 설정에 적혀 있으면 자동으로 채워져요. 주요 인물만 기념일과 오늘의 추억에 표시돼요." });
-    const prominenceSeg = `<div class="seg" role="radiogroup" aria-label="중요도">${PERSON_PROMINENCE_OPTIONS.map(({ value, label }, order) => `<label><input type="radio" name="prominence" value="${value}"${entityProminence(selected) === order ? " checked" : ""}><span>${label}</span></label>`).join("")}</div>`;
-    return `<article class="reader is-editing"><div class="reader__bar"><button type="button" class="back hit" data-action="close-person-editor">${icon("back")}<span>인물</span></button></div><h2 class="reader__title">${isNew ? "인물 추가" : "프로필 수정"}</h2><form class="form person-editor" data-entity-id="${escapeHtml(selected.id)}">${field({ id: "person-displayName", label: "표시 이름", control: `<input id="person-displayName" class="input" name="displayName" value="${escapeHtml(selected.displayName)}" required>` })}${field({ id: "person-aliases", label: "별칭 (RCM 인식 이름)", control: `<input id="person-aliases" class="input notranslate" translate="no" name="aliases" value="${escapeHtml((selected.aliases ?? []).join(", "))}" placeholder="쉼표로 구분">`, hint: "RCM이 같은 인물로 묶어 인식할 이름이에요. 대화 속 호칭은 관계 화면에서 따로 정해요." })}${birthdayField}<div class="field"><span class="label">중요도</span>${prominenceSeg}</div><div class="form__bar">${isNew || calibration.locked ? "" : btn("목록에서 삭제", { kind: "danger", icon: "delete", action: "delete-initial-entity", data: { id: String(selected.id), name: String(selected.displayName ?? "") } })}<span class="sp"></span>${btn("취소", { kind: "quiet", action: "close-person-editor" })}${btn("저장", { kind: "primary", icon: "save", action: isNew ? "add-initial-entity" : "save-initial-entity", data: { id: String(selected.id) } })}</div></form></article>`;
+    const birthdayField = field({ id: "person-birthday-month", label: "생일", control: `<div class="birthday-fields">${birthdaySelect("month", 12, "월")}${birthdaySelect("day", birthday?.month ? birthdayMonthDays(birthday.month) : 31, "일")}<input class="input" type="number" step="1" name="birthdayYear" aria-label="생일 연도 (선택)" placeholder="연도 (선택)" value="${escapeHtml(birthday?.year ?? "")}"></div>` });
+    const names = [
+      field({ id: "person-displayName", label: "표시 이름", control: `<input id="person-displayName" class="input" name="displayName" value="${escapeHtml(selected.displayName)}" placeholder="이름" required>` }),
+      field({ id: "person-aliases", label: "별칭 (RCM 인식 이름)", control: `<input id="person-aliases" class="input notranslate" translate="no" name="aliases" value="${escapeHtml((selected.aliases ?? []).join(", "))}" placeholder="쉼표로 구분">` }),
+    ];
+    const form = `<form class="form person-editor" data-entity-id="${escapeHtml(selected.id)}">`
+      + formCard(names, { foot: "RCM이 같은 인물로 묶어 인식할 이름이에요. 대화 속 호칭은 관계 화면에서 따로 정해요." })
+      + formCard([birthdayField], { foot: "처음 설정에 적혀 있으면 자동으로 채워져요. 주요 인물만 기념일과 오늘의 추억에 표시돼요." })
+      + formCard([segField("중요도", "prominence", PERSON_PROMINENCE_OPTIONS.map(({ value, label }) => [value, label] as const), PERSON_PROMINENCE_OPTIONS[entityProminence(selected)]!.value)])
+      + (isNew || calibration.locked ? "" : formDelete("목록에서 삭제", "delete-initial-entity", { id: String(selected.id), name: String(selected.displayName ?? "") }))
+      + formBar({ cancel: "close-person-editor", action: isNew ? "add-initial-entity" : "save-initial-entity", data: { id: String(selected.id) } }) + "</form>";
+    return editScreen({ back: { label: "인물", action: "close-person-editor" }, title: isNew ? "인물 추가" : "프로필 수정", who: [String(selected.displayName ?? "")], form });
   })() : "";
-  const reader = selected && !view.editing ? renderPersonDetail(
+  const reader = selected && !view.editing && socialEditor && !socialEditor.focus ? socialEditorForm(socialEditor, "인물", personLabels(data.entities ?? [])) : selected && !view.editing ? renderPersonDetail(
     buildPersonDetail({ ...data, entities: people, socialKnowledge: calibration.status === "awaiting_confirmation" ? [...(calibration.socialKnowledge ?? []), ...(data.socialKnowledge ?? []).filter((item: any) => !(calibration.socialKnowledge ?? []).some((setup: any) => setup.holder === item.holder && setup.subject === item.subject))] : data.socialKnowledge }, String(selected.internalName || selected.name || selected.displayName || ""), data.personaEntity ?? null),
     {
       translations,
       display,
       accessEditing,
       personaOverride: data.viewPreferences?.personaEntity ?? null,
-      socialEditor,
       socialBackfillBusy: Number(data.socialKnowledgeJobs?.queued ?? 0) + Number(data.socialKnowledgeJobs?.leased ?? 0),
       socialKnowledgeAvailable: data.health?.capabilities?.socialKnowledge === true,
       sceneAt: sceneLocator(data.memories ?? [], (time) => formatStoryTime(time, true)),
@@ -1844,7 +1715,7 @@ export function initialCalibrationPage(data: DashboardData, view: PeopleViewStat
     ...(["ready", "inherited", "skipped"].includes(calibration.status) ? [{ label: "초기 설정 다시 읽기", icon: "refresh", action: "initial-retry" }] : []),
   ] })}</div>`;
   const filterBar = filters([{ value: "all", label: "전체" }, ...PERSON_PROMINENCE_OPTIONS].map(({ value, label }) => ({ label, pressed: view.prominence === value, action: "people-filter", data: { value } })), "중요도 필터");
-  const detail = view.management === "merge" ? entityMergePanel(data, mergePreview) : view.management === "delete" ? entityDeletePanel(deletePreview) : worldEditor ? worldEditorPanel(data, worldEditor, "인물") : editor || reader;
+  const detail = view.management === "merge" ? entityMergePanel(data, mergePreview) : worldEditor ? worldEditorPanel(data, worldEditor, "인물") : editor || reader;
   const hasDetail = Boolean(selected || view.management || worldEditor);
   const list = `<div class="listcol">${tools}${filterBar}<div class="tl-rows" data-preserve-scroll="people-list">${groupHtml || empty("조건에 맞는 인물이 없어요", "필터를 바꿔 봐 주세요.")}<div data-people-search-empty hidden>${empty("검색 결과가 없어요", "다른 이름이나 별칭으로 찾아봐 주세요.")}</div></div></div>`;
   return `<div class="people${view.mobileDetail || worldEditor ? " is-detail" : ""}${hasDetail ? " has-detail" : ""}">${setupNotice}<div class="split">${list}<div class="readercol" data-preserve-scroll="reader:people:${escapeHtml(view.selectedId)}:${escapeHtml(view.management ?? "")}">${hasDetail ? detail : empty("인물을 골라 주세요", "목록에서 인물을 고르면 인물 시트가 열려요.")}</div></div></div>`;
@@ -1933,14 +1804,26 @@ const memoryDay = (memory: any): { key: string; label: string } => {
   return time ? { key: key ?? `raw:${time}`, label: formatStoryTime(time, true) } : { key: "undated", label: "시간 미상" };
 };
 
-function memorySignals(memory: any, delivery = true): string {
+const dayHeading = (memory: any): string => storyDayHeading(memory.story_time ?? memory.storyTime ?? null, memoryDay(memory).label);
+
+/** The same story time where nothing above it names the day. */
+const storyDateClock = (time: string): string => {
+  const date = formatStoryTime(time, true), clock = storyClock(time);
+  return clock && formatStoryTime(time).startsWith(`${date} `) ? `${date} ${clock}` : clock || date;
+};
+
+/** `landmark` is false where the landmark is already named in words. */
+function memorySignals(memory: any, landmark = true): string {
   const signal = (on: boolean, name: string, label: string) => on ? `<span class="signal" role="img" aria-label="${label}" title="${label}">${icon(name)}</span>` : "";
-  const html = `${signal(Boolean(memory.bookmarked), "bookmark", "북마크")}${signal(Boolean(memory.landmark), "landmark", "랜드마크")}${signal(delivery && Boolean(memory.pinned), "search", "검색 우선 고정")}${signal(delivery && Boolean(memory.alwaysInject), "pin", "항상 전달")}${signal(memory.active === false, "inactive", "비활성")}`;
+  const html = `${signal(Boolean(memory.bookmarked), "bookmark", "북마크")}${signal(landmark && Boolean(memory.landmark), "landmark", "랜드마크")}${signal(Boolean(memory.pinned), "search", "검색 우선 고정")}${signal(Boolean(memory.alwaysInject), "pin", "항상 전달")}${signal(memory.active === false, "inactive", "비활성")}`;
   return html ? `<span class="row__signals">${html}</span>` : "";
 }
 
+/** A title is a heading: a closing full stop is dropped, an ellipsis stays. */
+const withoutFullStop = (title: string): string => title.replace(/(?<![.…])[.。]\s*$/u, "");
+
 const memoryDisplayTitle = (memory: any, translations: TranslationView, display: TranslationDisplay): string =>
-  displayText(String(memory.title ?? ""), translations.get(`${memory.id}:title`), display);
+  displayText(withoutFullStop(String(memory.title ?? "")), translations.has(`${memory.id}:title`) ? withoutFullStop(translations.get(`${memory.id}:title`)!) : undefined, display);
 
 const intimacySourceMemoryId = (item: any): string => String(item?.sourceMemoryId ?? item?.source_memory_id ?? "").trim();
 const intimacyPair = (item: any): string[] => {
@@ -1993,30 +1876,37 @@ const memorySourceRange = (memory: any, messages?: Map<string, any>): { start: n
   return { start: lo, end: hi, text: lo === hi ? `${lo}` : `${lo}–${hi}` };
 };
 
-function memoryRow(memory: any, selectedId: string, translations: TranslationView, translationEnabled: boolean, numbers: Map<string, number>, selection?:TimelineViewState["retryDeletion"], language: MemoryLanguage = 'en', canonicalSelection?: Set<string>, names?: readonly string[], canonicalBusy = false): string {
+/** One landmark, named. The reader swaps in the linked record for intimacy. */
+const landmarkMark = (entry: any): string => {
+  const [name, tone] = entry?.kind === "intimacy_milestone" ? ["heart", "intimacy"]
+    : ANNIVERSARY_KINDS.some((kind) => kind === entry?.kind) ? ["calendar", "anniversary"] : ["landmark", "story"];
+  return `<span class="mark is-key mark--${tone}">${icon(name!)}${escapeHtml(landmarkLabel(entry))}</span>`;
+};
+
+function memoryRow(memory: any, selectedId: string, translations: TranslationView, translationEnabled: boolean, numbers: Map<string, number>, selection?:TimelineViewState["retryDeletion"], mergeSelection?: Set<string>, mergeBusy = false, headingDay = memoryDay(memory).key): string {
   const display: TranslationDisplay = translationEnabled ? "ko" : "en";
   const title = memoryDisplayTitle(memory, translations, display);
   const content = displayText(String(memory.content ?? ""), translations.get(`${memory.id}:content`), display);
-  const tc = memory.story_time ?? memory.storyTime ? `<span class="tc">${escapeHtml(formatStoryTime(memory.story_time ?? memory.storyTime))}</span>` : "";
-  const sourceRange = memorySourceRange(memory);
-  const srcTag = sourceRange ? `<span class="src-range" aria-label="원문 메시지 ${sourceRange.text}" title="원문 메시지 ${sourceRange.text}">#${sourceRange.text}</span>` : "";
-  const slugEnd = tc || srcTag ? `<span class="row__slug-end">${tc}${srcTag}</span>` : "";
-  const body = `<button type="button" class="row${memory.active === false ? " is-off" : ""}"${memory.id === selectedId ? ' aria-current="true"' : ""} data-action="select-memory" data-translate-memory="${escapeHtml(memory.id)}" data-id="${escapeHtml(memory.id)}" data-day="${escapeHtml(memoryDay(memory).key)}" data-landmark="${memory.landmark === true}" data-bookmarked="${memory.bookmarked === true}" data-pinned="${memory.pinned === true}" data-active="${memory.active !== false}"><div class="row__slug"><b>${memorySlugHtml(memory, numbers, translations, display)}</b>${memorySignals(memory)}${memory.episode?.resolution==="compression"?`<span class="org-badge org-badge--accent">${icon("layers")}${memory.capsuleChildCount ?? 0}개 압축</span>`:""}${slugEnd}</div><div class="row__title">${title}</div><div class="row__sub">${content}</div></button>`;
-  const marked = (memory.canonicalMixed ?? memoryHasCanonicalScriptIssue(memory, language, { names })) ? body.replace('<div class="row__slug">', '<div class="row__slug"><span class="canonical-mixed">언어 섞임</span>') : body;
-  if (canonicalSelection) return `<div class="row retry-pick${canonicalSelection.has(memory.id)?' is-on':''}" data-id="${escapeHtml(memory.id)}" data-day="${escapeHtml(memoryDay(memory).key)}"><label class="org-check"><input type="checkbox" data-action="canonical-memory-check" data-key="${escapeHtml(memory.id)}" aria-label="${escapeHtml(String(memory.title ?? memory.id))}" ${canonicalSelection.has(memory.id)?'checked':''} ${memory.active===false||canonicalBusy?'disabled':''}></label>${marked.replace('class="row','class="retry-pick__body')}</div>`;
-  if (!selection || memory.userOnlyRetry!==true || !selection.ids.includes(memory.id)) return marked;
+  const day = memoryDay(memory), time = memory.story_time ?? memory.storyTime;
+  // The day heading above says the date (or the whole of an unparsed time); a row adds only what it does not.
+  const when = !time ? "" : day.key !== headingDay ? storyDateClock(time) : storyClock(time);
+  const place = memoryPlaceHtml(memory, translations, display), number = numbers.get(String(memory.id));
+  const kinds: any[] = Array.isArray(memory.landmarkKinds) ? memory.landmarkKinds : [];
+  const marks = kinds.length ? `<div class="marks">${kinds.map((entry) => landmarkMark(entry)).join("")}</div>` : "";
+  const body = `<button type="button" class="row${memory.active === false ? " is-off" : ""}"${memory.id === selectedId ? ' aria-current="true"' : ""} data-action="select-memory" data-translate-memory="${escapeHtml(memory.id)}" data-id="${escapeHtml(memory.id)}" data-day="${escapeHtml(memoryDay(memory).key)}" data-landmark="${memory.landmark === true}" data-bookmarked="${memory.bookmarked === true}" data-pinned="${memory.pinned === true}" data-active="${memory.active !== false}"><div class="row__title">${title}</div><div class="row__slug">${when ? `<span class="tc">${escapeHtml(when)}</span>` : ""}${place ? `<b>${place}</b>` : ""}${memory.episode?.resolution==="compression"?`<span class="org-badge org-badge--accent">${icon("layers")}${memory.capsuleChildCount ?? 0}개 압축</span>`:""}${memorySignals(memory, !kinds.length)}<span class="row__no">${number ? slugline(number, null) : escapeHtml(memoryKindLabel(memory))}</span></div>${marks}<div class="row__sub">${content}</div></button>`;
+  if (mergeSelection) return `<div class="row retry-pick${mergeSelection.has(memory.id)?' is-on':''}" data-id="${escapeHtml(memory.id)}" data-day="${escapeHtml(memoryDay(memory).key)}"><label class="org-check"><input type="checkbox" data-action="timeline-memory-check" data-key="${escapeHtml(memory.id)}" aria-label="${escapeHtml(String(memory.title ?? memory.id))}" ${mergeSelection.has(memory.id)?'checked':''} ${memory.active===false||mergeBusy?'disabled':''}></label>${body.replace('class="row','class="retry-pick__body')}</div>`;
+  if (!selection || memory.userOnlyRetry!==true || !selection.ids.includes(memory.id)) return body;
   const on=selection.selected.has(memory.id);
-  return `<div class="row retry-pick${on?' is-on':''}" data-id="${escapeHtml(memory.id)}" data-day="${escapeHtml(memoryDay(memory).key)}"${memory.id===selectedId?' aria-current="true"':''}><label class="org-check"><input type="checkbox" data-action="retry-memory-check" data-key="${escapeHtml(memory.id)}" aria-label="${escapeHtml(String(memory.title ?? memory.id))}" ${on?'checked':''} ${selection.busy?'disabled':''}></label>${marked.replace('class="row','class="retry-pick__body')}</div>`;
+  return `<div class="row retry-pick${on?' is-on':''}" data-id="${escapeHtml(memory.id)}" data-day="${escapeHtml(memoryDay(memory).key)}"${memory.id===selectedId?' aria-current="true"':''}><label class="org-check"><input type="checkbox" data-action="retry-memory-check" data-key="${escapeHtml(memory.id)}" aria-label="${escapeHtml(String(memory.title ?? memory.id))}" ${on?'checked':''} ${selection.busy?'disabled':''}></label>${body.replace('class="row','class="retry-pick__body')}</div>`;
 }
 
-function memoryActionMenu(memory: any, count: number, available = false): string {
+function memoryActionMenu(memory: any, count: number): string {
   const id = { id: String(memory.id) };
   return menu({ label: "기억 더보기", items: [
     { label: memory.bookmarked ? "북마크 해제" : "북마크", icon: "bookmark", action: "toggle-bookmark", data: id },
     { label: memory.pinned ? "검색 우선 해제" : "검색 우선 고정", icon: "search", action: "toggle-pin", data: id },
     { label: memory.alwaysInject ? '항상 전달 해제' : '항상 전달', icon: 'pin', action: 'toggle-always-inject', data: id,
       count: String(count), hint: `매 턴 꼭 넣어요 · 약 ${memoryDeliveryTokens(memory)}토큰` },
-    ...(available && memory.active !== false ? [{ label: '정본 언어로 바꾸기', icon: 'world', action: 'translate-canonical', data: id, hint: '같은 묶음의 범위를 확인하고 있어요…' }] : []),
     { label: memory.active === false ? "다시 사용" : "비활성화", icon: "inactive", action: "toggle-memory", data: id },
     { label: "관련 원문 보기", icon: "search", action: "related-source", data: id },
     { label: "기억 삭제", icon: "delete", action: "delete-memory", data: id, danger: true },
@@ -2025,7 +1915,7 @@ function memoryActionMenu(memory: any, count: number, available = false): string
 
 const EPISTEMIC_LABELS: Record<string, string> = { observed: "관찰", stated: "진술", inferred: "추론", unresolved: "미확인" };
 
-function memoryDetail(memory: any, messages: Map<string, any>, translations: TranslationView, view: TimelineViewState, translationEnabled: boolean, sourceLanguage: MemoryLanguage, adjacent: { previous?: any; next?: any }, numbers: Map<string, number>, translationError?: string, personaNames: Set<string> = new Set(), lineEditingAvailable = false, alwaysCount = 0, canonicalAvailable = false, names?: readonly string[], dialogueHidingAvailable = false): string {
+function memoryDetail(memory: any, messages: Map<string, any>, translations: TranslationView, view: TimelineViewState, translationEnabled: boolean, sourceLanguage: MemoryLanguage, adjacent: { previous?: any; next?: any }, numbers: Map<string, number>, translationError?: string, personaNames: Set<string> = new Set(), lineEditingAvailable = false, alwaysCount = 0, dialogueHidingAvailable = false): string {
   if (!memory) return empty("표시할 기억이 없어요", "검색이나 필터를 바꿔 봐 주세요.");
   const evidence = memoryEvidence(memory);
   const allDialogues = Array.isArray(memory.keyDialogues) ? memory.keyDialogues : [];
@@ -2043,21 +1933,41 @@ function memoryDetail(memory: any, messages: Map<string, any>, translations: Tra
   const intimacyMilestones = Array.isArray(memory.intimacyMilestones) ? memory.intimacyMilestones : [];
   const key = String(memory.id);
   const back = `<button type="button" class="back hit" data-action="timeline-back">${icon("back")}<span>목록</span></button>`;
+  const storyTime = memory.story_time ?? memory.storyTime, sourceRange = memorySourceRange(memory, messages), sceneNo = numbers.get(key);
+  const meta = `<p class="reader__meta">${[
+    sceneNo ? slugline(sceneNo, null) : escapeHtml(memoryKindLabel(memory)),
+    storyTime ? `<span class="tc">${escapeHtml(storyDateClock(storyTime))}</span>` : "",
+    memoryPlaceHtml(memory, translations, display) ?? "",
+    sourceRange ? `<button type="button" class="linkbtn" data-action="related-source" data-id="${escapeHtml(key)}" title="관련 원문 보기">원문 #${sourceRange.text}</button>` : "",
+  ].filter(Boolean).join(" · ")}</p>`;
+  if (view.accessEditing === key) {
+    return editScreen({ back: { label: "기억", action: "cancel-detail-access" }, title: `${accessHeading(memory, "memory")} 수정`, metaHtml: `<p class="reader__meta">${title}</p>`, form: detailAccessLine(key, memory, true, "memory") });
+  }
   if (view.editing) {
     const input = (name: string, value: unknown, extra = "") => `<input id="memory-${name}" class="input" name="${name}" value="${escapeHtml(value ?? "")}"${extra}>`;
-    const editor = `<form id="memory-form" class="form" data-memory-id="${escapeHtml(memory.id)}">
-      ${field({ id: "memory-title", label: "제목", control: input("title", memory.title, ` lang="${sourceLanguage}"`) })}
-      ${field({ id: "memory-content", label: "내용", control: `<textarea id="memory-content" class="textarea" name="content" lang="${sourceLanguage}" rows="8">${escapeHtml(memory.content)}</textarea>` })}
-      <div class="form__row">${field({ id: "memory-storyTime", label: "작중 시간", control: input("storyTime", memory.story_time, ' placeholder="원문에 명시된 날짜와 시간"') })}${field({ id: "memory-locations", label: "장소", control: input("locations", locations.join(", "), ' placeholder="쉼표로 구분"') })}</div>
-      ${field({ id: "memory-participants", label: "등장 인물", control: input("participants", participants.join(", "), ' placeholder="쉼표로 구분"'), hint: "이름이 잘못 들어갔다면 여기서 고쳐요." })}
-      ${landmarkKindsField("memory-landmarkKinds", landmarkKinds, Boolean(memory.landmark))}
-      <div class="form__bar">${btn("취소", { kind: "quiet", action: "cancel-memory-edit" })}${btn("저장", { kind: "primary", icon: "save", action: "submit-form", data: { formId: "memory-form" } })}</div>
-    </form>`;
-    return `<article class="reader is-editing"><div class="reader__bar">${back}</div><div class="frame__slug"><b>${memorySlugHtml(memory, numbers, translations, display)}</b></div><h2 class="reader__title">${title}</h2>${editor}</article>`;
+    const form = `<form id="memory-form" class="form" data-memory-id="${escapeHtml(memory.id)}">`
+      + formCard([
+        field({ id: "memory-title", label: "제목", control: input("title", memory.title, ` lang="${sourceLanguage}"`) }),
+        field({ id: "memory-content", label: "내용", control: `<textarea id="memory-content" class="textarea" name="content" lang="${sourceLanguage}" rows="8">${escapeHtml(memory.content)}</textarea>` }),
+      ])
+      + formCard([
+        `<div class="form__row">${field({ id: "memory-storyTime", label: "작중 시간", control: input("storyTime", memory.story_time, ' placeholder="원문에 명시된 날짜와 시간"') })}${field({ id: "memory-locations", label: "장소", control: input("locations", locations.join(", "), ' placeholder="쉼표로 구분"') })}</div>`,
+        field({ id: "memory-participants", label: "등장 인물", control: input("participants", participants.join(", "), ' placeholder="쉼표로 구분"') }),
+        `<div class="field"><span class="label">${accessHeading(memory, "memory")}</span>${detailAccessLine(key, memory, false, "memory")}</div>`,
+      ])
+      + landmarkKindsField("memory-landmarkKinds", landmarkKinds, Boolean(memory.landmark))
+      + formBar({ cancel: "cancel-memory-edit", formId: "memory-form" }) + "</form>";
+    return editScreen({ back: { label: "기억", action: "cancel-memory-edit" }, title: "기억 수정", metaHtml: meta, form });
   }
   const translationState = translationEnabled && (translationError || !translationReady)
     ? translationError ? notice(translationError, { tone: "cut", action: btn("다시 시도", { kind: "quiet", action: "retry-translation", data: { id: key } }) }) : notice("한국어 번역을 준비하고 있어요.")
     : "";
+  // Who knows is said once beside the heading; only a line that differs says its own.
+  const knowerKey = (item: any) => accessLabel(item).split(" · ").sort().join(" · ");
+  const knowerCounts = new Map<string, number>();
+  for (const item of displayedDialogues) knowerCounts.set(knowerKey(item), (knowerCounts.get(knowerKey(item)) ?? 0) + 1);
+  const usualKnowers = displayedDialogues.every((item: any) => item.id && item.access) ? [...knowerCounts].sort((left, right) => right[1] - left[1])[0]?.[0] : undefined;
+  const usualLine = displayedDialogues.find((item: any) => knowerKey(item) === usualKnowers);
   const lines = displayedDialogues.length ? `<div class="lines">${displayedDialogues.map((item: any, lineIndex: number) => {
     const translated = item.sourceIndexes.map((index: number) => translations.get(`${memory.id}:dialogue:${index}`)).filter((value: string | undefined): value is string => Boolean(value)).join(" … ") || undefined;
     // The phone skin draws lines as chat bubbles: the persona's on the right.
@@ -2068,12 +1978,13 @@ function memoryDetail(memory: any, messages: Map<string, any>, translations: Tra
     const editable = Boolean(item.id && item.access);
     const tag = editable ? "button" : "p";
     const action = editable ? ` type="button" data-action="edit-detail-access" data-memory-id="${escapeHtml(memory.id)}" data-detail-id="${escapeHtml(String(item.id))}" title="대사 수정" aria-expanded="${view.accessEditing === item.id}"` : "";
-    return `${!continues && side === "in" ? `<small class="lines__speaker">${speaker}</small>` : ""}<div class="lines__row" data-side="${side}"><${tag} class="subtitle" data-side="${side}"${continues ? " data-cont" : ""}${action}><span>${displayText(item.text, translated, display)}</span></${tag}>${editable ? detailAccessLine(memory.id, item, false, "dialogue") : ""}</div>${editable && view.accessEditing === item.id ? detailAccessLine(memory.id, item, true, "dialogue", memory.participants ?? [], dialogueHidingAvailable) : ""}`;
+    return `${!continues && side === "in" ? `<small class="lines__speaker">${speaker}</small>` : ""}<div class="lines__row" data-side="${side}"><${tag} class="subtitle" data-side="${side}"${continues ? " data-cont" : ""}${action}><span>${displayText(item.text, translated, display)}</span></${tag}>${editable && knowerKey(item) !== usualKnowers ? accessLine(accessLabel(item)) : ""}</div>${editable && view.accessEditing === item.id ? detailAccessLine(memory.id, item, true, "dialogue", memory.participants ?? [], dialogueHidingAvailable) : ""}`;
   }).join("")}</div>` : "";
   const hiddenDialogues = allDialogues.filter((item: any) => item.hidden);
   const hiddenDialogueFold = hiddenDialogues.length ? fold("뺀 주요 대사", hiddenDialogues.map((item: any) => `<div class="memory-line-hidden"><p><b>${escapeHtml(String(item.speaker ?? ""))}</b> · ${escapeHtml(String(item.text ?? ""))}</p><div class="memory-line-actions">${btn("되돌리기", { kind: "quiet", action: "restore-dialogue", data: { memoryId: key, dialogueId: String(item.id) }, hit: true, disabled: !dialogueHidingAvailable })}</div></div>`).join(""), { count: hiddenDialogues.length, preserveKey: `hidden-dialogues:${key}`, role: "hidden-lines" }) : "";
   const record = `<div class="rec" lang="${display === "ko" ? "ko" : sourceLanguage}">${displayText(String(memory.content ?? ""), translatedContent, display)}</div>`;
   const labelledBlock = (label: string, count: number, body: string) => `<section class="memory-block"><h3 class="sec">${escapeHtml(label)} <span class="n">${count}</span></h3>${body}</section>`;
+  const linesBlock = lines && `<section class="memory-block memory-block--lines"><div class="sec-head"><h3 class="sec">주요 대사 <span class="n">${displayedDialogues.length}</span></h3>${usualLine ? accessLine(accessLabel(usualLine)) : ""}</div>${lines}</section>`;
   const detailRow = (label: string, textHtml: string, body: string, preserveKey: string, core = false) => `<details class="memory-detail-row" data-preserve-open="${escapeHtml(preserveKey)}"><summary><span class="memory-detail-row__preview">${label ? `<span class="tag${core ? " is-core" : ""}">${escapeHtml(label)}</span>` : ""}${textHtml}</span><span class="chev" aria-hidden="true">${icon("chevron")}</span></summary><div class="memory-detail-row__body">${body}</div></details>`;
   const previewText = (text: unknown, translated?: string) => displayText(String(text ?? "").split(/\r?\n/)[0] ?? "", translated?.split(/\r?\n/)[0], display);
   // On the phone the row header already reads the first line, and opens to its full length; the body carries only the rest.
@@ -2097,14 +2008,13 @@ function memoryDetail(memory: any, messages: Map<string, any>, translations: Tra
     const preserveKey = `memory-section:${key}:${section.id ?? section.title ?? ""}`;
     return detailRow("", `<b>${escapeHtml(title)}</b> <span class="n">${count}</span>`, body, preserveKey);
   });
-  const moreSections = sectionRows.length > 3 ? fold("더 보기", sectionRows.slice(3).join(""), { role: "more", count: sectionRows.length - 3, preserveKey: `memory-sections:${key}` }) : "";
-  const structure = !sectionRows.length ? "" : labelledBlock("장면 구성", sectionRows.length, `<div class="memory-card">${sectionRows.slice(0, 3).join("")}${moreSections}</div>`);
-  const sourceRange = memorySourceRange(memory, messages);
+  const structure = !sectionRows.length ? "" : labelledBlock("장면 구성", sectionRows.length, cells(sectionRows, { limit: 3, preserveKey: `memory-sections:${key}` }));
   const infoFields = kv([
     ["분류", memoryKindLabel(memory)],
     ...(sourceRange ? [["원문 범위", `메시지 ${sourceRange.text}`] as [string, string]] : []),
     ["작중 시간", formatStoryTime(memory.story_time ?? memory.storyTime) || "기록 없음"],
     ["장소", memoryLocationTranslationRecords(memory).map(place => displayText(place.text, translations.get(place.itemId), display)).join(" · ") || "기록 없음", true],
+    [accessHeading(memory, "memory"), `<span class="notranslate" translate="no">${accessLabel(memory)}</span>`, true],
     ["회상 횟수", `${Number(memory.recall_count ?? 0)}회`],
   ]);
   const info = fold("기억 정보", infoFields, { role: "section", preserveKey: `memory-info:${key}` });
@@ -2142,8 +2052,7 @@ function memoryDetail(memory: any, messages: Map<string, any>, translations: Tra
     ...relationshipEvents.filter((item:any)=>item.hidden).map((item:any)=>`<div class="memory-line-hidden"><p>${displayText(String(item.reason ?? ""),item.userEdited ? String(item.reason ?? "") : translations.get(`relationship-event:${item.id}:reason`),display)}</p>${lineControls(item,"event")}</div>`)];
   const hiddenFold = hiddenLines.length ? fold("뺀 세부 기억",hiddenLines.join(""),{count:hiddenLines.length,preserveKey:`hidden-details:${key}`,role:"hidden-lines"}) : "";
   const detailRows = [...structuredDetails, ...relationshipDetails, ...intimacyDetails];
-  const moreDetails = detailRows.length > 3 ? fold("더 보기", detailRows.slice(3).join(""), { role: "more", count: detailRows.length - 3, preserveKey: `memory-details:${key}` }) : "";
-  const detailsFold = !detailRows.length ? "" : labelledBlock("세부 기억", detailRows.length, `<div class="memory-card">${detailRows.slice(0, 3).join("")}${moreDetails}</div>`);
+  const detailsFold = !detailRows.length ? "" : labelledBlock("세부 기억", detailRows.length, cells(detailRows, { limit: 3, preserveKey: `memory-details:${key}` }));
   const evidenceRows = groupMemoryEvidence(evidence, messages).map(group => {
     const source = group.messageId ? messages.get(group.messageId) : undefined;
     const preview = String(group.parts[0]?.text ?? '').replace(/\s+/g, " ").trim();
@@ -2163,29 +2072,24 @@ function memoryDetail(memory: any, messages: Map<string, any>, translations: Tra
     ? evidenceState?.status === 'error' ? notice(`원문 근거를 불러오지 못했어요. ${evidenceState.error}`, { tone: 'cut', action: btn('다시 시도', { kind: 'quiet', action: 'retry-memory-evidence', data: { id: key } }) }) : loading()
     : evidenceRows.length ? evidenceHtml : '<p class="sub">연결된 원문 근거가 없어요.</p>';
   const evidenceFold = fold("원문 근거", evidenceBody, { role: "section", count: memory.evidenceSummary?.messageCount ?? evidenceRows.length, preserveKey: `memory-evidence:${key}` });
-  const participantNames = new Set(participants.map(normalizeName).filter(Boolean));
-  const knowers = new Set<string>((memory.access?.holders?.map((holder: {name: string}) => holder.name)
-    ?? memory.knownBy ?? parseJson<string[]>(memory.known_by_json, [])).map(normalizeName).filter(Boolean));
-  const sameKnowers = participants.length > 0 && !memory.access?.everyone && !memory.knownByEveryone
-    && knowers.size === participantNames.size && [...knowers].every(name => participantNames.has(name));
-  const knowing = !sameKnowers || view.accessEditing === key ? detailAccessLine(key, memory, view.accessEditing === key, "memory") : "";
   const people = participants.length ? `<div class="participants">${participants.map((name) => `<span class="participant">${avatar(name, "sm")}${nameHtml(name)}</span>`).join('<span class="dot" aria-hidden="true">·</span>')}</div>` : "";
-  const landmarkMarks = landmarkKinds.length ? `<div class="marks">${landmarkKinds.map((entry: any) => {
-    if (entry?.kind === "intimacy_milestone") return intimacyLandmarkMarks(key, entry, intimacyMilestones, (text, labelKey) => displayText(text, translations.get(labelKey), display));
-    const isAnniversary = ANNIVERSARY_KINDS.some((kind) => kind === entry?.kind);
-    return `<span class="mark is-key ${isAnniversary ? "mark--anniversary" : "mark--story"}">${icon(isAnniversary ? "calendar" : "landmark")}${escapeHtml(landmarkLabel(entry))}</span>`;
-  }).join("")}</div>` : "";
+  const markItems = [
+    ...landmarkKinds.map((entry: any) => entry?.kind === "intimacy_milestone"
+      ? intimacyLandmarkMarks(key, entry, intimacyMilestones, (text, labelKey) => displayText(text, translations.get(labelKey), display)) : landmarkMark(entry)),
+    ...(memory.landmark && !landmarkKinds.length ? [`<span class="mark">${icon("landmark")}랜드마크</span>`] : []),
+    ...(memory.bookmarked ? [`<span class="mark">${icon("bookmark")}북마크</span>`] : []),
+    ...(memory.pinned ? [`<span class="mark">${icon("search")}검색 우선</span>`] : []),
+    ...(memory.alwaysInject ? [`<span class="mark">${icon("pin")}항상 전달</span>`] : []),
+  ];
+  const marks = markItems.length ? `<div class="marks">${markItems.join("")}</div>` : "";
   const pager = `<nav class="pager" aria-label="기억 이동">${btn("이전", { kind: "quiet", icon: "back", action: "timeline-adjacent", data: { id: adjacent.previous?.id ?? "" }, disabled: !adjacent.previous, hit: true })}${btn("다음", { kind: "quiet", iconEnd: "chevron", action: "timeline-adjacent", data: { id: adjacent.next?.id ?? "" }, disabled: !adjacent.next, hit: true })}</nav>`;
-  const actions = `<div class="reader__acts">${iconBtn("edit", "기억 수정", { action: "edit-memory" })}${memoryActionMenu(memory, alwaysCount, canonicalAvailable)}</div>`;
-  const canonicalBanner = canonicalAvailable && memory.active !== false && memoryHasCanonicalScriptIssue(memory, sourceLanguage, { names })
-    ? notice(`${CANONICAL_LANGUAGE_UI_NAMES[sourceLanguage]} 정본인데 다른 언어로 저장된 문장이 있어요.`, { tone: 'cut', action: btn(`${CANONICAL_LANGUAGE_UI_NAMES[sourceLanguage]}로 바꾸기`, { kind: 'primary', action: 'translate-canonical', data: { id: key } }) }) : '';
-  const content = `<div data-preserve-scroll="timeline-detail">${record}${lines ? labelledBlock("주요 대사", displayedDialogues.length, lines) : ""}${hiddenDialogueFold}${detailsFold}${hiddenFold}${structure}${evidenceFold}${info}</div>`;
+  const actions = `<div class="reader__acts">${iconBtn("edit", "기억 수정", { action: "edit-memory" })}${memoryActionMenu(memory, alwaysCount)}</div>`;
+  const content = `<div data-preserve-scroll="timeline-detail">${record}${linesBlock}${hiddenDialogueFold}${detailsFold}${hiddenFold}${structure}${evidenceFold}${info}</div>`;
   const compressed = memory.episode?.resolution === "compression";
   const compressedActions = compressed ? `<div class="org-card-head org-card-head--detail"><span class="org-badge org-badge--accent">${icon("layers")}${memory.capsuleChildCount ?? memory.foldedChildren?.length ?? 0}개 장면 압축</span>
     ${btn("압축 풀기",{kind:"quiet",action:"organization-compress-unpack",data:{id:key}})}</div>` : "";
   const originals = compressed ? foldedOriginals(memory.foldedChildren ?? [],translations,display,key) : "";
-  const sourceRangeChip = sourceRange ? `<button type="button" class="src-range-btn" data-action="related-source" data-id="${escapeHtml(key)}" title="관련 원문 보기">원문 #${sourceRange.text}</button>` : "";
-  return `<article class="reader" data-translate-reader="${escapeHtml(key)}"><div class="reader__bar">${back}${actions}</div><div class="frame__slug"><b>${memorySlugHtml(memory, numbers, translations, display)}</b>${memorySignals(memory, false)}${memory.story_time ?? memory.storyTime ? `<span class="tc">${escapeHtml(formatStoryTime(memory.story_time ?? memory.storyTime))}</span>` : ""}${sourceRangeChip}</div><h2 class="reader__title">${title}</h2>${compressedActions}${canonicalBanner}${knowing}${people}${landmarkMarks}${memory.pinned || memory.alwaysInject ? `<div class="marks">${memory.pinned ? `<span class="mark">${icon("search")}검색 우선</span>` : ""}${memory.alwaysInject ? `<span class="mark">${icon("pin")}항상 전달</span>` : ""}</div>` : ""}${memory.active === false ? notice("현재 검색과 자동 주입에서 제외된 기억이에요.") : ""}${translationState}${content}${originals}${pager}</article>`;
+  return `<article class="reader" data-translate-reader="${escapeHtml(key)}"><div class="reader__bar">${back}${actions}</div><h2 class="reader__title">${title}</h2>${meta}${marks}${people}${compressedActions}${memory.active === false ? notice("현재 검색과 자동 주입에서 제외된 기억이에요.") : ""}${translationState}${content}${originals}${pager}</article>`;
 }
 
 /** Labels for picking a landmark kind; 기념일 기준 and 스킨십 기록 live on the pair sheet, so existing entries are kept without cluttering the scene picker. */
@@ -2211,10 +2115,9 @@ function landmarkKindsField(id: string, existing: any[] = [], isLandmark = false
   const plain = isLandmark && !existing.some((entry: any) => entry?.kind !== "anniversary_basis" && entry?.kind !== "intimacy_milestone") ? chip("landmarkPlain", "1", "전환점", true) : "";
   const addOther = chip("landmarkKind", "other", "기타 추가", false);
   const other = `<div class="kindpick__other" data-landmark-other hidden>${field({ id: `${id}-other`, label: "기타 이름", control: `<input id="${id}-other" class="input" name="landmarkOther" maxlength="120" placeholder="예: 첫 여행">` })}</div>`;
-  return `<fieldset class="kindpick" id="${id}"><legend class="label">기념일 · 전환점</legend>
-    <div class="kindpick__group"><span class="kindpick__sub">${icon("calendar")}기념일 <small>관계 시트 기념일에 올라가요</small></span><div class="kindpick__chips">${anniversaryChips}</div></div>
-    <div class="kindpick__group"><span class="kindpick__sub">${icon("landmark")}스토리 전환점 <small>타임라인 핵심 장면으로 표시돼요</small></span><div class="kindpick__chips">${plain}${storyChips}${custom}${addOther}</div></div>
-    ${other}</fieldset>`;
+  const group = (glyph: string, label: string, hint: string, chips: string) => `<div class="kindpick__group"><span class="kindpick__sub">${icon(glyph)}${label} <small>${hint}</small></span><div class="kindpick__chips">${chips}</div></div>`;
+  return formCard([group("calendar", "기념일", "관계 시트 기념일에 올라가요", anniversaryChips),
+    group("landmark", "스토리 전환점", "타임라인 핵심 장면으로 표시돼요", plain + storyChips + custom + addOther), other], { title: "기념일 · 전환점", className: "kindpick" });
 }
 
 /**
@@ -2236,15 +2139,18 @@ export function landmarksFromForm(form: HTMLFormElement, existing: LandmarkKind[
 }
 
 function manualMemoryEditor(): string {
-  const back = `<button type="button" class="back hit" data-action="cancel-manual-memory">${icon("back")}<span>목록</span></button>`;
-  return `<article class="reader is-editing"><div class="reader__bar">${back}</div><h2 class="reader__title">타임라인 기억 추가</h2><form id="manual-memory-form" class="form">
-    ${field({ id: "manual-title", label: "제목 (선택)", control: '<input id="manual-title" class="input" name="title" maxlength="500" placeholder="비워두면 기억 내용에서 만들어요">' })}
-    ${field({ id: "manual-content", label: "기억 내용", control: '<textarea id="manual-content" class="textarea" name="content" rows="8" maxlength="20000" required></textarea>' })}
-    <div class="form__row">${field({ id: "manual-storyTime", label: "작중 시간", control: '<input id="manual-storyTime" class="input" name="storyTime" maxlength="240" placeholder="YYYY-MM-DD HH:mm 권장">' })}${field({ id: "manual-locations", label: "장소", control: '<input id="manual-locations" class="input" name="locations" placeholder="쉼표로 구분">' })}</div>
-    ${field({ id: "manual-participants", label: "등장 인물", control: '<input id="manual-participants" class="input" name="participants" placeholder="쉼표로 구분">' })}
-    ${landmarkKindsField("manual-landmarkKinds")}
-    <div class="form__bar">${btn("취소", { kind: "quiet", action: "cancel-manual-memory" })}${btn("저장", { kind: "primary", icon: "save", action: "submit-form", data: { formId: "manual-memory-form" } })}</div>
-  </form></article>`;
+  const form = `<form id="manual-memory-form" class="form">`
+    + formCard([
+      field({ id: "manual-title", label: "제목 (선택)", control: '<input id="manual-title" class="input" name="title" maxlength="500" placeholder="비워두면 기억 내용에서 만들어요">' }),
+      field({ id: "manual-content", label: "기억 내용", control: '<textarea id="manual-content" class="textarea" name="content" rows="8" maxlength="20000" placeholder="무슨 일이 있었나요?" required></textarea>' }),
+    ])
+    + formCard([
+      `<div class="form__row">${field({ id: "manual-storyTime", label: "작중 시간", control: '<input id="manual-storyTime" class="input" name="storyTime" maxlength="240" placeholder="YYYY-MM-DD HH:mm 권장">' })}${field({ id: "manual-locations", label: "장소", control: '<input id="manual-locations" class="input" name="locations" placeholder="쉼표로 구분">' })}</div>`,
+      field({ id: "manual-participants", label: "등장 인물", control: '<input id="manual-participants" class="input" name="participants" placeholder="쉼표로 구분">' }),
+    ])
+    + landmarkKindsField("manual-landmarkKinds")
+    + formBar({ cancel: "cancel-manual-memory", formId: "manual-memory-form" }) + "</form>";
+  return editScreen({ back: { label: "목록", action: "cancel-manual-memory" }, title: "기억 추가", form });
 }
 
 /** The persona's name and aliases, normalised, for matching dialogue speakers. Empty when no persona is resolved. */
@@ -2290,7 +2196,7 @@ export function patchTranslationChildren(parent: Element, next: ParentNode): voi
 }
 
 function timelineReader(data: DashboardData, selectedBase: any, topLevel: any[], translations: TranslationView, view: TimelineViewState,
-  translationEnabled: boolean, sourceLanguage: MemoryLanguage, numbers: Map<string, number>, names: string[], translationError?: string): string {
+  translationEnabled: boolean, sourceLanguage: MemoryLanguage, numbers: Map<string, number>, translationError?: string): string {
   if(data.timelinePage && !data.timelinePage.reader)return "";
   const messages = new Map(data.messages.map((message) => [message.message_id, message]));
   const selectedDetailIds = new Set((selectedBase?.details ?? []).map((detail: any) => detail.id));
@@ -2308,14 +2214,12 @@ function timelineReader(data: DashboardData, selectedBase: any, topLevel: any[],
     : filteredListEmpty
       ? empty("선택된 기억이 없어요", "목록에서 기억을 고르거나 필터를 바꿔 봐 주세요.")
     : selected
-      ? memoryDetail(selected, messages, translations, view, translationEnabled, sourceLanguage, adjacent, numbers, translationError, personaNameSet(data), data.health?.capabilities?.memoryLineEditing === true, (data.alwaysInject as any)?.totalCount ?? data.alwaysInject?.items.length ?? data.memories.filter(item => item.alwaysInject).length, data.health?.capabilities?.canonicalTranslation === true, names, data.health?.capabilities?.dialogueHiding === true)
+      ? memoryDetail(selected, messages, translations, view, translationEnabled, sourceLanguage, adjacent, numbers, translationError, personaNameSet(data), data.health?.capabilities?.memoryLineEditing === true, (data.alwaysInject as any)?.totalCount ?? data.alwaysInject?.items.length ?? data.memories.filter(item => item.alwaysInject).length, data.health?.capabilities?.dialogueHiding === true)
       : empty("아직 기억이 없어요", "대화가 쌓이면 장면이 여기에 정리돼요.");
 }
 
 export function timeline(data: DashboardData, selectedId: string, translations: TranslationView, view: TimelineViewState, translationEnabled: boolean, sourceLanguage: MemoryLanguage, translationError?: string): string {
   if(data.health?.capabilities?.dashboardViews && data.screenParameters && JSON.parse(data.screenParameters)[0]!=='timeline')return loading();
-  const names: string[] = (data.entities ?? []).flatMap(entity => [entity.name, entity.displayName, ...(entity.aliases ?? [])])
-    .filter((name): name is string => typeof name === 'string' && !!name);
   const numbers = dashboardSceneNumbers(data.memories);
   const local=timelineMemoryView(data.memories,view);
   const matching=data.timelinePage ? data.memories : local.matching;
@@ -2330,14 +2234,25 @@ export function timeline(data: DashboardData, selectedId: string, translations: 
     const date = parseStoryTime(memory.story_time_normalized ?? memory.story_time ?? memory.storyTime);
     const holiday = holidayForStoryDate(date);
     const birthdays = birthdaysForStoryDate(date, birthdayList);
-    const label = `<b>${escapeHtml(day.label)}</b>${holidayMark(holiday)}${birthdayMark(birthdays)}`;
+    const label = `${dayHeading(memory)}${holidayMark(holiday)}${birthdayMark(birthdays)}`;
     const header = day.key === lastDay || memory.matchesSearch===false ? "" : `<div class="day" data-day-header="${escapeHtml(day.key)}">${retryGroups.has(day.key) ? `<span class="day__retry-label">${label}</span>` : label}${retryGroups.has(day.key) ? `${selection ? "" : `<button type="button" class="day__retry-act" data-action="retry-memory-select" data-day="${escapeHtml(day.key)}">삭제</button>`}<span class="day__retry-note" data-user-only-retry-note>예전 버전 오류로 유저 메시지만 따로 정리된 기억이 섞여 있어요. 다른 기억과 겹치면 지워도 돼요.</span>` : ""}</div>`;
     if(memory.matchesSearch!==false)lastDay = day.key;
     const children = matching.filter((candidate) => candidate.capsule_parent_id === memory.id && candidate.timelineListRow!==false);
     const childCount = memory.capsuleChildCount ?? children.length;
-    const capsule = childCount && memory.episode?.resolution === "group" ? `<details class="capsule-children fold" data-capsule-id="${escapeHtml(memory.id)}" data-preserve-open="capsule:${escapeHtml(memory.id)}"${children.some((child) => child.id === selected?.id) ? " open" : ""}><summary><span>원래 기억</span><span class="n">${childCount}</span></summary><div class="fold__body">${children.map((child) => memoryRow(child, selected?.id ?? "", translations, translationEnabled, numbers,selection,sourceLanguage,view.canonicalSelection,names,view.mergingScenes === true)).join("")}</div></details>` : "";
-    const body=memoryRow(memory, selected?.id ?? "", translations, translationEnabled, numbers,selection,sourceLanguage,view.canonicalSelection,names,view.mergingScenes === true);
-    return `${header}${memory.matchesSearch===false ? body.replace('class="row','hidden class="row') : body}${capsule}`;
+    const capsule = childCount && memory.episode?.resolution === "group" ? `<details class="capsule-children fold" data-capsule-id="${escapeHtml(memory.id)}" data-preserve-open="capsule:${escapeHtml(memory.id)}"${children.some((child) => child.id === selected?.id) ? " open" : ""}><summary><span>원래 기억</span><span class="n">${childCount}</span></summary><div class="fold__body">${children.map((child) => memoryRow(child, selected?.id ?? "", translations, translationEnabled, numbers,selection,view.mergeSelection,view.mergingScenes === true,day.key)).join("")}</div></details>` : "";
+    const body=memoryRow(memory, selected?.id ?? "", translations, translationEnabled, numbers,selection,view.mergeSelection,view.mergingScenes === true);
+    return { header, retry: retryGroups.has(day.key), scene: memory.matchesSearch !== false && numbers.has(String(memory.id)), row: `${memory.matchesSearch===false ? body.replace('class="row','hidden class="row') : body}${capsule}` };
+  }).reduce<Array<{ header: string; retry: boolean; scenes: number; rows: string[] }>>((days, { header, retry, scene, row }) => {
+    // One card per day.
+    if (header || !days.length) days.push({ header, retry, scenes: 0, rows: [] });
+    const current = days.at(-1)!;
+    current.rows.push(row);
+    if (scene) current.scenes += 1;
+    return days;
+  }, []).map(({ header, retry, scenes, rows }, index, days) => {
+    // The last day on a page may continue on the next one, so its count waits.
+    const counted = scenes > 1 && !retry && !(data.timelinePage?.next && index === days.length - 1);
+    return (counted ? header.replace(/<\/div>$/, `<span class="day__n">${scenes}장면</span></div>`) : header) + cells(rows);
   }).join("");
   const filterItems = [
     { label: "북마크", icon: "bookmark", pressed: view.bookmarkedOnly, action: "timeline-filter", data: { filter: "bookmark" } },
@@ -2349,21 +2264,20 @@ export function timeline(data: DashboardData, selectedId: string, translations: 
   const filterBar = filters(filterItems.map(({ icon: _icon, ...item }) => item), "기억 필터");
   // The phone skin keeps the header to search, add and one menu; the filters live in that menu (a check marks the active ones).
   const menuFilters = [...filterItems.map((item) => ({ label: item.label, icon: item.pressed ? "check" : item.icon, action: item.action, data: item.data })), "sep" as const];
-  const canSelectTimeline = Boolean(data.health?.capabilities?.canonicalTranslation || data.health?.capabilities?.sceneMerge);
-  const tools = `<div class="tl-tools"><label class="search">${icon("search")}<span class="sr-only">기억 검색</span><input id="memory-search" class="input" type="search" value="${escapeHtml(view.query)}" placeholder="기억 검색"></label>${canSelectTimeline ? btn(view.canonicalSelection ? "선택 취소" : "선택", { kind: "quiet", action: "canonical-memory-select", disabled: view.mergingScenes === true }) : ""}${iconBtn("add", "기억 추가", { action: "new-manual-memory" })}${menu({ label: "타임라인 더보기", items: [
+  const canSelectTimeline = Boolean(data.health?.capabilities?.sceneMerge);
+  const tools = `<div class="tl-tools"><label class="search">${icon("search")}<span class="sr-only">기억 검색</span><input id="memory-search" class="input" type="search" value="${escapeHtml(view.query)}" placeholder="기억 검색"></label>${canSelectTimeline ? btn(view.mergeSelection ? "선택 취소" : "선택", { kind: "quiet", action: "timeline-memory-select", disabled: view.mergingScenes === true }) : ""}${iconBtn("add", "기억 추가", { action: "new-manual-memory" })}${menu({ label: "타임라인 더보기", items: [
     ...menuFilters,
     { label: view.sortOrder !== "ascending" ? "오래된 순으로 보기" : "최근 순으로 보기", icon: view.sortOrder !== "ascending" ? "up" : "down", action: "timeline-order" },
     { label: "기억 정리·압축", icon: "sliders", action: "organization-open" },
   ] })}</div>`;
   const selectedCount=selection ? [...selection.selected].filter(id=>data.memories.some(memory=>memory.id===id && memory.userOnlyRetry===true)).length : 0;
-  const selectionBar=view.canonicalSelection ? canonicalSelectionBar(view.canonicalSelection, {
-    mergeEnabled: data.health?.capabilities?.sceneMerge === true,
-    mergeValidation: data.health?.capabilities?.sceneMerge === true ? validateContiguousSceneMerge(mergeableSceneCandidates(data.memories), view.canonicalSelection) : undefined,
-    mergeBusy: view.mergingScenes === true,
-    translateEnabled: data.health?.capabilities?.canonicalTranslation === true,
-  }) : selection ? `<div class="org-sel retry-sel" data-retry-selection-bar><div class="org-sel__sum"><b>${selectedCount}개 선택</b><span>남길 기억은 체크를 풀어 주세요</span></div><div class="org-sel__acts">${btn("취소",{kind:"quiet",action:"retry-memory-cancel",disabled:selection.busy})}${btn(`기억 ${selectedCount}개 삭제`,{kind:"danger",action:"retry-memory-delete",disabled:selection.busy || !selectedCount})}</div>${selection.failures.length?`<ul class="retry-sel__errors" role="alert">${selection.failures.map(item=>`<li>${escapeHtml(item.title)}: ${escapeHtml(item.error)}</li>`).join("")}</ul>`:""}</div>` : "";
-  const list = `<div class="listcol${selection || view.canonicalSelection?" has-retry-selection":""}">${tools}${filterBar}${(data.upgrade && renderUpgradeLine(data.upgrade)) ?? `<p class="sub" data-timeline-count>기억 ${data.timelinePage?.total ?? topLevel.length}개 · ${view.sortOrder !== "ascending" ? "최근 순" : "오래된 순"}</p>`}<div class="list tl-rows" id="memory-rows" data-preserve-scroll="timeline-list">${rows || empty("조건에 맞는 기억이 없어요", "검색어나 필터를 바꿔 봐 주세요.")}${data.timelinePage?.next ? '<div data-timeline-sentinel aria-hidden="true"></div>' : ""}<div data-timeline-search-empty hidden>${empty("검색 결과가 없어요", "다른 단어로 찾아봐 주세요.")}</div></div>${selectionBar}</div>`;
-  const reader = timelineReader(data, selected, topLevel, translations, view, translationEnabled, sourceLanguage, numbers, names, translationError);
+  const chosenBar = canSelectTimeline && view.mergeSelection ? sceneMergeSelectionBar(
+    view.mergeSelection.size, validateContiguousSceneMerge(mergeableSceneCandidates(data.memories), view.mergeSelection), view.mergingScenes,
+  ) : selection ? selectionBar({ title: `${selectedCount}개 선택`, hint: "남길 기억은 체크를 풀어 주세요",
+    verbs: btn("취소", { kind: "quiet", action: "retry-memory-cancel", disabled: selection.busy }) + btn("삭제", { kind: "danger", action: "retry-memory-delete", disabled: selection.busy || !selectedCount }),
+    errors: selection.failures.map((item) => `${item.title}: ${item.error}`) }) : "";
+  const list = `<div class="listcol">${tools}${filterBar}${(data.upgrade && renderUpgradeLine(data.upgrade)) ?? `<p class="sub" data-timeline-count>기억 ${data.timelinePage?.total ?? topLevel.length}개 · ${view.sortOrder !== "ascending" ? "최근 순" : "오래된 순"}</p>`}<div class="list tl-rows" id="memory-rows" data-preserve-scroll="timeline-list">${rows || empty("조건에 맞는 기억이 없어요", "검색어나 필터를 바꿔 봐 주세요.")}${data.timelinePage?.next ? '<div data-timeline-sentinel aria-hidden="true"></div>' : ""}<div data-timeline-search-empty hidden>${empty("검색 결과가 없어요", "다른 단어로 찾아봐 주세요.")}</div></div>${chosenBar}</div>`;
+  const reader = timelineReader(data, selected, topLevel, translations, view, translationEnabled, sourceLanguage, numbers, translationError);
   return `<div class="timeline${view.mobileDetail ? " is-detail" : ""}"><div class="split">${list}<div class="readercol" data-preserve-scroll="reader:timeline:${escapeHtml(view.creating ? "new" : selected?.id ?? "")}"><div data-timeline-reader-empty style="display:none">${empty("선택된 기억이 없어요", "목록에서 기억을 고르거나 필터를 바꿔 봐 주세요.")}</div>${reader}</div></div></div>`;
 }
 
@@ -2386,11 +2300,13 @@ function storyOverviewCount(text: string, limit: number): { text: string; over: 
 }
 
 const STRIP_FRAMES = 3;
+/** Height the floating top bar covers when the page jumps to an act. */
+const STORY_BAR = 72;
 
 export function storySpinePage(
   data: DashboardData,
   translations: TranslationView = new Map(),
-  view: StoryViewState = { selectedGroupId: "", query: "", indexOpen: false, expandedMemoryId: "" },
+  view: StoryViewState = { selectedGroupId: "", query: "", expandedMemoryId: "" },
   translationEnabled = false,
   sourceLanguage: MemoryLanguage = "en",
   overviewBackup?: StoryOverviewBackup,
@@ -2428,194 +2344,172 @@ export function storySpinePage(
   // A stretch of story reads as scene numbers and story dates, never raw source numbers.
   const sceneSpan = (scenes:any[]) => storySceneSpan(scenes,numbers);
 
-  const transitionList = (key: string, texts: string[]) => `<ul class="threadlist">${texts.map((text, index) => `<li>${icon("arrow-right")}<span>${copy(key, "transition", text, index)}</span></li>`).join("")}</ul>`;
-  // An act's beats read as numbered stations.
-  const rail = (key: string, texts: string[], offset = 0) => `<ol class="rail"${offset ? ` start="${offset + 1}"` : ""}>${texts.map((text, index) => `<li><span class="rail__no" aria-hidden="true">${offset + index + 1}</span><p>${copy(key, "beat", text, offset + index)}</p></li>`).join("")}</ol>`;
-  const railCard = (key: string, texts: string[]) => {
-    const preview = 5;
-    if (texts.length <= preview) return `<div class="story-card story-card--rail">${rail(key, texts)}</div>`;
-    return `<div class="story-card story-card--rail">${rail(key, texts.slice(0, preview), 0)}${fold("전개 더 보기", rail(key, texts.slice(preview), preview), { role: "more", count: texts.length - preview, preserveKey: `story-beats:${key}`, className: "story-beats-more" })}</div>`;
-  };
+  const threadRows = (key: string, texts: string[]) => texts.map((text, index) => `<div class="threadrow">${copy(key, "transition", text, index)}</div>`);
+  const beatRows = (key: string, texts: string[]) => texts.map((text, index) => `<div class="beatrow"><span aria-hidden="true">${index + 1}</span><p>${copy(key, "beat", text, index)}</p></div>`);
   // The story-level threads and the running act's threads say the same thing; the running act shows them once.
   const openThreads: { key: string; texts: string[] } = overview?.activeTransitions?.length
     ? { key: overviewKey, texts: overview.activeTransitions }
     : { key: groups[lastIndex]?.key ?? "", texts: groups[lastIndex]?.group.activeTransitions ?? [] };
 
-  // A scene frame opens the scene sheet; the frame itself never grows, so its row in the grid keeps its height.
   const firstLine = (memory: any) => {
     const lines: any[] = Array.isArray(memory.keyDialogues) ? memory.keyDialogues : [];
     const index = lines.findIndex((line) => String(line?.text ?? "").trim());
     return index < 0 ? undefined : { html: displayText(String(lines[index].text), translations.get(`${memory.id}:dialogue:${index}`), display), speaker: String(lines[index].speaker ?? "") };
   };
-  const sceneFrame = (memory: any) => {
+  const sceneRow = (memory: any) => {
+    const no = numbers.get(String(memory.id));
     const date = sceneDate(memory.story_time ?? memory.storyTime ?? null);
-    return frame({
-      slug: memorySlug(memory, numbers), slugHtml: memorySlugHtml(memory, numbers, translations, display),
-      tag: memory.landmark ? lex().landmark : undefined, date: memory.landmark ? undefined : date ?? undefined,
-      title: "", titleHtml: displayText(String(memory.title ?? ""), translations.get(`${memory.id}:title`), display),
-      subtitle: firstLine(memory), mark: Boolean(memory.landmark), action: "toggle-story-memory", data: { memoryId: String(memory.id) },
+    const place = no ? memoryPlaceHtml(memory, translations, display) : escapeHtml(memoryKindLabel(memory));
+    return row({
+      lead: no ? String(no) : icon("lock"), title: "", titleHtml: displayText(String(memory.title ?? ""), translations.get(`${memory.id}:title`), display),
+      subHtml: [date ? escapeHtml(date) : "", place, memory.landmark ? `<span class="storymark">${lex().landmark}</span>` : ""].filter(Boolean).join(" · "),
+      end: icon("chevron"), action: "toggle-story-memory", data: { memoryId: String(memory.id) },
     });
   };
 
-  // Only one season and one act are on screen at a time, so the page never grows with the story.
-  const { seasons, seasonIndex: selectedSeasonIndex, season, act: selectedAct } = storySelection(spine, view);
+  // The contents list every act; only the chosen one is read in full, on its own page on a phone and beside the list on a desktop.
+  const { seasons, act: selectedAct } = storySelection(spine, view);
   const placeOf = storyActPlaces(spine);
-  const runningSeason = seasons.length - 1;
   const fullLabel = (key: string) => { const place = placeOf.get(key); return place ? lex().partAct(place.season, place.act) : ""; };
 
-  // The poster of an act is its strongest line of dialogue; an act with no dialogue shows its first scene's title.
   const poster = (scenes: any[]) => {
-    const spoken = pickFrames(scenes, STRIP_FRAMES).find((memory) => Array.isArray(memory.keyDialogues) && memory.keyDialogues.some((line: any) => String(line?.text ?? "").trim()));
-    if (spoken) {
-      const index = spoken.keyDialogues.findIndex((line: any) => String(line?.text ?? "").trim());
-      return { quote: true, html: displayText(String(spoken.keyDialogues[index].text), translations.get(`${spoken.id}:dialogue:${index}`), display), speaker: String(spoken.keyDialogues[index].speaker ?? "") };
-    }
-    const first = scenes[0];
-    return { quote: false, html: first ? displayText(String(first.title ?? ""), translations.get(`${first.id}:title`), display) : "", speaker: "" };
+    const spoken = pickFrames(scenes, STRIP_FRAMES).map(firstLine).find(Boolean);
+    return spoken?.html;
   };
 
-  const episode = (item: ReturnType<typeof storyGroups>[number]) => {
-    const group = item.group;
-    const scenes = actScenes(group, data.memories);
-    const place = placeOf.get(item.key)!;
-    const shot = poster(scenes);
-    const now = item.number - 1 === lastIndex;
-    const date = scenes.map((memory) => sceneDate(memory.story_time ?? memory.storyTime ?? null)).find(Boolean);
-    const meta = [`${data.storySummary?.acts[item.key]?.count ?? scenes.length}씬`, data.storySummary?.acts[item.key]?.date ?? date ?? ""].filter(Boolean).join(" · ");
-    return `<button type="button" class="ep${now ? " is-now" : ""}" data-action="select-story-group" data-group-id="${escapeHtml(item.key)}" data-season="${escapeHtml(seasons[place.season]!.key)}" data-cover="${(item.number - 1) % 6}" aria-current="${item.key === selectedAct?.key}">`
-      + `<span class="ep__still"><span class="ep__top"><span class="ep__no">${lex().act(place.act)}</span>${now ? `<span class="ep__now">${lex().nowShort}</span>` : ""}</span><span class="ep__line${shot.quote ? " is-quote" : ""}">${shot.html}</span>${shot.speaker ? `<span class="ep__who">${escapeHtml(shot.speaker)}</span>` : ""}</span>`
-      + `<span class="ep__title">${title(group, item.key)}</span><span class="ep__syn">${copy(item.key, "summary", String(group.summary ?? ""))}</span><span class="ep__meta">${escapeHtml(meta)}</span></button>`;
+  const actMeta = (item: ReturnType<typeof storyGroups>[number], scenes: any[]) => {
+    const known = data.storySummary?.acts[item.key];
+    const dates = String(known?.span ?? sceneSpan(scenes)).split(" · ").find((text) => text && !text.startsWith("S#"));
+    return [dates ?? "", `${known?.count ?? scenes.length}씬`].filter(Boolean).join(" · ");
   };
+  const openAct = (item: ReturnType<typeof storyGroups>[number]) => ` data-action="select-story-group" data-group-id="${escapeHtml(item.key)}" data-season="${escapeHtml(seasons[placeOf.get(item.key)!.season]!.key)}"`;
+  // A stop on the way is the act's strongest line; its title leads only when nobody speaks.
+  const stop = (item: ReturnType<typeof storyGroups>[number]) => {
+    const scenes = actScenes(item.group, data.memories);
+    const line = poster(scenes), now = item.number - 1 === lastIndex, name = title(item.group, item.key);
+    return `<li${now ? ' class="is-now"' : ""}><button type="button" class="storystop"${openAct(item)} aria-current="${item.key === selectedAct?.key}">`
+      + (line ? `<span class="storystop__line is-quote">${line}</span><span class="storystop__title">${name}</span>` : `<span class="storystop__line">${name}</span>`)
+      + `<span class="storystop__meta">${escapeHtml(`${lex().act(placeOf.get(item.key)!.act)} · ${actMeta(item, scenes)}`)}${now ? ` · <b>${lex().nowShort}</b>` : ""}</span></button></li>`;
+  };
+  const contents = seasons.map((item, index) => {
+    const no = `<span class="storypart__no">${lex().part(index)}</span>`;
+    const head = item.part
+      ? `<button type="button" data-action="open-story-sheet" data-sheet="${escapeHtml(`part|${item.key}`)}">${no}<span class="storypart__title">${title(item.part, item.key)}</span>${icon("chevron")}</button>`
+      : `${no}<span class="storypart__title">${lex().nowShowing}</span>`;
+    return `<section class="storypart"><h2 class="storypart__head">${head}</h2>${item.acts.length ? `<ol>${item.acts.map(stop).join("")}</ol>` : ""}</section>`;
+  }).join("");
 
-  // One act on screen: its synopsis, horizontal scene rail, people & threads in glass cards, and compact beats.
+  const holderName = (flow: any) => flow.holder ? personLabel(flow.holder) : String(flow.title || "관점");
+  const section = (label: string, count: number, body: string, className = "") => body
+    ? `<section${className ? ` class="${className}"` : ""}><h3 class="sec">${label}${count ? ` <span class="n">${count}</span>` : ""}</h3>${body}</section>` : "";
   const actView = (item: ReturnType<typeof storyGroups>[number]) => {
     const group = item.group;
     const scenes = actScenes(group, data.memories);
     const current = item.number - 1 === lastIndex;
-    const meta = [fullLabel(item.key), sceneSpan(scenes), current ? lex().nowShowing : "", group.pinned ? "검색 우선" : "", group.hidden ? "숨김" : ""].filter(Boolean).join(" · ");
+    const meta = [actMeta(item, scenes), group.pinned ? "검색 우선" : "", group.hidden ? "숨김" : ""].filter(Boolean).join(" · ");
     const actMenu = group.level !== "arc" ? "" : menu({ label: `${fullLabel(item.key)} 더보기`, items: [
       { label: group.hidden ? "숨김 해제" : `이 ${lex().actNoun} 숨기기`, icon: "inactive", action: "toggle-story-hidden", data: { groupId: String(group.groupId ?? ""), value: String(!group.hidden) } },
     ] });
-    const section = (label: string, count: number, body: string, opts: { end?: string; className?: string } = {}) => {
-      if (!body) return "";
-      const heading = `<h3 class="sec">${label}${count ? ` <span class="n">${count}</span>` : ""}</h3>`;
-      const head = opts.end ? `<div class="actsec__head">${heading}${opts.end}</div>` : heading;
-      return `<section class="actsec${opts.className ? ` ${opts.className}` : ""}">${head}${body}</section>`;
-    };
-    const reelNav = scenes.length > 2
-      ? `<div class="reel__nav" aria-label="장면 이동"><button type="button" class="reel__btn" data-action="scroll-story-reel" data-dir="-1" aria-label="이전 장면으로 이동">${icon("back")}</button><button type="button" class="reel__btn" data-action="scroll-story-reel" data-dir="1" aria-label="다음 장면으로 이동">${icon("chevron")}</button></div>`
-      : "";
-    const reel = scenes.length ? `<div class="reel" data-drag-scroll data-preserve-scroll="reel:${escapeHtml(item.key)}">${scenes.map(sceneFrame).join("")}</div>` : "";
     const people = (group.flows ?? []).map((flow: any, flowIndex: number) => {
-      const key = storyGroupKey(flow, `${item.key}:flow-${flowIndex}`);
-      const personName = flow.holder ? personLabel(flow.holder) : String(flow.title || "관점");
-      return `<article class="flowcard"><h4><button type="button" class="flowcard__open" data-action="open-story-sheet" data-sheet="${escapeHtml(`flow|${item.key}|${flowIndex}`)}">${avatar(personName, "sm")}${nameHtml(personName)}${icon("chevron")}</button></h4><p class="flowcard__text">${copy(key, "summary", String(flow.summary ?? ""))}</p>${flow.activeTransitions?.length ? transitionList(key, flow.activeTransitions) : ""}</article>`;
-    }).join("");
+      const name = holderName(flow), summary = String(flow.summary ?? "");
+      return contactRow({ kind: "person", names: [name], titleHtml: nameHtml(name), secondary: summary, secondaryHtml: copy(storyGroupKey(flow, `${item.key}:flow-${flowIndex}`), "summary", summary),
+        action: "open-story-sheet", data: { sheet: `flow|${item.key}|${flowIndex}` } });
+    });
     const handed = current ? openThreads : { key: item.key, texts: group.activeTransitions ?? [] };
-    return `<article class="actview${current ? " is-now" : ""}" data-act="${escapeHtml(item.key)}" data-cover="${(item.number - 1) % 6}">`
-      + `<div class="actview__lead"><header class="actview__head"><h2><span class="act__no">${lex().act(placeOf.get(item.key)?.act ?? 0)}</span>${title(group, item.key)}</h2>${actMenu}</header>`
-      + `<span class="tc">${escapeHtml(meta)}</span><p class="actview__syn">${copy(item.key, "summary", String(group.summary ?? ""))}</p></div>`
-      + section("장면", scenes.length, reel, { end: reelNav, className: "actsec--reel" })
-      + section("인물", group.flows?.length ?? 0, people ? `<div class="flowcards">${people}</div>` : "")
-      + section(current ? "이어지는 것" : `다음 ${lex().actNoun}으로 넘어간 것`, handed.texts.length, handed.texts.length ? `<div class="story-card story-card--threads">${transitionList(handed.key, handed.texts)}</div>` : "")
-      + section("전개", group.beats?.length ?? 0, group.beats?.length ? railCard(item.key, group.beats) : "")
-      + `</article>`;
+    const turn = (next: typeof item | undefined, label: string) => next ? `<button type="button"${openAct(next)}><small>${label}</small><span>${title(next.group, next.key)}</span></button>` : "<span></span>";
+    // Beside the contents the running act's threads already stand at the top of the page.
+    const threads = section(current ? "이어지는 이야기" : `다음 ${lex().actNoun}으로 이어진 것`, 0, cells(threadRows(handed.key, handed.texts)), current ? "storyact__now" : "");
+    return `<article class="storyact" data-act="${escapeHtml(item.key)}"><button type="button" class="back hit" data-action="story-back">${icon("back")}<span>줄거리</span></button>`
+      + `<header class="storyact__head"><div><span class="storyact__no">${fullLabel(item.key)}${current ? ` · ${lex().nowShort}` : ""}</span><h2>${title(group, item.key)}</h2><span class="storyact__meta">${escapeHtml(meta)}</span></div>${actMenu}</header>`
+      + `<p class="storyact__syn">${copy(item.key, "summary", String(group.summary ?? ""))}</p>`
+      + (current ? threads : "")
+      + section("장면", scenes.length, cells(scenes.map(sceneRow)))
+      + section("인물", 0, cells(people))
+      + (current ? "" : threads)
+      + (group.beats?.length ? cells([linkRow({ label: "자세한 전개", valueHtml: `${group.beats.length}개`, action: "open-story-sheet", data: { sheet: `beats|${item.key}` } })], { className: "storyact__beats" }) : "")
+      + `<nav class="storyturn" aria-label="${lex().actNoun} 이동">${turn(groups[item.number - 2], `이전 ${lex().actNoun}`)}${turn(groups[item.number], `다음 ${lex().actNoun}`)}</nav></article>`;
   };
 
-  const seasonTabs = seasons.length > 1 ? `<div class="seasons" role="group" aria-label="부 선택">${seasons.map((item, index) => `<button type="button" class="season-tab" data-action="select-story-season" data-season="${escapeHtml(item.key)}" data-group-id="${escapeHtml(item.acts.at(-1)?.key ?? "")}" aria-current="${index === selectedSeasonIndex}"><span class="season-tab__no">${lex().part(index)}</span>${index === runningSeason && !item.part ? `<span class="season-tab__now">${lex().nowShort}</span>` : ""}</button>`).join("")}</div>` : "";
-  // A season introduces its acts with a synopsis; its own beats, people and threads wait behind one link, in the sheet.
-  const seasonHead = (() => {
-    if (!season) return "";
-    const part = season.part;
-    const scenes = season.acts.flatMap((item) => actScenes(item.group, data.memories));
-    const span = data.storySummary?.seasons[season.key] ?? sceneSpan(scenes).split(" · ")[0] ?? "";
-    const meta = [lex().part(selectedSeasonIndex), `${season.acts.length}${lex().actNoun}`, span, part ? "" : lex().nowShowing, part?.pinned ? "검색 우선" : "", part?.hidden ? "숨김" : ""].filter(Boolean).join(" · ");
-    if (!part) return `<header class="season__head"><h2 class="season__title">${lex().part(selectedSeasonIndex)}</h2><span class="tc">${escapeHtml(meta)}</span></header>`;
-    const actions = menu({ label: `${lex().part(selectedSeasonIndex)} 더보기`, items: [
-      { label: part.pinned ? "검색 고정 해제" : "검색 우선 고정", icon: "search", action: "toggle-story-pin", data: { groupId: String(part.groupId ?? ""), value: String(!part.pinned) } },
-      { label: part.hidden ? "숨김 해제" : "이 부 숨기기", icon: "inactive", action: "toggle-story-hidden", data: { groupId: String(part.groupId ?? ""), value: String(!part.hidden) } },
-    ] });
-    return `<header class="season__head"><div class="season__titlebar"><h2 class="season__title">${title(part, season.key)}</h2>${actions}</div><span class="tc">${escapeHtml(meta)}</span><p class="syn">${copy(season.key, "summary", String(part.summary ?? ""))}</p>${part.beats?.length || part.flows?.length || part.activeTransitions?.length ? `<button type="button" class="season__more" data-action="open-story-sheet" data-sheet="${escapeHtml(`part|${season.key}`)}">이 부의 흐름${icon("chevron")}</button>` : ""}</header>`;
-  })();
-  const episodes = season ? `<div class="episodes" data-drag-scroll data-preserve-scroll="episodes:${escapeHtml(season.key)}">${season.acts.map(episode).join("")}</div>` : "";
-
-  const actIndex = `<details class="menu actmenu" data-menu><summary class="btn btn--quiet hit">전체 ${lex().actNoun} ${groups.length}${icon("down")}</summary><div class="menu__pop menu__list" role="menu" aria-label="전체 ${lex().actNoun}"><div class="menu__title">전체 ${lex().actNoun} ${groups.length}</div><label class="search actmenu__search">${icon("search")}<input class="input" type="search" data-action="story-search" value="${escapeHtml(view.query)}" placeholder="${lex().actNoun} 제목과 요약 검색" aria-label="${lex().actNoun} 검색"></label>${groups.map((item) => `<button type="button" class="menu__item" role="menuitem" data-action="select-story-group" data-story-row data-group-id="${escapeHtml(item.key)}" data-season="${escapeHtml(seasons[placeOf.get(item.key)?.season ?? 0]?.key ?? "")}" aria-current="${item.key === selectedAct?.key}"><span class="no">${fullLabel(item.key)}</span><span class="t">${title(item.group, item.key)}</span><span class="k">${data.storySummary?.acts[item.key]?.count ?? actScenes(item.group, data.memories).length}씬${item.number - 1 === lastIndex ? ` · ${lex().nowShort}` : ""}</span><span class="sr-only">${copy(item.key, "summary", String(item.group.summary ?? ""))}</span></button>`).join("")}<p class="sub" data-story-search-empty hidden>검색 결과가 없어요.</p></div></details>`;
-  const reelnav = `<div class="reelnav">${actIndex}${pageMenu}</div>`;
+  // Results appear only for a typed word; the page itself is the list of acts.
+  const actSearch = groups.length < 2 ? "" : `<details class="menu actmenu" data-menu><summary class="iconbtn hit" aria-label="${lex().actNoun} 찾기" title="${lex().actNoun} 찾기">${icon("search")}</summary><div class="menu__pop menu__list" role="menu" aria-label="${lex().actNoun} 찾기"><label class="search actmenu__search">${icon("search")}<input class="input" type="search" data-action="story-search" value="${escapeHtml(view.query)}" placeholder="${lex().actNoun} 제목과 요약 검색" aria-label="${lex().actNoun} 검색"></label>${groups.map((item) => `<button type="button" class="menu__item" role="menuitem"${openAct(item)} data-story-row${view.query.trim() ? "" : " hidden"}><span class="no">${fullLabel(item.key)}</span><span class="t">${title(item.group, item.key)}</span><span class="sr-only">${copy(item.key, "summary", String(item.group.summary ?? ""))}</span></button>`).join("")}<p class="sub" data-story-search-empty hidden>검색 결과가 없어요.</p></div></details>`;
   const storyLimit = Number(spine?.storyLimitTokens) || 0;
   const draftCount = storyOverviewCount(view.overviewDraft ?? String(overview?.summary ?? ""), storyLimit);
   const overviewCount = `<p class="hint story__count${draftCount.over ? " is-over" : ""}" data-story-overview-count data-limit="${storyLimit}" aria-live="polite">${escapeHtml(draftCount.text)}</p>`;
-  const overviewEditor = overview ? `<form id="story-overview-form" class="form story__edit" data-group-id="${escapeHtml(overview.groupId ?? "")}">${field({ id: "story-overview-summary", label: "지금까지의 이야기", control: `<textarea id="story-overview-summary" class="textarea" name="summary" rows="12" maxlength="120000" required>${escapeHtml(view.overviewDraft ?? String(overview.summary ?? ""))}</textarea>${overviewCount}`, hint: `대화 ${Number(overview.startOrdinal ?? 0) + 1}–${Number(overview.endOrdinal ?? 0) + 1} 범위는 그대로 유지돼요.` })}<div class="form__bar">${btn("취소", { kind: "quiet", action: "cancel-story-overview" })}${btn("저장", { kind: "primary", icon: "save", action: "submit-form" })}</div></form>` : "";
+  if (view.editingOverview && overview) {
+    const control = `<textarea id="story-overview-summary" class="textarea" name="summary" rows="12" maxlength="120000" required>${escapeHtml(view.overviewDraft ?? String(overview.summary ?? ""))}</textarea>${overviewCount}`;
+    const form = `<form id="story-overview-form" class="form" data-group-id="${escapeHtml(overview.groupId ?? "")}">${formCard([field({ id: "story-overview-summary", label: "지금까지의 이야기", control })],
+      { foot: `대화 ${Number(overview.startOrdinal ?? 0) + 1}–${Number(overview.endOrdinal ?? 0) + 1} 범위는 그대로 유지돼요.` })}${formBar({ cancel: "cancel-story-overview", formId: "story-overview-form" })}</form>`;
+    return `<div class="story is-detail">${editScreen({ back: { label: "줄거리", action: "cancel-story-overview" }, title: "전체 요약 수정", form })}</div>`;
+  }
   const loglineRaw = String(overview?.summary ?? "").trim();
   const loglineText = overview ? copy(overviewKey, "summary", String(overview.summary ?? "")) : "전체 요약을 준비하고 있어요.";
   const loglineCollapsible = Boolean(overview && (loglineRaw.length > 220 || loglineRaw.includes("\n")));
-  const logline = view.editingOverview
-    ? overviewEditor
-    : loglineCollapsible
+  const logline = loglineCollapsible
       ? `<div class="logline logline--collapsible${view.overviewExpanded ? " is-expanded" : ""}"><p class="logline__text">${loglineText}</p><button type="button" class="logline__toggle" data-action="toggle-story-overview" aria-expanded="${Boolean(view.overviewExpanded)}"><span>${view.overviewExpanded ? "접기" : "전체 보기"}</span>${icon("down")}</button></div>`
       : `<div class="logline">${overview ? `<p>${loglineText}</p>` : loglineText}</div>`;
-  const runtime = [`${sceneCount}씬`, seasons.some((item) => item.part) ? `${seasons.filter((item) => item.part).length}부` : "", `${groups.length}${lex().actNoun}`].filter(Boolean).map((text) => `<span>${text}</span>`).join("");
+  const runtime = [`${sceneCount}씬`, seasons.some((item) => item.part) ? `${seasons.length}부` : "", `${groups.length}${lex().actNoun}`].filter(Boolean).map((text) => `<span>${text}</span>`).join("");
   const titlecard = `<section class="titlecard">${presents}<h1>${overview?.title ? title(overview, overviewKey) : "지금까지의 이야기"}</h1><div class="runtime">${runtime}</div>${logline}</section>`;
   // Everything deeper than the page opens in one sheet: a scene, a part's flow, or a character's flow in an act.
-  const sheetShell = (id: string, slugHtml: string, body: string, foot = "") => `<dialog class="scene-sheet" data-scene="${escapeHtml(id)}" aria-labelledby="scene-sheet-title"><div class="scene-sheet__grip" aria-hidden="true"></div>`
-    + `<header class="scene-sheet__bar"><span class="scene-sheet__slug">${slugHtml}</span>${iconBtn("close", "닫기", { action: "close-scene-sheet" })}</header>`
-    + `<div class="scene-sheet__body">${body}</div>${foot ? `<footer class="scene-sheet__foot">${foot}</footer>` : ""}</dialog>`;
-  const sheetSection = (label: string, count: number, body: string) => body ? `<section class="sheet-sec"><h3 class="sec">${label}${count ? ` <span class="n">${count}</span>` : ""}</h3>${body}</section>` : "";
-  const holderName = (flow: any) => flow.holder ? personLabel(flow.holder) : String(flow.title || "관점");
+  const storySheet = (id: string, titleHtml: string, metaHtml: string, body: string, foot = "") => `<dialog class="dialog film storysheet" data-scene="${escapeHtml(id)}" aria-labelledby="story-sheet-title">`
+    + `${sheetHtml({ id: "story-sheet-title", title: "", titleHtml, closeAttrs: ' data-action="close-story-sheet"', body: `<p class="storysheet__meta">${metaHtml}</p>${body}`, foot })}</dialog>`;
+  const stepBtn = (label: string, action: string, stepData: Record<string, string> | undefined) => btn(label, { kind: "quiet", action, data: stepData, disabled: !stepData });
   const sceneSheet = (() => {
     const memory = view.expandedMemoryId ? data.memories.find((item) => String(item.id) === view.expandedMemoryId) : undefined;
     if (!memory) return "";
     const owner = groups.find((item) => actScenes(item.group, data.memories).some((scene: any) => String(scene.id) === String(memory.id)));
     const scenes: any[] = owner ? actScenes(owner.group, data.memories) : [memory];
     const index = scenes.findIndex((scene) => String(scene.id) === String(memory.id));
-    const step = (scene: any, label: string, name: string, end = false) => scene
-      ? btn(label, { kind: "quiet", ...(end ? { iconEnd: name } : { icon: name }), action: "toggle-story-memory", data: { memoryId: String(scene.id) } })
-      : "<span></span>";
     const line = firstLine(memory);
     const date = sceneDate(memory.story_time ?? memory.storyTime ?? null);
     const slug = [memorySlugHtml(memory, numbers, translations, display), ...[memory.landmark ? lex().landmark : "", date ?? "", owner ? fullLabel(owner.key) : ""].filter(Boolean).map(escapeHtml)].filter(Boolean).join(" · ");
-    return sheetShell(`scene|${memory.id}`, slug,
-      `<h2 class="scene-sheet__title" id="scene-sheet-title">${displayText(String(memory.title ?? ""), translations.get(`${memory.id}:title`), display)}</h2>`
-      + (line ? `<blockquote class="scene-sheet__line"><p>${line.html}</p>${line.speaker ? `<cite>${escapeHtml(line.speaker)}</cite>` : ""}</blockquote>` : "")
-      + `<div class="scene-sheet__record">${displayText(String(memory.content ?? ""), translations.get(`${memory.id}:content`), display)}</div>`,
-      `${step(scenes[index - 1], "이전 장면", "back")}${btn("타임라인에서 열기", { kind: "quiet", iconEnd: "arrow-right", action: "open-timeline-memory", data: { memoryId: String(memory.id) } })}${step(scenes[index + 1], "다음 장면", "chevron", true)}`);
+    const step = (scene: any) => scene ? { memoryId: String(scene.id) } : undefined;
+    return storySheet(`scene|${memory.id}`, displayText(String(memory.title ?? ""), translations.get(`${memory.id}:title`), display), slug,
+      cells([
+        ...(line ? [`<blockquote class="storysheet__line"><p>${line.html}</p>${line.speaker ? `<cite>${escapeHtml(line.speaker)}</cite>` : ""}</blockquote>`] : []),
+        `<div class="storysheet__text">${displayText(String(memory.content ?? ""), translations.get(`${memory.id}:content`), display)}</div>`,
+        linkRow({ label: "타임라인에서 열기", action: "open-timeline-memory", data: { memoryId: String(memory.id) } }),
+      ]),
+      scenes.length > 1 ? stepBtn("이전 장면", "toggle-story-memory", step(scenes[index - 1])) + stepBtn("다음 장면", "toggle-story-memory", step(scenes[index + 1])) : "");
   })();
   const detailSheet = (() => {
     const [kind, first = "", second = ""] = (view.detailSheet ?? "").split("|");
+    const flowCard = (flow: any, key: string) => [`<div class="storysheet__text">${copy(key, "summary", String(flow.summary ?? ""))}</div>`, ...beatRows(key, flow.beats ?? []), ...threadRows(key, flow.activeTransitions ?? [])];
     if (kind === "part") {
-      const target = seasons.find((item) => item.key === first && item.part);
+      const at = seasons.findIndex((item) => item.key === first && item.part), target = seasons[at];
       if (!target) return "";
-      const part = target.part;
-      const people = (part.flows ?? []).map((flow: any, flowIndex: number) => {
-        const key = storyGroupKey(flow, `${target.key}:flow-${flowIndex}`);
-        return `<article class="sheet-person"><h4>${nameHtml(holderName(flow))}</h4><p class="flowcard__text">${copy(key, "summary", String(flow.summary ?? ""))}</p>${flow.beats?.length ? rail(key, flow.beats) : ""}${flow.activeTransitions?.length ? transitionList(key, flow.activeTransitions) : ""}</article>`;
-      }).join("");
-      return sheetShell(`part|${target.key}`, escapeHtml([lex().part(seasons.indexOf(target)), `${target.acts.length}${lex().actNoun}`].join(" · ")),
-        `<h2 class="scene-sheet__title" id="scene-sheet-title">${title(part, target.key)}</h2>`
-        + sheetSection("인물", part.flows?.length ?? 0, people ? `<div class="sheet-people">${people}</div>` : "")
-        + sheetSection("전개", part.beats?.length ?? 0, part.beats?.length ? rail(target.key, part.beats) : "")
-        + sheetSection("이어지는 흐름", part.activeTransitions?.length ?? 0, part.activeTransitions?.length ? transitionList(target.key, part.activeTransitions) : ""));
+      const part = target.part, groupId = String(part.groupId ?? "");
+      const span = data.storySummary?.seasons[target.key] ?? sceneSpan(target.acts.flatMap((item) => actScenes(item.group, data.memories))).split(" · ")[0] ?? "";
+      const people = (part.flows ?? []).map((flow: any, flowIndex: number) => fold("", flowCard(flow, storyGroupKey(flow, `${target.key}:flow-${flowIndex}`)).join(""),
+        { summaryHtml: nameHtml(holderName(flow)), preserveKey: `story-flow:${target.key}:${flowIndex}` }));
+      return storySheet(`part|${target.key}`, title(part, target.key), escapeHtml([lex().part(at), `${target.acts.length}${lex().actNoun}`, span].filter(Boolean).join(" · ")),
+        cells([`<div class="storysheet__text">${copy(target.key, "summary", String(part.summary ?? ""))}</div>`])
+        + section("인물", 0, cells(people))
+        + section("전개", 0, cells(beatRows(target.key, part.beats ?? [])))
+        + section("이어지는 흐름", 0, cells(threadRows(target.key, part.activeTransitions ?? [])))
+        + cells([
+          sheetRow({ title: "검색 우선", icon: "search", endHtml: part.pinned ? icon("check") : "", attrs: actionAttrs("toggle-story-pin", { groupId, value: String(!part.pinned) }) }),
+          sheetRow({ title: part.hidden ? "숨김 해제" : "이 부 숨기기", icon: "inactive", attrs: actionAttrs("toggle-story-hidden", { groupId, value: String(!part.hidden) }) }),
+        ]));
     }
+    const owner = groups.find((item) => item.key === first);
+    if (!owner) return "";
+    if (kind === "beats") return storySheet(`beats|${owner.key}`, "자세한 전개", escapeHtml(fullLabel(owner.key)), cells(beatRows(owner.key, owner.group.beats ?? [])));
     if (kind === "flow") {
-      const owner = groups.find((item) => item.key === first);
-      const flows: any[] = owner?.group.flows ?? [];
-      const index = Number(second);
-      const flow = flows[index];
-      if (!owner || !flow) return "";
-      const key = storyGroupKey(flow, `${owner.key}:flow-${index}`);
-      const step = (at: number, end: boolean) => flows[at]
-        ? btn(holderName(flows[at]), { kind: "quiet", ...(end ? { iconEnd: "chevron" } : { icon: "back" }), action: "open-story-sheet", data: { sheet: `flow|${owner.key}|${at}` } })
-        : "<span></span>";
-      return sheetShell(`flow|${owner.key}|${index}`, escapeHtml(`${fullLabel(owner.key)} · 인물`),
-        `<h2 class="scene-sheet__title" id="scene-sheet-title">${nameHtml(holderName(flow))}</h2><p class="scene-sheet__lede">${copy(key, "summary", String(flow.summary ?? ""))}</p>`
-        + sheetSection("전개", flow.beats?.length ?? 0, flow.beats?.length ? rail(key, flow.beats) : "")
-        + sheetSection("이어지는 것", flow.activeTransitions?.length ?? 0, flow.activeTransitions?.length ? transitionList(key, flow.activeTransitions) : ""),
-        `${step(index - 1, false)}<span></span>${step(index + 1, true)}`);
+      const flows: any[] = owner.group.flows ?? [];
+      const index = Number(second), flow = flows[index];
+      if (!flow) return "";
+      const step = (at: number) => flows[at] ? { sheet: `flow|${owner.key}|${at}` } : undefined;
+      return storySheet(`flow|${owner.key}|${index}`, nameHtml(holderName(flow)), escapeHtml(fullLabel(owner.key)),
+        cells(flowCard(flow, storyGroupKey(flow, `${owner.key}:flow-${index}`))),
+        flows.length > 1 ? stepBtn("이전 인물", "open-story-sheet", step(index - 1)) + stepBtn("다음 인물", "open-story-sheet", step(index + 1)) : "");
     }
     return "";
   })();
-  const body = `${seasonTabs}<section class="season" data-story-part="${escapeHtml(season?.key ?? "")}">${seasonHead}${episodes}</section>${selectedAct ? actView(selectedAct) : ""}${sceneSheet || detailSheet}`;
-  const topControls = groups.length ? reelnav : `<div class="story__bar">${pageMenu}</div>`;
-  return `<div class="story series" data-cover="${selectedAct ? (selectedAct.number - 1) % 6 : 0}"><div class="story__top">${pendingNotice}${topControls}</div><div class="screening">${titlecard}${body}</div></div>`;
+  const running = groups[lastIndex];
+  const threads = running ? `<section class="storynow"><h3 class="sec">이어지는 이야기</h3><div class="cells">${cellRows(threadRows(openThreads.key, openThreads.texts), { limit: openThreads.texts.length > 4 ? 3 : 4, preserveKey: "story-threads" })}`
+    + `${linkRow({ label: "지금 이야기", valueHtml: fullLabel(running.key), action: "select-story-group", data: { groupId: running.key, season: seasons[placeOf.get(running.key)!.season]!.key } })}</div></section>` : "";
+  const reading = selectedAct ? `<div class="storysplit"><nav class="storytoc" data-preserve-scroll="story-toc" aria-label="${lex().actNoun} 목록">${contents}</nav>${actView(selectedAct)}</div>` : contents ? `<div class="storytoc">${contents}</div>` : "";
+  return `<div class="story series${view.actOpen && selectedAct ? " is-act" : ""}" data-cover="${selectedAct ? (selectedAct.number - 1) % 6 : 0}"><div class="story__top">${pendingNotice}${actSearch}${pageMenu}</div><div class="storyhero">${titlecard}${threads}</div>${reading}${sceneSheet || detailSheet}</div>`;
 }
 
 const relationshipLevels: Record<string, string[]> = {
@@ -2756,7 +2650,7 @@ export function relationshipsV2(state: RuntimeState, data: DashboardData, select
   const pairGroup = (label: string, pairs: ReturnType<typeof buildPairs>, key: string, counted: boolean) => {
     if (!pairs.length) return "";
     const rows = pairs.map(pairRow);
-    return `<section class="contact-group relgroup" data-relationship-group><h3 class="sec">${label}${counted ? ` <span class="n">${pairs.length}</span>` : ""}</h3><div class="list">${rows.slice(0, 4).join("")}${rows.length > 4 ? fold("더 보기", rows.slice(4).join(""), { role: "more", count: rows.length - 4, preserveKey: `pairs-more:${key}`, open: Boolean(queryText) }) : ""}</div></section>`;
+    return `<section class="contact-group relgroup" data-relationship-group><h3 class="sec">${label}${counted ? ` <span class="n">${pairs.length}</span>` : ""}</h3>${cells(rows, { limit: 4, preserveKey: `pairs-more:${key}`, open: Boolean(queryText) })}</section>`;
   };
   const relationGroups = pairGroup("내 관계", visiblePairs.filter(isMine), "mine", false)
     + pairGroup("다른 관계", visiblePairs.filter((pair) => !isMine(pair)), "others", true);
@@ -2765,11 +2659,21 @@ export function relationshipsV2(state: RuntimeState, data: DashboardData, select
   const editingInitialBaseline = data.initialCalibration?.status === "awaiting_confirmation" && Boolean(initial);
   const axisEditors = selectedPair ? relationshipAxisOrder.map((axis) => {
     const value = editingInitialBaseline ? { level: initial?.axes?.[axis] ?? "unknown", trend: "unclear" } : relationshipAxis(selected, axis);
-    const trendEditor = editingInitialBaseline ? "" : field({ id: `axis-${axis}-trend`, label: "변화", control: `<select id="axis-${axis}-trend" class="select" name="${axis}Trend">${relationshipTrends.map((trend) => `<option value="${trend}" ${value.trend === trend ? "selected" : ""}>${escapeHtml(relationshipTrendKo[trend] ?? trend)}</option>`).join("")}</select>` });
-    return `<fieldset class="axisedit" data-relationship-axis="${axis}"><legend>${relationshipAxisLabels[axis]}</legend><div class="form__row">${field({ id: `axis-${axis}-level`, label: "상태", control: `<select id="axis-${axis}-level" class="select" name="${axis}Level">${relationshipLevels[axis]!.map((level) => `<option value="${level}" ${value.level === level ? "selected" : ""}>${escapeHtml(relationshipLevelKo[level] ?? level)}</option>`).join("")}</select>` })}${trendEditor}</div></fieldset>`;
+    const select = (part: "level" | "trend", label: string, options: string) => `<select id="axis-${axis}-${part}" class="select" name="${axis}${part === "level" ? "Level" : "Trend"}" aria-label="${relationshipAxisLabels[axis]} ${label}">${options}</select>`;
+    return `<div class="axisrow" role="group" aria-label="${relationshipAxisLabels[axis]}" data-relationship-axis="${axis}"><span>${relationshipAxisLabels[axis]}</span>${select("level", "상태", relationshipLevels[axis]!.map((level) => `<option value="${level}" ${value.level === level ? "selected" : ""}>${escapeHtml(relationshipLevelKo[level] ?? level)}</option>`).join(""))}${editingInitialBaseline ? "" : select("trend", "변화", relationshipTrends.map((trend) => `<option value="${trend}" ${value.trend === trend ? "selected" : ""}>${escapeHtml(relationshipTrendKo[trend] ?? trend)}</option>`).join(""))}</div>`;
   }).join("") : "";
   const editorSummary = editingInitialBaseline ? initial?.summary ?? "" : selected?.summary ?? "";
-  const relationshipEditor = selectedPair && editing ? `<form id="relationship-form" class="form"${editingInitialBaseline ? ` data-initial-baseline-id="${escapeHtml(initial.id)}"` : ""}><h3 class="subhead">${editingInitialBaseline ? "초기 관계 수정" : "관계 수정"} · ${escapeHtml(personLabel(selectedFrom))} → ${escapeHtml(personLabel(selectedTo))}</h3><input type="hidden" name="from" value="${escapeHtml(selectedFrom)}"><input type="hidden" name="to" value="${escapeHtml(selectedTo)}">${field({ id: "relationship-summary", label: "관계 요약", control: `<textarea id="relationship-summary" class="textarea" name="summary" rows="4">${escapeHtml(editorSummary)}</textarea>` })}${editingInitialBaseline ? '<p class="sub">확인 전 수정은 앞으로 변화가 쌓일 초기 관계로 저장돼요.</p>' : field({ id: "relationship-tensions", label: "남은 갈등", control: `<input id="relationship-tensions" class="input" name="activeTensions" value="${escapeHtml((selected?.activeTensions ?? []).join(", "))}" placeholder="여러 항목은 쉼표로 구분">` })}<div class="axisedits">${axisEditors}</div>${editingInitialBaseline ? "" : autoLockCheckbox(selected?.locked)}<div class="form__bar">${btn("취소", { kind: "quiet", action: "close-relationship-editor" })}${btn("저장", { kind: "primary", icon: "save", action: "submit-form" })}</div></form>` : "";
+  const relationshipEditor = selectedPair && editing ? editScreen({
+    back: { label: "관계", action: "close-relationship-editor" }, title: editingInitialBaseline ? "초기 관계 수정" : "관계 수정", who: [personLabel(selectedFrom), personLabel(selectedTo)], between: "→",
+    form: `<form id="relationship-form" class="form"${editingInitialBaseline ? ` data-initial-baseline-id="${escapeHtml(initial.id)}"` : ""}><input type="hidden" name="from" value="${escapeHtml(selectedFrom)}"><input type="hidden" name="to" value="${escapeHtml(selectedTo)}">`
+      + formCard([
+        field({ id: "relationship-summary", label: "관계 요약", control: `<textarea id="relationship-summary" class="textarea" name="summary" rows="4">${escapeHtml(editorSummary)}</textarea>` }),
+        editingInitialBaseline ? "" : field({ id: "relationship-tensions", label: "남은 갈등", control: `<input id="relationship-tensions" class="input" name="activeTensions" value="${escapeHtml((selected?.activeTensions ?? []).join(", "))}" placeholder="쉼표로 구분">` }),
+      ], { foot: editingInitialBaseline ? "확인 전 수정은 앞으로 변화가 쌓일 초기 관계로 저장돼요." : undefined })
+      + formCard([`<div class="axisrow axisrow--head" aria-hidden="true"><span></span><span>상태</span>${editingInitialBaseline ? "" : "<span>변화</span>"}</div>`, axisEditors])
+      + (editingInitialBaseline ? "" : formCard([autoLockCheckbox(selected?.locked)]))
+      + formBar({ cancel: "close-relationship-editor", formId: "relationship-form" }) + "</form>",
+  }) : "";
 
   const intimacyLabels: Record<string, string> = { hand_holding: "손잡기", embrace: "포옹", cuddling: "껴안고 있기", forehead_kiss: "이마 키스", cheek_kiss: "볼 키스", hand_kiss: "손등 키스", lip_kiss: "입술 키스", deep_kiss: "깊은 키스", sexual_touch: "성적 스킨십", manual_sex: "손을 이용한 성행위", oral_sex: "구강 성교", vaginal_sex: "질 성교", anal_sex: "항문 성교" };
   const contextLabels: Record<string, string> = { mutual: "상호적", initiated: "한쪽이 시작", coerced: "강요된 상황", nonconsensual: "비합의", ambiguous: "불명확" };
@@ -2777,15 +2681,32 @@ export function relationshipsV2(state: RuntimeState, data: DashboardData, select
   const intimacyPersonOptions = (value?: string) => `<option value="">인물을 선택해 주세요</option>${data.entities.filter((entity) => isPersonEntityType(entity.type)).sort((a, b) => entityProminence(a) - entityProminence(b) || compareUiText([a.name, b.name])).map((entity) => `<option value="${escapeHtml(entity.name)}" ${entity.name === value ? "selected" : ""}>${escapeHtml(personLabel(entity.name))}</option>`).join("")}`;
   const actOptions = [...Object.keys(intimacyLabels), "other"].map((act) => `<option value="${act}" ${editingIntimacy?.act === act ? "selected" : ""}>${escapeHtml(act === "other" ? "기타" : intimacyLabels[act])}</option>`).join("");
   const select = (id: string, name: string, label: string, options: string, required = false) => field({ id, label, control: `<select id="${id}" class="select" name="${name}"${required ? " required" : ""}>${options}</select>` });
-  const intimacyForm = intimacyEditor ? `<form id="intimacy-form" class="form" data-id="${escapeHtml(intimacyEditor.id ?? "")}"><h3 class="subhead">${intimacyEditor.id ? "스킨십 기록 수정" : "스킨십 기록 추가"}</h3><div class="form__row">${select("intimacy-a", "participantA", "참여자 1", intimacyPersonOptions(editingIntimacy?.participantA ?? intimacyEditor.participantA), true)}${select("intimacy-b", "participantB", "참여자 2", intimacyPersonOptions(editingIntimacy?.participantB ?? intimacyEditor.participantB), true)}</div><div class="form__row">${select("intimacy-act", "act", "행위", actOptions)}${field({ id: "intimacy-custom", label: "기타 행위명", control: `<input id="intimacy-custom" class="input" name="customLabel" value="${escapeHtml(editingIntimacy?.customLabel ?? "")}">` })}</div><div class="form__row">${select("intimacy-initiator", "initiator", "행위자", `<option value="">명시되지 않음</option><option value="mutual" ${editingIntimacy?.initiator === "mutual" ? "selected" : ""}>상호</option>${intimacyPersonOptions(editingIntimacy?.initiator).replace('<option value="">인물을 선택해 주세요</option>', "")}`)}${select("intimacy-context", "interactionContext", "상황", Object.entries(contextLabels).map(([key, label]) => `<option value="${key}" ${editingIntimacy?.interactionContext === key ? "selected" : ""}>${label}</option>`).join(""))}</div>${field({ id: "intimacy-circumstance", label: "당시 상황과 의도", control: `<textarea id="intimacy-circumstance" class="textarea" name="circumstance">${escapeHtml(editingIntimacy?.circumstance ?? "")}</textarea>` })}<label class="check"><input name="autoInject" type="checkbox"${editingIntimacy?.autoInject === false ? "" : " checked"}><span>자동 주입에 포함<small>끄면 기록은 남고, 기억 도구로 찾을 수 있어요.</small></span></label><div class="form__bar">${btn("취소", { kind: "quiet", action: "cancel-intimacy" })}${btn("저장", { kind: "primary", icon: "save", action: "submit-form" })}</div></form>` : "";
-  const detail = selectedPair ? renderPairDetail(data, selectedPair, {
+  const pairNames = selectedPair ? [personLabel(selectedPair.a), personLabel(selectedPair.b)] : [];
+  const intimacyForm = intimacyEditor ? editScreen({
+    back: { label: "관계", action: "cancel-intimacy" }, title: intimacyEditor.id ? "스킨십 기록 수정" : "스킨십 기록 추가", who: pairNames,
+    form: `<form id="intimacy-form" class="form" data-id="${escapeHtml(intimacyEditor.id ?? "")}">`
+      + formCard([
+        `<div class="form__row">${select("intimacy-a", "participantA", "참여자 1", intimacyPersonOptions(editingIntimacy?.participantA ?? intimacyEditor.participantA), true)}${select("intimacy-b", "participantB", "참여자 2", intimacyPersonOptions(editingIntimacy?.participantB ?? intimacyEditor.participantB), true)}</div>`,
+        `<div class="form__row">${select("intimacy-act", "act", "행위", actOptions)}${field({ id: "intimacy-custom", label: "기타 행위명", control: `<input id="intimacy-custom" class="input" name="customLabel" value="${escapeHtml(editingIntimacy?.customLabel ?? "")}" placeholder="행위가 기타일 때">` })}</div>`,
+        `<div class="form__row">${select("intimacy-initiator", "initiator", "행위자", `<option value="">명시되지 않음</option><option value="mutual" ${editingIntimacy?.initiator === "mutual" ? "selected" : ""}>상호</option>${intimacyPersonOptions(editingIntimacy?.initiator).replace('<option value="">인물을 선택해 주세요</option>', "")}`)}${select("intimacy-context", "interactionContext", "상황", Object.entries(contextLabels).map(([key, label]) => `<option value="${key}" ${editingIntimacy?.interactionContext === key ? "selected" : ""}>${label}</option>`).join(""))}</div>`,
+        field({ id: "intimacy-circumstance", label: "당시 상황과 의도", control: `<textarea id="intimacy-circumstance" class="textarea" name="circumstance">${escapeHtml(editingIntimacy?.circumstance ?? "")}</textarea>` }),
+      ])
+      + formCard([
+        `<label class="check"><input name="autoInject" type="checkbox"${editingIntimacy?.autoInject === false ? "" : " checked"}><span>자동 주입에 포함<small>끄면 기록은 남고, 기억 도구로 찾을 수 있어요.</small></span></label>`,
+        editingIntimacy ? `<div class="field"><span class="label">${accessHeading(editingIntimacy, "physical_milestone")}</span>${detailAccessLine("", editingIntimacy, false, "physical_milestone")}</div>` : "",
+      ])
+      + formBar({ cancel: "cancel-intimacy", formId: "intimacy-form" }) + "</form>",
+  }) : "";
+  const editorScreen = editingIntimacy && accessEditing === editingIntimacy.id
+    ? editScreen({ back: { label: "스킨십 기록", action: "cancel-detail-access" }, title: `${accessHeading(editingIntimacy, "physical_milestone")} 수정`, who: pairNames, form: detailAccessLine("", editingIntimacy, true, "physical_milestone") })
+    : intimacyEditor ? intimacyForm : socialEditor?.focus === "address" ? addressEditorForm(socialEditor, personLabel) : relationshipEditor;
+  const detail = selectedPair ? editorScreen || renderPairDetail(data, selectedPair, {
     copy: (canonical, translationKey) => displayText(relationshipSummaryLabel(canonical), translations.get(translationKey), display),
     accessEditing,
     diaryFilter,
     diarySort,
     flowView,
     anniversaryEditorEntryId,
-    editingContent: intimacyEditor ? intimacyForm : socialEditor?.focus === "address" ? addressEditorForm(socialEditor, personLabel) : editing ? relationshipEditor : undefined,
     canEditCalls: data.health?.capabilities?.socialKnowledge === true,
     axisLabels: relationshipAxisLabels,
     levelLabels: relationshipLevelKo,
@@ -2814,30 +2735,9 @@ export function relationshipsV2(state: RuntimeState, data: DashboardData, select
   const socialNote = socialBusy ? `<p class="sub">다시 찾는 중 · ${socialBusy}</p>` : !chatEnabled ? '<p class="sub">지인 관계 다시 찾기는 RCM을 켜야 사용할 수 있어요.</p>' : "";
   const socialContent = !data.health?.capabilities?.socialKnowledge
     ? `<div class="relations"><div class="listcol">${empty("이 기능을 사용하려면 서버를 업데이트해 주세요", "지인 관계는 최신 서버에서 제공돼요.")}</div></div>`
-    : `<div class="relations${socialEditor && !socialEditor.focus ? " is-detail" : ""}"><div class="split"><div class="listcol"><div class="tl-tools"><label class="search">${icon("search")}<span class="sr-only">지인 관계 검색</span><input class="input" type="search" data-action="social-search" placeholder="인물 또는 지인 관계 검색"></label>${iconBtn("add", "지인 관계 추가", { action: "new-social" })}${socialBusy || !chatEnabled ? "" : socialMenu}</div>${socialNote}<p class="sub"><span data-social-count>${social.length}개</span>의 지인 관계</p><div class="tl-rows" data-preserve-scroll="social-list">${socialRows || empty("아직 지인 관계가 없어요", "인물이 서로를 알게 되면 여기에 쌓여요.")}<div data-social-search-empty hidden>${empty("검색 결과가 없어요", "다른 이름으로 찾아봐 주세요.")}</div></div></div><div class="readercol">${socialEditor ? `<article class="reader"><div class="reader__bar"><button type="button" class="back hit" data-action="cancel-social">${icon("back")}<span>아는 사이</span></button></div>${socialEditorForm(socialEditor)}</article>` : empty("지인 관계를 골라 주세요", "수정하려면 항목의 더보기를 눌러 주세요.")}</div></div></div>`;
+    : `<div class="relations${socialEditor && !socialEditor.focus ? " is-detail" : ""}"><div class="split"><div class="listcol"><div class="tl-tools"><label class="search">${icon("search")}<span class="sr-only">지인 관계 검색</span><input class="input" type="search" data-action="social-search" placeholder="인물 또는 지인 관계 검색"></label>${iconBtn("add", "지인 관계 추가", { action: "new-social" })}${socialBusy || !chatEnabled ? "" : socialMenu}</div>${socialNote}<p class="sub"><span data-social-count>${social.length}개</span>의 지인 관계</p><div class="tl-rows" data-preserve-scroll="social-list">${socialRows || empty("아직 지인 관계가 없어요", "인물이 서로를 알게 되면 여기에 쌓여요.")}<div data-social-search-empty hidden>${empty("검색 결과가 없어요", "다른 이름으로 찾아봐 주세요.")}</div></div></div><div class="readercol">${socialEditor ? socialEditorForm(socialEditor, "아는 사이", personLabel) : empty("지인 관계를 골라 주세요", "수정하려면 항목의 더보기를 눌러 주세요.")}</div></div></div>`;
   return section === "acquaintances" ? socialContent : stateContent;
 }
-
-function renderEvidenceIssues(item: any): string {
-  const draft = item.draft ?? {};
-  const review = item.evidenceReview;
-  const issues = review?.issues ?? [];
-  const sources = new Map<string, any>((review?.sourceMessages ?? []).map((source: any) => [source.id, source]));
-  return issues.map((issue: any, index: number) => {
-    const source = sources.get(issue.messageId);
-    const parts = String(issue.path).replace(/\[(\d+)\]/g, ".$1").split(".");
-    let candidate: any = draft;
-    let owner: any = draft;
-    for (const part of parts) { if (candidate?.speaker || candidate?.access) owner = candidate; candidate = candidate?.[part]; }
-    if (candidate?.speaker || candidate?.access) owner = candidate;
-    const access = (owner?.access ?? []).map((grant: any) => grant.holder).join(", ") || "확인 필요";
-    const affected = owner?.holder ?? owner?.speaker ?? owner?.subject ?? "확인 필요";
-    const reason = issue.reason === "access_unverified" ? "접근 범위 확인 필요" : issue.reason === "source_unavailable" ? "원문 참조 확인 필요" : issue.reason === "source_range_unverified" ? "원문 위치 확인 필요" : "원문과 발췌 불일치";
-    return fold(`근거 ${index + 1} · ${issue.blocking ? "누적 상태 확인 필요" : "발췌 제외"} · ${reason}`, `<dl class="kv"><dt>영향 인물</dt><dd>${escapeHtml(affected)}</dd><dt>발언자</dt><dd>${escapeHtml(owner?.speaker ?? "서술 / 미지정")}</dd><dt>접근 범위</dt><dd>${escapeHtml(access)}</dd><dt>대응 원문</dt><dd>${source ? `${escapeHtml(source.role)} · ${Number(source.ordinal) + 1}번째 메시지` : "현재 참조로 원문을 확인할 수 없음"}</dd></dl><h4 class="subhead">후보 발췌</h4><blockquote class="quote">${escapeHtml(issue.quote ?? "발췌 없음")}</blockquote>${source ? `<pre class="packet">${escapeHtml(source.content)}</pre>` : ""}`, { preserveKey: `evidence-issue:${item.id}:${index}` });
-  }).join("");
-}
-
-
 
 /** What a ledger record is called on screen: its state kind, its relation kind, or 인식·약속 — never the ledger's own name. */
 export function worldRecordLabel(kind: "assertion" | "belief" | "promise", item: any, social = false): string {
@@ -2864,15 +2764,17 @@ function relationFields(item: any, editor: WorldEditor): string {
   const mutual = relation?.direction === "mutual";
   const affiliation = kind === "affiliation";
   const text = (name: string, fieldLabel: string, value: string, extra = "", data = "") => field({ id: `world-${name}`, label: fieldLabel, control: `<input id="world-${name}" class="input" name="${name}" value="${escapeHtml(value)}"${extra}${data}>` });
-  const kindSeg = `<div class="field"><span class="label">종류</span><div class="seg" role="radiogroup" aria-label="관계 종류">${[["interpersonal", "인물 간 관계"], ["affiliation", "소속·직책"]].map(([value, name]) => `<label><input type="radio" name="relationKind" value="${value}"${kind === value ? " checked" : ""}><span>${name}</span></label>`).join("")}</div></div>`;
+  const kindSeg = segField("종류", "relationKind", [["interpersonal", "인물 간 관계"], ["affiliation", "소속·직책"]], kind);
   // The labels of 상대 and 관계 follow the kind: an affiliation names an organisation and a role.
   const targetLabel = affiliation ? "조직" : "상대";
   const relationLabel = affiliation ? "직책·역할" : "관계";
   const people = `<div class="relation-people">${text("subject", "인물", subject, ` required${editor.lockSubject ? " readonly" : ""}`)}<button type="button" class="relation-swap hit" data-action="swap-relation" aria-label="인물과 상대 바꾸기"${affiliation || editor.lockSubject ? " hidden" : ""}>${icon("swap")}</button>${field({ id: "world-relationTarget", label: targetLabel, control: `<input id="world-relationTarget" class="input" name="relationTarget" value="${escapeHtml(target)}" required>` })}</div>`;
   const mutualCheck = `<label class="check" data-for-kind="interpersonal"${affiliation ? " hidden" : ""}><input type="checkbox" name="relationMutual"${mutual ? " checked" : ""}><span>양방향 관계<small>상대에게도 같은 관계예요.</small></span></label>`;
-  const knownBy = field({ id: "world-relationKnownBy", label: "아는 인물", control: `<input id="world-relationKnownBy" class="input" name="relationKnownBy" value="${escapeHtml((relation?.knownBy ?? []).join(", "))}" placeholder="쉼표로 구분">`, hint: "비우면 작가만 아는 기록이 돼요." });
+  const knownBy = field({ id: "world-relationKnownBy", label: "아는 인물", control: `<input id="world-relationKnownBy" class="input" name="relationKnownBy" value="${escapeHtml((relation?.knownBy ?? []).join(", "))}" placeholder="쉼표로 구분">` });
   const description = field({ id: "world-value", label: "설명 (선택)", control: `<textarea id="world-value" class="textarea" name="value" rows="2">${escapeHtml(item.value ?? "")}</textarea>` });
-  return `${kindSeg}${people}${field({ id: "world-relationLabel", label: relationLabel, control: `<input id="world-relationLabel" class="input" name="relationLabel" value="${escapeHtml(label)}" required placeholder="${affiliation ? "예: 단장" : "예: 연인"}">` })}${mutualCheck}${description}${knownBy}${everyoneCheck("relationKnownByEveryone", relation?.knownByEveryone === true, "모두 아는 관계")}`;
+  const name = field({ id: "world-relationLabel", label: relationLabel, control: `<input id="world-relationLabel" class="input" name="relationLabel" value="${escapeHtml(label)}" required placeholder="${affiliation ? "예: 단장" : "예: 연인"}">` });
+  return formCard([kindSeg]) + formCard([people, name, mutualCheck, description])
+    + formCard([knownBy, everyoneCheck("relationKnownByEveryone", relation?.knownByEveryone === true, "모두 아는 관계")], { foot: "아는 인물을 비우면 작가만 아는 기록이 돼요." });
 }
 
 /** Fill in what follows from the relation form's other fields: kind-dependent labels. */
@@ -2909,298 +2811,75 @@ export function findRelationOverlap(assertions: any[], draft: { id?: string; sub
   return undefined;
 }
 
+/** Any version of a world record, ended and removed ones included: those can still be deleted from the history. */
+function findWorldRecord(data: DashboardData, kind: WorldEditor["kind"], id: string): any {
+  const collection = kind === "assertion" ? data.assertions : kind === "belief" ? data.beliefs : data.promises;
+  const history: any[] = kind === "assertion" ? data.endedAssertions ?? [] : kind === "belief" ? [...(data.endedBeliefs ?? []), ...(data.userDeletedBeliefs ?? [])] : (data.promiseHistory ?? []).map((event: any) => ({ ...event, id: String(event.promise_id ?? event.id) }));
+  return [...collection, ...history].find((value) => String(value.id) === id);
+}
+
 function worldEditorPanel(data: DashboardData, editor?: WorldEditor, backLabel = "목록"): string {
   if (!editor) return "";
-  const collection = editor.kind === "assertion" ? data.assertions : editor.kind === "belief" ? data.beliefs : data.promises;
-  // Ended and removed records can still be deleted from the ledger's history.
-  const history: any[] = editor.kind === "assertion" ? data.endedAssertions ?? [] : editor.kind === "belief" ? [...(data.endedBeliefs ?? []), ...(data.userDeletedBeliefs ?? [])] : (data.promiseHistory ?? []).map((event: any) => ({ ...event, id: String(event.promise_id ?? event.id) }));
-  const item = editor.mode === "create" ? { stateKind: editor.stateKind ?? "condition", subject: editor.subject ?? "" } : [...collection, ...history].find((value) => String(value.id) === editor.id);
+  const item = editor.mode === "create" ? { stateKind: editor.stateKind ?? "condition", subject: editor.subject ?? "" } : findWorldRecord(data, editor.kind, String(editor.id ?? ""));
   if (!item) return "";
   const label = editor.kind === "assertion" && editor.social && !item.socialRelation
     ? (editor.relationKind === "affiliation" ? "소속" : "기본 관계")
     : worldRecordLabel(editor.kind, item, editor.social);
-  const canonical = editor.kind === "promise" ? item.content : item.value;
-  const back = `<div class="reader__bar"><button type="button" class="back hit" data-action="cancel-world-edit">${icon("back")}<span>${escapeHtml(backLabel)}</span></button></div>`;
-  if (editor.mode === "end" || editor.mode === "delete") {
-    // 종료 keeps the record as history; 삭제 removes a record that should never have been there.
-    const ending = editor.mode === "end";
-    const who = editor.kind === "belief" ? `${item.holder ?? ""} → ${item.subject ?? ""}`
-      : editor.kind === "promise" ? `${item.promisor ?? ""} → ${item.promisee ?? ""}`
-        : [item.subject, item.socialRelation ? item.socialRelation.label : predicateLabel(item.predicate)].filter(Boolean).join(" · ");
-    const note = ending
-      ? notice("이야기에서 더 이상 사실이 아닌 것으로 표시해요. 이전 기록에 남고, 자동 전달에서는 빠져요.")
-      : notice("잘못 기록된 항목을 지워요. 이전 기록에도 남지 않으며 되돌릴 수 없어요.", { tone: "cut" });
-    const confirm = ending
-      ? btn("종료", { kind: "primary", action: "confirm-end-world", data: { kind: editor.kind, id: String(editor.id ?? "") } })
-      : btn("삭제", { kind: "danger-solid", icon: "delete", action: "confirm-delete-world", data: { kind: editor.kind, id: String(editor.id ?? "") } });
-    return `<article class="reader world-confirm"${ending ? "" : ' role="alert"'}>${back}<h2 class="reader__title">${escapeHtml(label)} ${ending ? "종료" : "삭제"}</h2><div class="world-confirm__card">${who ? `<p class="world-confirm__who">${escapeHtml(who)}</p>` : ""}<p class="rec">${escapeHtml(canonical || "선택한 기록")}</p></div>${note}<div class="form__bar">${btn("취소", { kind: "quiet", action: "cancel-world-edit" })}${confirm}</div></article>`;
-  }
   const input = (name: string, fieldLabel: string, value: unknown, extra = "") => field({ id: `world-${name}`, label: fieldLabel, control: `<input id="world-${name}" class="input" name="${name}" value="${escapeHtml(value ?? "")}"${extra}>` });
   const textarea = (name: string, fieldLabel: string, value: unknown, extra = "") => field({ id: `world-${name}`, label: fieldLabel, control: `<textarea id="world-${name}" class="textarea" name="${name}"${extra}>${escapeHtml(value ?? "")}</textarea>` });
   const select = (name: string, fieldLabel: string, options: string) => field({ id: `world-${name}`, label: fieldLabel, control: `<select id="world-${name}" class="select" name="${name}">${options}</select>` });
+  const row = (...fields: string[]) => `<div class="form__row">${fields.join("")}</div>`;
   const stateKind = String(item.stateKind ?? item.state_kind ?? "condition");
   const knownBy = Array.isArray(item.knownBy) ? item.knownBy.map(String).join(", ") : "";
   const kindPick = select("stateKind", "종류", Object.entries(STATE_KIND_LABELS).map(([value, text]) => `<option value="${value}" ${stateKind === value ? "selected" : ""}>${text}</option>`).join(""));
-  const knownByField = `<div data-state-only="goal secret"${["goal", "secret"].includes(stateKind) ? "" : " hidden"}>${field({ id: "world-knownBy", label: "아는 인물", control: `<input id="world-knownBy" class="input" name="knownBy" value="${escapeHtml(knownBy)}" placeholder="쉼표로 구분">`, hint: "이 목표나 비밀을 알고 있는 인물이에요." })}</div>`;
+  const knownByField = formCard([field({ id: "world-knownBy", label: "아는 인물", control: `<input id="world-knownBy" class="input" name="knownBy" value="${escapeHtml(knownBy)}" placeholder="쉼표로 구분">` })],
+    { foot: "이 목표나 비밀을 알고 있는 인물이에요.", attrs: ` data-state-only="goal secret"${["goal", "secret"].includes(stateKind) ? "" : " hidden"}` });
   const plainState = editor.kind === "assertion" && !(editor.social || item.socialRelation);
   const fields = editor.kind === "assertion" && !plainState
     ? relationFields(item, editor)
     : editor.kind === "assertion"
-    ? `${kindPick}<div class="form__row">${input("subject", "대상", item.subject, " required")}${input("predicate", "항목", item.predicate, " required")}</div>${textarea("value", "내용", item.value, " required")}${knownByField}`
+    ? formCard([kindPick, row(input("subject", "대상", item.subject, ' required placeholder="이름"'), input("predicate", "항목", item.predicate, " required")), textarea("value", "내용", item.value, " required")]) + knownByField
     : editor.kind === "belief"
-      ? `<div class="form__row">${input("holder", "관점 인물", item.holder, " required")}${input("subject", "대상", item.subject, " required")}</div><div class="form__row">${input("predicate", "속성", item.predicate, " required")}${select("polarity", "인식", ["believes", "suspects", "denies", "knows", "heard"].map((value) => `<option value="${value}" ${item.polarity === value ? "selected" : ""}>${POLARITY_LABELS[value]}</option>`).join(""))}</div>${textarea("value", "내용", item.value, " required")}`
-      : `<div class="form__row">${input("promisor", "약속한 인물", item.promisor, " required")}${input("promisee", "상대", item.promisee, " required")}</div><div class="form__row">${select("status", "상태", Object.entries(PROMISE_STATUS_LABELS).map(([value, text]) => `<option value="${value}" ${(editor.promiseStatus ?? item.status) === value ? "selected" : ""}>${text}</option>`).join(""))}${input("scheduledFor", "예정 시점", item.scheduled_for, ' placeholder="예: 화요일 점심"')}</div>${textarea("content", "약속 내용", item.content, " required")}${input("statusReason", "상태 메모", item.status_reason, ' placeholder="현재 상태의 근거"')}<fieldset class="promise-when"><legend>상태를 바꾼 일이 언제 일어났나요?</legend><label class="check"><input type="radio" name="recency" value="already_past" checked><span>이미 지난 일<small>메인 모델에는 따로 알리지 않아요.</small></span></label><label class="check"><input type="radio" name="recency" value="recent"><span>최근 일어난 일<small>한동안 메인 모델에 최근 끝난 약속으로 알려요.</small></span></label></fieldset><label class="check"><input name="pinned" type="checkbox"${item.pinned ? " checked" : ""}><span>항상 전달<small>끝난 약속이어도 메인 모델에 계속 알려요.</small></span></label>`;
-  const scope = editor.kind === "promise" && editor.mode === "create" ? select("scope", "반복 여부", '<option value="future">한 번의 약속</option><option value="recurring">반복 약속</option>') : "";
+      ? formCard([row(input("holder", "관점 인물", item.holder, ' required placeholder="이름"'), input("subject", "대상", item.subject, ' required placeholder="이름"')),
+        row(input("predicate", "속성", item.predicate, " required"), select("polarity", "인식", ["believes", "suspects", "denies", "knows", "heard"].map((value) => `<option value="${value}" ${item.polarity === value ? "selected" : ""}>${POLARITY_LABELS[value]}</option>`).join(""))),
+        textarea("value", "내용", item.value, " required")])
+      : formCard([row(input("promisor", "약속한 인물", item.promisor, ' required placeholder="이름"'), input("promisee", "상대", item.promisee, ' required placeholder="이름"')),
+        textarea("content", "약속 내용", item.content, ' required placeholder="무엇을 약속했나요?"'),
+        row(select("status", "상태", Object.entries(PROMISE_STATUS_LABELS).map(([value, text]) => `<option value="${value}" ${(editor.promiseStatus ?? item.status) === value ? "selected" : ""}>${text}</option>`).join("")), input("scheduledFor", "예정 시점", item.scheduled_for, ' placeholder="예: 화요일 점심"')),
+        editor.mode === "create" ? select("scope", "반복 여부", '<option value="future">한 번의 약속</option><option value="recurring">반복 약속</option>') : "",
+        input("statusReason", "상태 메모", item.status_reason, ' placeholder="현재 상태의 근거"')])
+        + formCard([
+          '<label class="check"><input type="radio" name="recency" value="already_past" checked><span>이미 지난 일<small>메인 모델에는 따로 알리지 않아요.</small></span></label>',
+          '<label class="check"><input type="radio" name="recency" value="recent"><span>최근 일어난 일<small>한동안 메인 모델에 최근 끝난 약속으로 알려요.</small></span></label>',
+        ], { title: "상태를 바꾼 일이 언제 일어났나요?" });
+  const pinned = editor.kind === "promise" ? `<label class="check"><input name="pinned" type="checkbox"${item.pinned ? " checked" : ""}><span>항상 전달<small>끝난 약속이어도 메인 모델에 계속 알려요.</small></span></label>` : "";
   const verb = editor.mode === "create" ? "추가" : "수정";
-  // The title follows the 종류 picker as it changes.
-  const titleData = editor.kind === "assertion" ? ` data-title-verb="${verb}"` : "";
-  return `<article class="reader is-editing">${back}<h2 class="reader__title"${titleData}>${escapeHtml(label)} ${verb}</h2><form id="world-state-form" class="form" data-kind="${editor.kind}" data-id="${escapeHtml(editor.id ?? "")}" data-mode="${editor.mode}"${plainState || editor.kind !== "assertion" ? "" : ` data-social="true" data-original-predicate="${escapeHtml(item.predicate ?? "")}" data-original-label="${escapeHtml(item.socialRelation?.label ?? "")}" data-original-target="${escapeHtml(item.socialRelation?.target ?? "")}"`}>${fields}${scope}${autoLockCheckbox(item.locked)}<div class="form__bar">${btn("취소", { kind: "quiet", action: "cancel-world-edit" })}${btn("저장", { kind: "primary", icon: "save", action: "submit-form", data: { formId: "world-state-form" } })}</div></form></article>`;
-}
-
-
-interface ConflictPresentation {
-  title: string;
-  explanation: string;
-  changes: string[];
-  allowKeepExisting: boolean;
-}
-
-export function conflictCategory(kind: unknown): string {
-  switch (kind) {
-    case "assertion": return "세계 사실";
-    case "unattributed_claim": return "인물 주장";
-    case "recognition_auto_protected": return "이름·호칭 인식";
-    case "belief_action_target":
-    case "belief_user_override": return "인물 인식";
-    case "temporal_boundary_review": return "약속";
-    case "source_revision": return "원문 근거";
-    case "static_projection_changed": return "캐릭터 설정";
-    default: return "기타 충돌";
-  }
-}
-
-const objectValue = (value: unknown): Record<string, any> => {
-  const parsed = parseJson<Record<string, any> | null>(value, null);
-  return parsed && typeof parsed === "object" ? parsed : {};
-};
-
-export function describeConflict(item: any): ConflictPresentation {
-  const existing = objectValue(item.existing_json);
-  const incoming = objectValue(item.incoming_json);
-  if (item.kind === "recognition_auto_protected") {
-    const {current = existing.current ?? {}, additions = {}, higherLevel} = item.recognition ?? {};
-    const fieldChanges = (field: string, values: string[] = [], added: string[] = []) => added.length ? [
-      `${field} · 지금: ${values.join(", ") || "없음"}`,
-      `${field} · 새로 찾음: ${added.map(value => `+${value}`).join(", ")}`,
-    ] : [];
-    return {
-      title: "새 이름·호칭을 찾았어요",
-      explanation: `${incoming.holder ?? ""} → ${incoming.subject ?? ""} · 직접 고친 인식이라 자동으로 넣지 않았어요.`,
-      changes: [
-        ...fieldChanges("부르는 이름", current.addressTerms, additions.addressTerms),
-        ...fieldChanges("알고 있는 이름·직함", current.knownAs, additions.knownAs),
-        ...(higherLevel ? [`상태: ${SOCIAL_KNOWLEDGE_LEVEL_LABELS[current.level as keyof typeof SOCIAL_KNOWLEDGE_LEVEL_LABELS]} → ${SOCIAL_KNOWLEDGE_LEVEL_LABELS[higherLevel as keyof typeof SOCIAL_KNOWLEDGE_LEVEL_LABELS]}`] : []),
-      ],
-      allowKeepExisting: true,
-    };
-  }
-  if (item.kind === "static_projection_changed") {
-    const structured = existing.schema === "static_projection_summary.v1" && incoming.schema === "static_projection_summary.v1";
-    if (!structured) return {
-      title: "캐릭터 카드·로어북 구성이 변경됨",
-      explanation: "변경 기록의 구조를 읽을 수 없어요. 현재 설정을 다시 동기화한 뒤 확인해 주세요.",
-      changes: [],
-      allowKeepExisting: false,
-    };
-    const changes: string[] = [];
-    if (existing.characterName !== incoming.characterName) changes.push(`캐릭터명: ${existing.characterName || "없음"} → ${incoming.characterName || "없음"}`);
-    if (existing.description?.hash !== incoming.description?.hash) {
-      changes.push(`캐릭터 설명 변경: ${Number(existing.description?.characters ?? 0).toLocaleString()}자 → ${Number(incoming.description?.characters ?? 0).toLocaleString()}자`);
-    }
-    const oldLore = new Map<string, { hash?: string }>((existing.lore?.entries ?? []).map((entry: any) => [String(entry.title), entry]));
-    const newLore = new Map<string, { hash?: string }>((incoming.lore?.entries ?? []).map((entry: any) => [String(entry.title), entry]));
-    const added = [...newLore.keys()].filter((title) => !oldLore.has(title));
-    const removed = [...oldLore.keys()].filter((title) => !newLore.has(title));
-    const changed = [...newLore.keys()].filter((title) => oldLore.has(title) && oldLore.get(title)?.hash !== newLore.get(title)?.hash);
-    if (added.length) changes.push(`로어북 추가 ${added.length}개: ${added.slice(0, 5).join(", ")}${added.length > 5 ? " 외" : ""}`);
-    if (removed.length) changes.push(`로어북 제거 ${removed.length}개: ${removed.slice(0, 5).join(", ")}${removed.length > 5 ? " 외" : ""}`);
-    if (changed.length) changes.push(`로어북 내용 변경 ${changed.length}개: ${changed.slice(0, 5).join(", ")}${changed.length > 5 ? " 외" : ""}`);
-    return {
-      title: "캐릭터 카드·로어북 구성이 변경됨",
-      explanation: "이미 생성된 기억의 해석 기준이 달라질 수 있어 자동으로 덮어쓰지 않고 검토 대상으로 남겼어요. Risu 원문은 변경하지 않아요.",
-      changes: changes.length ? changes : ["구성 식별값이 변경됐지만 요약 가능한 항목 차이는 없어요."],
-      allowKeepExisting: false,
-    };
-  }
-  if (item.kind === "assertion" || item.kind === "unattributed_claim") {
-    return {
-      title: item.kind === "assertion" ? "세계 상태 후보가 기존 사실과 충돌함" : "정본으로 확정되지 않은 새 주장이 들어옴",
-      explanation: item.kind === "unattributed_claim"
-        ? "보조 모델이 이를 등장인물의 주장으로 분류해 사실로 자동 확정하지 않았어요. 근거를 확인한 뒤 채택하거나 폐기해 주세요."
-        : "새 후보는 아직 세계 상태 장부에 저장되지 않았어요. 근거를 확인한 뒤 채택하거나 폐기해 주세요.",
-      changes: [
-        `기존 값: ${existing.value ?? "기록 없음"}`,
-        `새 후보: ${incoming.subject && incoming.predicate ? `${incoming.subject}.${incoming.predicate} = ` : ""}${incoming.value ?? "알 수 없음"}`,
-      ],
-      allowKeepExisting: true,
-    };
-  }
-  if (item.kind === "belief_action_target") return {
-    title: "인물 인식의 변경 대상을 찾지 못함",
-    explanation: "새 인식이 어떤 기존 인식 기록을 강화하거나 대체해야 하는지 확정할 수 없어 자동 반영하지 않았어요.",
-    changes: [
-      `관점 인물: ${incoming.holder ?? "알 수 없음"}`,
-      `대상: ${incoming.subject ?? "알 수 없음"}`,
-      `새 후보: ${incoming.value ?? "알 수 없음"}`,
-    ],
-    allowKeepExisting: true,
-  };
-  if (item.kind === "belief_user_override") return {
-    title: "사용자가 수정한 인물 인식과 새 후보가 충돌함",
-    explanation: "사용자가 직접 고친 인식을 보조 모델의 새 후보로 덮어쓰지 않고 확인 대상으로 남겼어요.",
-    changes: [
-      `현재 인식: ${existing.value ?? "기록 없음"}`,
-      `새 후보: ${incoming.value ?? "알 수 없음"}`,
-    ],
-    allowKeepExisting: true,
-  };
-  if (item.kind === "temporal_boundary_review") return {
-    title: "분기 시점의 약속 상태를 확인해야 함",
-    explanation: "채팅 분기 시점에 이 약속이 이미 만들어졌는지 확정할 근거가 부족해 자동으로 상속하지 않았어요.",
-    changes: [
-      `약속: ${incoming.promisor ?? "미상"} → ${incoming.promisee ?? "미상"}`,
-      `내용: ${incoming.content ?? "알 수 없음"}`,
-      `기존 상태: ${incoming.status ?? "알 수 없음"}`,
-    ],
-    allowKeepExisting: false,
-  };
-  if (item.kind === "source_revision") return {
-    title: "근거 원문이 수정되거나 삭제됨",
-    explanation: "같은 메시지 ID에서 RCM이 읽은 본문이 달라져, 이전 본문을 근거로 만든 기억을 비활성화했어요. 직접 편집뿐 아니라 번역 플러그인이 화면 본문과 모델용 본문을 교체할 때도 발생할 수 있어요.",
-    changes: [`영향받은 기억 ${Array.isArray(existing.memoryIds) ? existing.memoryIds.length : 0}개`, `처리 이유: ${incoming.reason ?? "원문 변경"}`],
-    allowKeepExisting: false,
-  };
-  return {
-    title: "분류되지 않은 기록 충돌",
-    explanation: "기존 데이터와 새 후보가 일치하지 않아 자동 반영하지 않았어요.",
-    changes: [],
-    allowKeepExisting: true,
-  };
-}
-
-export function conflicts(data: DashboardData): string {
-  const rows = data.conflicts.map((item) => {
-    const view = describeConflict(item);
-    const category = conflictCategory(item.kind);
-    const assertionConflict = item.kind === "assertion" || item.kind === "unattributed_claim";
-    const resolutionLabel = item.resolution === "accept_incoming" || (assertionConflict && item.resolution === "acknowledged")
-      ? item.kind === "recognition_auto_protected" ? "새 내용 추가됨" : "새 사실로 채택됨"
-      : item.resolution === "keep_existing" ? "후보 폐기됨" : "확인됨";
-    const id = String(item.id);
-    const actions = item.status === "pending"
-      ? item.kind === "recognition_auto_protected" ? protectedRecognitionActions(id) : assertionConflict
-        ? `${btn("후보 폐기", { kind: "quiet", action: "resolve-conflict", data: { id, resolution: "keep_existing" } })}${btn("새 사실로 채택", { kind: "primary", action: "resolve-conflict", data: { id, resolution: "accept_incoming" } })}`
-        : `${view.allowKeepExisting ? btn("기존 값 유지", { kind: "secondary", action: "resolve-conflict", data: { id, resolution: "keep_existing" } }) : ""}${btn(item.kind === "static_projection_changed" ? "변경 확인" : "확인 완료", { kind: "primary", action: "resolve-conflict", data: { id, resolution: "acknowledged" } })}`
-      : btn("충돌 기록 삭제", { kind: "danger", icon: "delete", action: "delete-conflict", data: { id } });
-    return `<article class="conflict"><div class="row__slug"><b>${escapeHtml(category)}</b><span>${item.status === "pending" ? "검토 필요" : escapeHtml(resolutionLabel)} · revision ${item.created_revision} · ${escapeHtml(formatTime(item.created_at))}</span></div><h3 class="conflict__title">${escapeHtml(view.title)}</h3><p class="sub">${escapeHtml(view.explanation)}</p>${view.changes.length ? `<ul class="beats">${view.changes.map((change) => `<li>${escapeHtml(change)}</li>`).join("")}</ul>` : ""}${fold("기술 세부정보", `<pre class="packet">existing: ${escapeHtml(item.existing_json)}\nincoming: ${escapeHtml(item.incoming_json)}</pre>`, { role: "section", preserveKey: `conflict-technical:${id}` })}<div class="decide">${actions}</div></article>`;
-  }).join("");
-  return `${pageHeader("충돌", "원인 없는 덮어쓰기를 막고 사용자 검토 결과를 기록해요.")}<div class="conflicts">${rows || empty("검토할 충돌이 없어요", "새 기록이 기존 기록과 어긋나면 여기에 모여요.")}</div>`;
-}
-
-type AttentionItem = { id: string; type: Exclude<AttentionFilter, "all">; title: string; summary: string; time: unknown; value: any; category?: string };
-
-function protectedRecognitionActions(id: string): string {
-  return `${btn("그대로 두기", {kind:"secondary",action:"resolve-conflict",data:{id,resolution:"keep_existing"}})}${btn("새 내용 추가", {kind:"primary",action:"resolve-conflict",data:{id,resolution:"accept_incoming"}})}`;
-}
-
-function recognitionNameSummary(item: any): string {
-  const names = [...new Set<string>([...(item.knownAs ?? []), ...(item.addressTerms ?? [])])];
-  return names.length ? names.slice(0, 3).join(" · ") + (names.length > 3 ? ` 외 ${names.length - 3}개` : "")
-    : item.memoryTitle ? `「${item.memoryTitle}」` : "";
-}
-
-export function attentionPage(data: DashboardData, translations: TranslationView, display: RuntimeState["settings"]["translationDisplay"], view: AttentionViewState): string {
-  const audits: AttentionItem[] = data.extractionAudits
-    .filter((item) => (item.status === "pending_review" || item.status === "failed") && item.evidenceReview?.blocking !== false)
-    .map((item) => ({
-      id: `audit:${item.id}`, type: "audit", title: item.evidenceReview?.blocking === false ? "일부 발췌 보류 · 기억 처리 계속" : "상태 확인 필요 · 후속 기억 처리 보류",
-      summary: `저장된 기억 ${Number(item.evidenceReview?.appliedMemories ?? 0)}개 · 확인할 근거 ${item.evidenceReview?.issueCount ?? item.evidenceReview?.issues?.length ?? 0}개`,
-      time: item.updatedAt, value: item,
-    }));
-  const duplicates: AttentionItem[] = data.reconciliationReviews.filter((item) => item.status === "pending").map((item) => ({
-    id: `duplicate:${item.id}`, type: "duplicate", title: String(item.incoming?.content ?? item.incoming?.value ?? item.itemRef ?? "상태 후보"),
-    summary: String(item.decision?.reason || item.error || "사용자가 관리한 기존 상태와 새 관측을 함께 확인해야 해요."), time: item.createdAt, value: item,
-    category: item.itemKind === "world_fact" ? "세계 사실" : item.itemKind === "character_belief" ? "인물의 인식" : item.itemKind === "promise_event" ? "약속" : "상태",
-  }));
-  const conflictsPending: AttentionItem[] = data.conflicts.filter((item) => item.status === "pending").map((item) => {
-    const presentation = describeConflict(item);
-    return { id: `conflict:${item.id}`, type: "conflict", title: presentation.title, summary: presentation.explanation, time: item.created_at, value: item, category: conflictCategory(item.kind) };
+  const personLabel = personLabels(data.entities ?? []);
+  const who = editor.mode === "create" ? [] : editor.kind === "belief" ? [item.holder, item.subject] : editor.kind === "promise" ? [item.promisor, item.promisee] : [item.subject, item.socialRelation?.target];
+  const social = plainState || editor.kind !== "assertion" ? "" : ` data-social="true" data-original-predicate="${escapeHtml(item.predicate ?? "")}" data-original-label="${escapeHtml(item.socialRelation?.label ?? "")}" data-original-target="${escapeHtml(item.socialRelation?.target ?? "")}"`;
+  return editScreen({
+    back: { label: backLabel, action: "cancel-world-edit" }, title: `${label} ${verb}`, who: who.filter(Boolean).map((name) => personLabel(String(name))), between: item.socialRelation?.direction === "mutual" ? "·" : "→",
+    // The title follows the 종류 picker as it changes.
+    titleData: editor.kind === "assertion" ? ` data-title-verb="${verb}"` : "",
+    form: `<form id="world-state-form" class="form" data-kind="${editor.kind}" data-id="${escapeHtml(editor.id ?? "")}" data-mode="${editor.mode}"${social}>${fields}${formCard([pinned, autoLockCheckbox(item.locked)])}${formBar({ cancel: "cancel-world-edit", formId: "world-state-form" })}</form>`,
   });
-  const small: AttentionItem[] = data.extractionAudits.flatMap(audit => (audit.smallReviews ?? []).filter((item: any) => item.status === "pending").map((item: any) => ({
-    id: `small:${audit.id}:${item.id}`, type: "small" as const, title: item.kind === "recognition" ? `${item.holder} → ${item.subject}` : item.text,
-    summary: item.kind === "recognition" ? recognitionNameSummary(item) : (item.sourceChoiceCount ?? item.sourceChoices?.length) > 1 ? "같은 대사의 원문이 여러 곳에 있어요" : item.canKeep ? "확인된 원문이 있어요" : "원문과 글자가 조금 달라요", time: audit.updatedAt,
-    category: item.kind === "recognition" ? "이름·호칭" : item.kind === "dialogue" ? "대사" : "발췌", value: {...item, auditId: audit.id},
-  })));
-  const all = [...audits, ...duplicates, ...conflictsPending, ...small].sort((left, right) => Number(right.time ?? 0) - Number(left.time ?? 0));
-  if (!all.length) return `<div class="attention">${pageHeader("확인 필요", "")}${empty("확인할 기록이 없어요", "새로 확인이 필요한 기록이 생기면 여기에 모여요.")}</div>`;
-  const visible = view.filter === "all" ? all : all.filter((item) => item.type === view.filter);
-  const selected = visible.find((item) => item.id === view.selectedId) ?? visible[0];
-  const labels: Record<AttentionItem["type"], string> = { audit: "재검수", duplicate: "상태 확인", conflict: "충돌", small: "작은 확인" };
-  const count = (type: AttentionFilter) => type === "all" ? all.length : all.filter((item) => item.type === type).length;
-  const filterBar = filters(([["all", "전체"], ["duplicate", "상태 확인"], ["conflict", "충돌"], ["audit", "재검수"], ["small", "작은 확인"]] as Array<[AttentionFilter, string]>)
-    .map(([key, label]) => ({ label, pressed: view.filter === key, count: count(key), action: "attention-filter", data: { filter: key } })), "확인 항목 필터");
-  const renderAttentionRows = (items: AttentionItem[]) => items.map((item) => `<button type="button" class="row${item.type === "small" ? " row--small" : ""}" data-action="select-attention" data-id="${escapeHtml(item.id)}" data-attention-row${item.id === selected?.id ? ' aria-current="true"' : ""}>${item.type === "small" ? smallReviewMark(item.value) : ""}<div class="row__slug"><b>${escapeHtml(item.category ?? labels[item.type])}</b><span>${escapeHtml(formatRelativeTime(item.time))}</span></div><div class="row__title">${escapeHtml(item.title)}</div><div class="row__sub">${escapeHtml(item.summary)}</div></button>`).join("");
-  const urgent = visible.filter(item => item.type !== "small"), optional = visible.filter(item => item.type === "small");
-  const rows = `${urgent.length ? `<section aria-label="먼저 봐 주세요"><h3 class="sec">먼저 봐 주세요</h3>${renderAttentionRows(urgent)}</section>` : ""}
-    ${optional.length ? `<section class="review-small__list" aria-label="작은 확인"><h3 class="sec">작은 확인 · 기억은 이미 저장됐어요</h3>${renderAttentionRows(optional)}
-    <div class="review-small__bulk">${optional.some(item => item.value.kind !== "recognition" && item.value.canKeepAsWritten) ? btn("모두 그대로 남기기", {kind: "primary", action: "resolve-small-review-bulk", data: {resolution: "keep_as_written"}}) : ""}${btn("모두 빼기", {kind: "quiet", action: "resolve-small-review-bulk", data: {resolution: "discard"}})}</div><p class="review-small__calm">작은 확인은 그대로 두어도 괜찮아요. 고르기 전까지는 기억 검색과 메인 모델 전달에서 빠져 있어요.</p></section>` : ""}`;
-  const back = `<div class="reader__bar"><button type="button" class="back hit" data-action="attention-back">${icon("back")}<span>목록</span></button></div>`;
-  const technical = (key: string, body: string) => fold("기술 세부정보", `<pre class="packet">${body}</pre>`, { role: "section", preserveKey: `attention-technical:${key}` });
-  let detail = empty("확인이 필요한 항목이 없어요", "RCM이 스스로 판단하지 못한 기록이 생기면 여기에 모여요.");
-  const detailOwner = selected?.type === 'small' ? data.extractionAudits.find(audit => audit.id === selected.value.auditId) : selected?.value;
-  if (detailOwner?.detailsLoaded === false) {
-    detail = detailOwner.detailError ? notice(detailOwner.detailError,{tone:'cut'}) + btn('다시 시도',{action:'retry-attention-detail',data:{id:selected!.id}}) : empty('불러오는 중이에요','');
-  } else if (selected?.type === "small") {
-    detail = smallReviewDetail(selected.value, back);
-  } else if (selected?.type === "audit") {
-    const item = selected.value, draft = item.draft ?? {};
-    const counts = `기억 ${(draft.memories ?? []).length}개 · 상태 후보 ${(draft.stateObservations ?? []).length}개`;
-    const ordinals = (item.evidenceReview?.sourceMessages ?? []).map((source: any) => Number(source.ordinal) + 1);
-    const minOrd = ordinals.length ? Math.min(...ordinals) : 0;
-    const maxOrd = ordinals.length ? Math.max(...ordinals) : 0;
-    const sourceRange = ordinals.length ? (minOrd === maxOrd ? `${minOrd}번째 메시지` : `${minOrd}–${maxOrd}번째 메시지`) : `${(item.sourceMessageIds ?? []).length}개 메시지`;
-    detail = `<article class="reader">${back}<div class="frame__slug"><b>재검수</b></div><h2 class="reader__title">${escapeHtml(selected.title)}</h2><p class="sub">${item.evidenceReview?.blocking === false ? "확인되지 않은 발췌만 제외했어요. 기억과 후속 처리는 계속 사용할 수 있어요." : "미해결 후보는 보존되어 있어요. 마지막 확정 기억으로 대화를 계속할 수 있어요."}</p>${!item.evidenceReview?.issues?.length && item.error ? notice(`재검수 요청 실패 · ${item.error}`, { tone: "cut" }) : ""}<dl class="kv"><dt>원문 범위</dt><dd>${escapeHtml(sourceRange)}</dd><dt>적용된 기억</dt><dd>${Number(item.evidenceReview?.appliedMemories ?? 0)}개</dd><dt>보존된 초안</dt><dd>${escapeHtml(counts)}</dd><dt>시도</dt><dd>${Number(item.attempts ?? 1)}회</dd></dl>${renderEvidenceIssues(item)}${technical(String(item.id), escapeHtml(JSON.stringify(draft, null, 2)))}<div class="decide">${btn("다시 확인 · 보조 모델 호출", { kind: "primary", icon: "refresh", action: "retry-extraction-audit", data: { id: String(item.id) } })}</div></article>`;
-  } else if (selected?.type === "duplicate") {
-    const item = selected.value, incoming = item.incoming ?? {};
-    const stateKind = item.itemKind === "world_fact" ? "세계 사실" : item.itemKind === "character_belief" ? "인물의 인식" : item.itemKind === "promise_event" ? "약속" : "상태";
-    const target = reconciliationTarget(item);
-    const canonical = incoming.content ?? incoming.value ?? incoming.title ?? JSON.stringify(incoming);
-    const candidateCopy = target?.value?.content ?? target?.value?.value ?? target?.value?.title ?? "비교할 기존 기록을 특정하지 못했어요.";
-    const incomingTranslation = translations.get(`reconciliation:${item.id}:incoming`), candidateTranslation = translations.get(`reconciliation:${item.id}:candidate`);
-    const editFields = item.itemKind === "memory"
-      ? `${field({ id: `recon-title-${escapeHtml(item.id)}`, label: "제목", control: `<input id="recon-title-${escapeHtml(item.id)}" class="input" name="canonicalTitle" value="${escapeHtml(incoming.title ?? "")}">` })}${field({ id: `recon-content-${escapeHtml(item.id)}`, label: "내용", control: `<textarea id="recon-content-${escapeHtml(item.id)}" class="textarea" name="canonicalContent">${escapeHtml(incoming.content ?? "")}</textarea>` })}`
-      : field({ id: `recon-value-${escapeHtml(item.id)}`, label: "내용", control: `<textarea id="recon-value-${escapeHtml(item.id)}" class="textarea" name="canonicalValue">${escapeHtml(incoming.value ?? incoming.content ?? "")}</textarea>` });
-    const id = String(item.id), targetId = String(target?.id ?? "");
-    const mergeLabel = item.itemKind === "promise_event" ? "기존 약속에 반영" : "기존 상태에 근거 추가";
-    const distinctLabel = item.itemKind === "promise_event" ? "별도 약속으로 보존" : "둘 다 유지";
-    detail = `<article class="reader">${back}<div class="frame__slug"><b>${stateKind}</b></div><h2 class="reader__title">${escapeHtml(selected.title)}</h2><p class="sub">${escapeHtml(selected.summary)}</p><div class="cmp"><div><div class="lab">지금 기록</div><p>${displayText(String(candidateCopy), candidateTranslation, display)}</p></div><div class="new"><div class="lab">새로 들어온 기록</div><p>${displayText(String(canonical), incomingTranslation, display)}</p></div></div>${fold("새 기록 내용 편집", `<form class="form reconciliation-edit" data-review-id="${escapeHtml(item.id)}">${editFields}<p class="sub">편집한 내용은 아래에서 고른 처리에만 적용돼요.</p></form>`, { preserveKey: `recon-edit:${id}`, className: "fold--reconciliation-edit" })}<div class="decide">${btn("새 기록 버리기", { kind: "danger", action: "resolve-reconciliation", data: { resolution: "discard", id } })}${btn("새 기록으로 바꾸기", { kind: "secondary", action: "resolve-reconciliation", data: { resolution: "update", id, targetId }, disabled: !target })}${btn(distinctLabel, { kind: "secondary", action: "resolve-reconciliation", data: { resolution: "distinct", id } })}${btn(mergeLabel, { kind: "primary", action: "resolve-reconciliation", data: { resolution: "merge", id, targetId }, disabled: !target })}</div></article>`;
-  } else if (selected?.type === "conflict") {
-    const item = selected.value, presentation = describeConflict(item);
-    const assertionConflict = item.kind === "assertion" || item.kind === "unattributed_claim";
-    const id = String(item.id);
-    const actions = item.kind === "recognition_auto_protected" ? protectedRecognitionActions(id) : assertionConflict
-      ? `${btn("새 사실로 채택", { kind: "primary", action: "resolve-conflict", data: { id, resolution: "accept_incoming" } })}${btn("새 사실 버리기", { kind: "danger", action: "resolve-conflict", data: { id, resolution: "keep_existing" } })}`
-      : `${presentation.allowKeepExisting ? btn("기존 값 유지", { kind: "secondary", action: "resolve-conflict", data: { id, resolution: "keep_existing" } }) : ""}${btn(item.kind === "static_projection_changed" ? "변경 확인" : "확인 완료", { kind: "primary", action: "resolve-conflict", data: { id, resolution: "acknowledged" } })}`;
-    detail = `<article class="reader">${back}<div class="frame__slug"><b>${escapeHtml(conflictCategory(item.kind))}</b></div><h2 class="reader__title">${escapeHtml(presentation.title)}</h2><p class="sub">${escapeHtml(presentation.explanation)}</p>${presentation.changes.length ? `<h3 class="sec">달라진 내용</h3><ul class="beats">${presentation.changes.map((change) => `<li>${escapeHtml(change)}</li>`).join("")}</ul>` : ""}${technical(id, `existing: ${escapeHtml(item.existing_json)}\nincoming: ${escapeHtml(item.incoming_json)}`)}<div class="decide">${actions}</div></article>`;
-  }
-  const list = `<div class="listcol"><div class="tl-tools"><label class="search">${icon("search")}<span class="sr-only">확인 항목 검색</span><input class="input" type="search" data-action="attention-search" value="${escapeHtml(view.query)}" placeholder="제목과 내용 검색"></label></div>${filterBar}<div class="tl-rows" data-preserve-scroll="attention-list">${rows || (view.filter === "all" ? empty("확인할 기록이 없어요", "새로 확인이 필요한 기록이 생기면 여기에 모여요.") : empty("이 필터에는 확인할 항목이 없어요", "다른 필터를 골라 봐 주세요."))}<div data-attention-search-empty hidden>${empty("검색 결과가 없어요", "다른 단어로 찾아봐 주세요.")}</div></div></div>`;
-  return `<div class="attention${view.mobileDetail && selected ? " is-detail" : ""}">${pageHeader("확인 필요", "")}<div class="split">${list}<div class="readercol" data-attention-detail="${escapeHtml(selected?.id ?? '')}" data-preserve-scroll="reader:attention:${escapeHtml(selected?.id ?? "")}">${detail}</div></div></div>`;
 }
 
 const memoryToolRegistrationLabels = {
   unavailable: "플러그인 통신 API 없음", pending: "등록 확인 중", registered: "등록 확인됨",
   retrying: "등록 미확인 · 대기 중 자동 재시도", paused: "요청 처리 중 · 자동 재등록 대기", disabled: "사용 안 함",
 };
+
+function diagnosticCopyField(target: HTMLElement, summary: string): HTMLTextAreaElement | undefined {
+  const section = target.closest("section"); if (!section) return;
+  let field = section.querySelector<HTMLTextAreaElement>("textarea[data-copy-manual]");
+  if (!field) {
+    field = document.createElement("textarea"); field.readOnly = true; field.dataset.copyManual = "";
+    field.setAttribute("aria-label", "진단 정보"); field.style.cssText = "width:100%;min-height:160px;font:inherit";
+    section.append(field);
+  }
+  field.value = summary; return field;
+}
 
 export function pluginDiagnosticSummary(state: RuntimeState, data: DashboardData): string {
   // Export only typed metadata and product-owned event codes, never log prose.
@@ -3317,7 +2996,7 @@ export function operations(state: RuntimeState, data: DashboardData, processingV
     ${embeddingMissing ? `<p class="sub">${EMBEDDING_SETUP_DETAIL}</p>${btn("검색 임베딩 설정 열기", { kind: "quiet", action: "embedding-settings" })}` : ""}
     ${renderProcessingHistory(processingView)}
     ${progressNotice}
-    ${fold("고급 진단 · 이 기기의 플러그인 기록", `<section><h3 class="sec">현재 상태</h3><ul class="entries"><li class="entry"><span class="entry__k">도구 연결</span><div class="entry__v">Provider Manager · ${!state.settings.memoryToolsEnabled ? memoryToolRegistrationLabels.disabled : state.memoryToolRegistration ? memoryToolRegistrationLabels[state.memoryToolRegistration.status] : "등록 상태 확인 전"}</div></li></ul></section><section><div class="diagnostic-heading"><h3 class="sec">플러그인 기록</h3><div class="diagnostic-actions"><button type="button" class="iconbtn hit" data-action="copy-plugin-diagnostics" aria-label="진단 정보 복사" title="버전·실패 단계·오류 코드를 복사해요. 채팅과 기억 내용은 포함하지 않아요.">${icon("copy")}</button><button type="button" class="iconbtn hit" data-action="clear-plugin-logs" aria-label="기록 비우기">${icon("delete")}</button></div></div><p class="sub">최근 기억 준비 실패 20건은 새로고침 후에도 확인할 수 있어요. 진단 정보 복사를 눌러 제보해 주세요.</p>${state.prepareFailuresStorageError ? '<p class="sub">실패 기록을 기기에 보관하지 못했어요. 새로고침 전에 진단 정보를 복사해 주세요.</p>' : ""}<ul class="entries">${failureRows}</ul><ul class="entries">${logs || '<li class="entry"><div class="entry__v">런타임 로그가 없어요.</div></li>'}</ul></section>`, { role: "section", preserveKey: "operations-diagnostics" })}</div>`;
+    ${fold("고급 진단 · 이 기기의 플러그인 기록", `<section><h3 class="sec">현재 상태</h3><ul class="cells entries"><li class="entry"><span class="entry__k">도구 연결</span><div class="entry__v">Provider Manager · ${!state.settings.memoryToolsEnabled ? memoryToolRegistrationLabels.disabled : state.memoryToolRegistration ? memoryToolRegistrationLabels[state.memoryToolRegistration.status] : "등록 상태 확인 전"}</div></li></ul></section><section><div class="diagnostic-heading"><h3 class="sec">플러그인 기록</h3><div class="diagnostic-actions"><button type="button" class="iconbtn hit" data-action="copy-plugin-diagnostics" aria-label="진단 정보 복사" title="버전·실패 단계·오류 코드를 복사해요. 채팅과 기억 내용은 포함하지 않아요.">${icon("copy")}</button><button type="button" class="iconbtn hit" data-action="clear-plugin-logs" aria-label="기록 비우기">${icon("delete")}</button></div></div><p class="sub">최근 기억 준비 실패 20건은 새로고침 후에도 확인할 수 있어요. 진단 정보 복사를 눌러 제보해 주세요.</p>${state.prepareFailuresStorageError ? '<p class="sub">실패 기록을 기기에 보관하지 못했어요. 새로고침 전에 진단 정보를 복사해 주세요.</p>' : ""}<ul class="cells entries">${failureRows}</ul><ul class="cells entries">${logs || '<li class="entry"><div class="entry__v">런타임 로그가 없어요.</div></li>'}</ul></section>`, { role: "section", preserveKey: "operations-diagnostics" })}</div>`;
 }
 
 export function acknowledgeBackfillLocally(data: DashboardData, runId: string): boolean {
@@ -3332,17 +3011,14 @@ function unusedChatCopyIds(data: DashboardData, currentChatId?: string): string[
   return data.adminChats.filter(chat => chat.engagedAt === null && chat.id !== currentChatId).map(chat => String(chat.id));
 }
 
-function confirmationPanel(chat: any, confirmation?: DataConfirmation): string {
-  if (!confirmation || confirmation.chatId !== chat.id) return "";
-  const action = confirmation.action;
-  const chatId = String(chat.id);
-  const title = action === "rebuild" ? "원문 장부에서 다시 만들까요?" : "RCM 기록을 완전히 삭제할까요?";
-  const detail = action === "rebuild"
-      ? `초기 설정과 기억을 모두 비우고, 설정 재료를 다시 골라 처음부터 만들어요. 직접 수정·보호한 기록과 삭제 이력도 초기화돼요. 원문은 유지하며 서버에 보존된 /del 이전 원문 ${Number(chat.clientPrunedMessages ?? 0).toLocaleString()}개도 포함해요.${chat.pendingMemoryLanguage ? ` 기억 정본 언어도 ${String(chat.pendingMemoryLanguage).toUpperCase()}로 적용돼요.` : ""}`
-      : `원문 ${Number(chat.messages ?? 0).toLocaleString()}개, 기억 ${Number(chat.memories ?? 0).toLocaleString()}개와 계보 대응표를 제거해요. RCM ZIP 백업 외에는 복구할 수 없어요.`;
-  const check = action === "delete" ? `<label class="check"><input type="checkbox" data-action="ack-delete" data-chat-id="${escapeHtml(chatId)}"${confirmation.acknowledged ? " checked" : ""}><span>RCM 원문 장부도 삭제됨을 이해했어요</span></label>` : "";
-  const buttons = `${btn("취소", { kind: "quiet", action: "cancel-data-operation" })}${action === "delete" ? btn("먼저 ZIP 백업", { kind: "secondary", icon: "download", action: "export-chat-backup", data: { chatId } }) : ""}${btn(action === "rebuild" ? "다시 만들기 시작" : "RCM 기록 삭제", { kind: action === "delete" ? "danger-solid" : "primary", action: "confirm-data-operation", data: { operation: action, chatId }, disabled: action === "delete" && !confirmation.acknowledged })}`;
-  return `<div class="confirm${action === "delete" ? " is-danger" : ""}" role="alert"><b>${title}</b><p class="sub">${escapeHtml(detail)}</p>${check}<div class="decide">${buttons}</div></div>`;
+/** What a chat's delete or rebuild sheet says about it. */
+const rebuildNote = (chat: any): string => `초기 설정과 기억을 모두 비우고, 설정 재료를 다시 골라 만들어요. 직접 고치고 보호한 기록도 초기화돼요. 원문은 그대로예요.${Number(chat.clientPrunedMessages ?? 0) ? ` /del로 지운 원문 ${Number(chat.clientPrunedMessages).toLocaleString()}개도 포함해요.` : ""}${chat.pendingMemoryLanguage ? ` 기억 정본 언어도 ${String(chat.pendingMemoryLanguage).toUpperCase()}로 바뀌어요.` : ""}`;
+
+function chatDialogItem(chat: any, state: RuntimeState, view: DataViewState): DialogItem {
+  const local = view.inventory.find(item => item.chatId === chat.id);
+  return { lead: String(local?.characterName || chat.characterName || ""),
+    title: local?.chatTitle || state.current?.chatTitles?.[chat.id] || (state.current?.chatId === chat.id ? state.current?.chatTitle : "") || chat.chatTitle || "제목 없음",
+    sub: `원문 ${Number(chat.messages ?? 0).toLocaleString()}개 · 기억 ${Number(chat.memories ?? 0).toLocaleString()}개` };
 }
 
 export function dataManagement(state: RuntimeState, data: DashboardData, view: DataViewState, translations: TranslationView): string {
@@ -3426,7 +3102,7 @@ export function dataManagement(state: RuntimeState, data: DashboardData, view: D
       unsynced ? `<span class="chatrow__flag">원문 ${unsynced.toLocaleString()}개 미동기화</span>` : "",
       attention ? `<span class="chatrow__flag">확인 필요 ${attention}</span>` : "",
     ].join("");
-    return `<div class="chat${family?.kid ? " chat--kid" : ""}${state.current?.chatId === chat.id ? " is-current" : ""}" data-data-row><div class="chatrow">${glyph}<div class="chatrow__main"><b>${escapeHtml(titleText)}${tags}</b>${inherited}<span class="chatrow__meta">${meta}</span>${flags}</div><div class="chatrow__acts">${actions}</div></div>${confirmationPanel(chat, view.confirmation)}</div>`;
+    return `<div class="chat${family?.kid ? " chat--kid" : ""}${state.current?.chatId === chat.id ? " is-current" : ""}" data-data-row><div class="chatrow">${glyph}<div class="chatrow__main"><b>${escapeHtml(titleText)}${tags}</b>${inherited}<span class="chatrow__meta">${meta}</span>${flags}</div><div class="chatrow__acts">${actions}</div></div></div>`;
   };
   // Bots keep their order; inside a bot, each original chat leads its branches and copies, folded one level deep.
   // A search shows plain matching rows so a hit is never hidden inside a closed family.
@@ -3438,11 +3114,11 @@ export function dataManagement(state: RuntimeState, data: DashboardData, view: D
     group.chats.push(chat);
     bots.set(key, group);
   }
-  const rows = [...bots.values()].map(({ name: bot, chats }) => `<h2 class="sec chats__bot">${escapeHtml(bot)} <span class="n">채팅 ${chats.length}개 · ${escapeHtml(String(chats[0].characterId || chats[0].id).slice(-6))}</span></h2>${query ? chats.map((chat) => chatRow(chat)).join("") : chatFamilies(chats, state.current?.chatId).map(({ root, members }) => {
+  const rows = [...bots.values()].map(({ name: bot, chats }) => `<h2 class="sec chats__bot">${escapeHtml(bot)} <span class="n">채팅 ${chats.length}개 · ${escapeHtml(String(chats[0].characterId || chats[0].id).slice(-6))}</span></h2>${query ? cells(chats.map((chat) => chatRow(chat))) : chatFamilies(chats, state.current?.chatId).map(({ root, members }) => {
     const rootTitle = titleOf(root);
-    if (!members.length) return `<div class="fam">${chatRow(root)}</div>`;
+    if (!members.length) return `<div class="fam cells">${chatRow(root)}</div>`;
     const open = root.id === state.current?.chatId || members.some(({ chat }) => chat.id === state.current?.chatId);
-    return `<div class="fam">${chatRow(root)}<details class="fam__fold" data-preserve-open="data-family:${escapeHtml(String(root.id))}"${open ? " open" : ""}><summary><span>분기·복사 ${members.length}개</span><span class="chev" aria-hidden="true">${icon("chevron")}</span></summary>${members.map(({ chat, parent }) => chatRow(chat, { parent, rootTitle, kid: true })).join("")}</details></div>`;
+    return `<div class="fam cells">${chatRow(root)}<details class="fam__fold" data-preserve-open="data-family:${escapeHtml(String(root.id))}"${open ? " open" : ""}><summary><span>분기·복사 ${members.length}개</span><span class="chev" aria-hidden="true">${icon("chevron")}</span></summary>${members.map(({ chat, parent }) => chatRow(chat, { parent, rootTitle, kid: true })).join("")}</details></div>`;
   }).join("")}`).join("");
   const unusedChatIds = unusedChatCopyIds(data, currentChatId);
   const cleanupFormId = "cleanup-opened-chats-form";
@@ -3454,8 +3130,6 @@ export function dataManagement(state: RuntimeState, data: DashboardData, view: D
       action: deletedChats.length ? btn("모두 정리", { kind: "secondary", action: "open-deleted-chat-cleanup", disabled: view.cleanupRunning }) : "",
     }) : view.inventoryStatus === "unavailable" ? notice("Risu 목록을 읽지 못했어요. 다시 찾아 주세요.") : "";
   const scanPartial = view.inventoryStatus === "ready" && view.inventoryPartial ? notice("확실히 확인할 수 없는 목록은 정리 대상에서 제외했어요.") : "";
-  const cleanupChats = deletedChats.filter(chat => view.cleanupConfirmation?.includes(chat.id));
-  const cleanupConfirmation = view.cleanupConfirmation && cleanupChats.length ? `<div class="confirm is-danger" role="alert"><b>채팅 ${cleanupChats.length}개의 RCM 기록을 삭제할까요?</b><p class="sub">${cleanupChats.map(chat => escapeHtml(`${botOf(chat)} / ${titleOf(chat)}`)).join(" · ")}</p><p class="sub">필터와 관계없이 위 채팅의 RCM 원문 장부와 기억을 삭제해요. 다른 Risu에서 쓰는 채팅이 없는지 확인해 주세요. 복구하려면 RCM ZIP 백업이 필요해요.</p><div class="decide">${btn("취소", { kind: "quiet", action: "cancel-deleted-chat-cleanup" })}${btn("RCM 기록 삭제", { kind: "danger-solid", action: "confirm-deleted-chat-cleanup" })}</div></div>` : "";
   const cleanupStatus = view.cleanupRunning ? notice("RCM 기록을 정리하고 있어요…") : view.cleanupResult ? notice(view.cleanupResult, { errorReport: view.cleanupErrorReport }) : "";
   // Search and the bot filter earn their space only once the list is long; a typed query keeps them visible.
   const controls = listedChats.length > 5 || query || view.filter !== "all"
@@ -3473,15 +3147,12 @@ export function dataManagement(state: RuntimeState, data: DashboardData, view: D
     ${operationNotice}${lineageNotice}
     ${lineageProbeNotice(state)}
     ${backupProgress}${backupError}${controls}
-    ${scanNotice}${scanPartial}${cleanupConfirmation}${cleanupStatus}
+    ${scanNotice}${scanPartial}${cleanupStatus}
     <section class="chats" aria-label="채팅별 RCM 데이터">${rows || (query || view.filter !== "all" ? empty("조건에 맞는 RCM 데이터가 없어요", "검색어나 봇 필터를 바꿔 봐 주세요.") : empty("아직 RCM을 사용한 채팅이 없어요", "기억을 만드는 채팅이 생기면 여기에 표시돼요."))}</section>
     ${unusedChatIds.length ? `<form hidden id="${cleanupFormId}" data-chat-ids="${escapeHtml(unusedChatScope)}"></form>` : ""}
     ${data.recentChatCleanup?.count ? `<p class="sub">최근 자동 정리 ${Number(data.recentChatCleanup.count).toLocaleString()}개</p>` : ""}
     <p class="sub">전체 백업에는 서버 토큰과 API 키가 들어 있어요. 개인 파일로만 보관해 주세요.</p></div>`;
 }
-
-const SETTINGS_SECTIONS = [ "memory", "display", "model", "server"] as const;
-type SettingsSection = typeof SETTINGS_SECTIONS[number];
 
 type ComparableServerLlmConfig = Pick<ServerLlmPublicConfig, "engine" | "provider" | "endpoint" | "model" | "temperature" | "thinking" | "serviceTier"> & Partial<Pick<ServerLlmPublicConfig, "maxInputTokens" | "maxOutputTokens" | "embeddingTimeoutMs" | "rerankTimeoutMs" | "llmTimeoutMs" | "relaxAuxiliaryCensorship" | "sourcePdf">>;
 
@@ -3547,8 +3218,6 @@ export function resetQuizSupportForConnectionChange(
   }
 }
 
-export const SERVER_SETUP_REQUIRED = "먼저 서버 주소와 토큰을 설정하고 연결을 확인해 주세요.";
-
 export function settingsSaveFailureMessage(
   error: unknown,
   attempted: Pick<PluginSettings, "serverUrl" | "serverToken">,
@@ -3561,208 +3230,6 @@ export function settingsSaveFailureMessage(
     return describeServerConnectionIssue(attempted, error)?.detail ?? "서버 주소와 실행 상태를 확인해 주세요.";
   }
   return message || "설정을 저장하지 못했어요.";
-}
-
-function regexRuleSummary(total: number, active: number): string {
-  return total ? `<strong>${total}개 규칙</strong><small>· ${active}개 사용 중</small>` : "<strong>규칙 없음</strong>";
-}
-
-function regexRuleEditor(rule: CanonicalRemovalRule): string {
-  return `<article class="settings-regex-rule" data-regex-rule><label class="settings-regex-enabled" title="규칙 사용"><input name="customRuleEnabled" type="checkbox" aria-label="규칙 사용" ${rule.enabled ? "checked" : ""}><span>규칙 사용</span></label><label class="field settings-regex-name"><span>규칙 이름</span><input name="customRuleName" value="${escapeHtml(rule.name)}" placeholder="예: 상태 패널"></label><label class="field settings-regex-flags"><span>Flags</span><input name="customRuleFlags" value="${escapeHtml(rule.flags || "gis")}" aria-describedby="regex-flags-help"></label><label class="field settings-regex-pattern"><span>정규식 패턴</span><input name="customRulePattern" value="${escapeHtml(rule.pattern)}" placeholder="제거할 문자열 패턴"></label><button class="iconbtn hit settings-regex-remove" type="button" data-action="remove-regex-rule" aria-label="규칙 삭제" title="규칙 삭제">${icon("delete")}</button></article>`;
-}
-
-function quizManagementBusy(state: RuntimeState, data: DashboardData): boolean {
-  return Boolean(data.quizStatus?.generating || state.current && (state.currentJob?.kind === "quiz" && state.currentJob.chatId === state.current.chatId
-    || state.serverWorker?.quizGenerating?.chatId === state.current.chatId));
-}
-
-const formatTranslationCacheStats = (stats: TranslationCacheStats) => `${stats.items.toLocaleString()}개 · ${(stats.bytes / 1024 / 1024).toFixed(1)} MiB`;
-
-export function settingsV2(
-  state: RuntimeState,
-  data: DashboardData,
-  section: SettingsSection,
-  voyageState?: ActionState,
-  voyageBusy = false,
-  cacheStats: TranslationCacheStats = { items: 0, bytes: 0, maxItems: 50_000, maxBytes: 128 * 1024 * 1024 },
-  sectionOpen = false,
-  googleTranslationCount = 0,
-): string {
-  const settings = state.settings;
-  const hasCurrentChat = Boolean(state.current);
-  const showGoogleTranslations = section === "model" && googleTranslationCount > 0 && settings.translationProvider !== "google"
-    && state.current && isChatMemoryEnabled(settings, state.current.chatId, state.current.characterId);
-  const quizGenerating = quizManagementBusy(state, data);
-  const currentCharacterEnabled = state.current ? settings.characterEnabled[state.current.characterId] !== false : true;
-  const chatId = state.current?.chatId ?? "";
-  const currentServerChat = dashboardChat(data, state.current?.chatId);
-  const serverLanguage = currentServerChat?.memoryLanguage ?? state.activeMemoryLanguages?.[chatId]
-    ?? (state.lastPrepare && state.current?.chatId === data.chatId ? state.lastPrepare.memoryLanguage : undefined);
-  const chatLanguage = settings.memoryLanguages[chatId]
-    ?? (serverLanguage && serverLanguage !== settings.defaultMemoryLanguage ? serverLanguage : undefined);
-  const pendingMemoryLanguage = currentServerChat?.pendingMemoryLanguage ?? state.lastPrepare?.pendingMemoryLanguage;
-  const embedding = data.health?.embedding;
-  const embeddingState = !data.health ? "서버 상태를 확인할 수 없음" : embedding?.ready ? `${embedding.model} · ${embedding.dimension}d · 사용 가능` : embedding?.configured ? `${embedding.model} · FTS로 대체 중` : "Voyage 키 없음 · FTS 사용 중";
-  const connectionKind = data.connectionIssue?.kind === "incompatible" ? "is-pending" : data.health?.ok ? "is-ok" : data.connectionIssue?.kind === "unconfigured" ? "is-pending" : "is-error";
-  const connectionTitle = data.connectionIssue?.title ?? (data.health?.ok ? "RCM 서버 연결됨" : "RCM 서버 연결 안 됨");
-  const serverLlm = data.health?.serverLlm ?? { maxInputTokens: 80000, maxOutputTokens: 24000, embeddingTimeoutMs: 15000, rerankTimeoutMs: 45000, llmTimeoutMs: 300000, engine: settings.extractionEngine, ...defaultAuxiliaryModelConfig, serviceTier: "standard", keyConfigured: false, configuredProviders: [] };
-  const serverConnectionReady = data.health?.ok === true;
-  const configuredProviders = new Set(serverLlm.configuredProviders ?? []);
-  const serverLlmStatus = serverLlm.keyConfigured ? "인증정보 저장됨" : "인증정보 없음";
-  const pluginUpdateAvailable = pluginUpdateNeeded(state.updateStatus);
-  const nav: Array<[SettingsSection, string, string]> = [["memory", "기억", "사용 · 만들기 · 보내기 · 보호"], ["display", "화면", "테마 · 상태 칩 · 번역"], ["model", "모델", "추출 · 검색 · 임베딩 · 번역"], ["server", "서버", "연결 · 업데이트"]];
-  // A pane is its groups only: the section's name is already on the tab or the row that opened it.
-  const pane = (key: SettingsSection, title: string, content: string) => `<section data-settings-pane="${key}" ${section === key ? "" : "hidden"}><h2 class="settings-pane__title">${title}</h2>${content}</section>`;
-  const group = (title: string, body: string, extra = "") => `<div class="setting-group"${extra}>${title ? `<h3>${title}</h3>` : ""}${body}</div>`;
-  const hint = (text: string) => text ? `<small class="sub">${text}</small>` : "";
-  const check = (name: string, label: string, checked: boolean, note = "", disabled = false) => `<label class="field field--check"><span><input name="${name}" type="checkbox" ${checked ? "checked" : ""} ${disabled ? "disabled" : ""}> ${label}</span>${hint(note)}</label>`;
-  const chatOff = hasCurrentChat ? "" : "disabled";
-  const viewpointNames = [...new Set((data.entities ?? []).filter(isMainCharacterEntity).map(entity => entity.name))];
-  const clock = settings.statusClock[chatId];
-  const clockOptions = (clock?.candidates ?? []).map(source => `<option value="${escapeHtml(source.fingerprint)}"${clock?.mode !== "memory" && clock?.source?.fingerprint === source.fingerprint ? " selected" : ""}>${escapeHtml(`상태창 「${source.comment || source.origin}」`)}</option>`).join("");
-  const clockHint = statusClockHint(state.current?.storyNow, clock?.source);
-  const savedViewpoint = settings.narrationViewpoint[chatId];
-  if (savedViewpoint && !viewpointNames.includes(savedViewpoint)) viewpointNames.push(savedViewpoint);
-  const options = (items: ReadonlyArray<readonly [string, string]>, value: unknown) => items.map(([v, label]) => `<option value="${escapeHtml(v)}"${String(value) === v ? " selected" : ""}>${escapeHtml(label)}</option>`).join("");
-  const languages = [["en", "English"], ["ko", "한국어"], ["ja", "日本語"], ["zh", "中文"]] as const;
-  const profiles = [["companion", "Companion"], ["simulation", "World Simulation"]] as const;
-  const scopedSelect = (name: string, label: string, value: unknown, items: ReadonlyArray<readonly [string, string]>, chat = false) => `<div class="scope-control${chat ? value === undefined ? " is-following" : " is-own" : ""}"><select name="${name}" aria-label="${label} · ${chat ? "이 채팅" : "공통"}"${chat ? ` data-scoped-setting${chatOff ? " disabled" : ""}` : ""}>${options(chat ? [["inherit", "공통 따름"], ...items] : items, value ?? "inherit")}</select></div>`;
-  const numberControl = (name: string, label: string, value: number | undefined, min: number, max: number, chat = false) => `<div class="scope-control scope-control--number${chat ? value === undefined ? " is-following" : " is-own" : ""}"><input name="${name}" aria-label="${label} · ${chat ? "이 채팅" : "공통"}" type="number" min="${min}" max="${max}" step="1" value="${value ?? ""}"${chat ? ` data-scoped-setting placeholder="공통 따름" ${chatOff}` : " required"}>${chat ? btn("×", { kind: "quiet", action: "clear-scoped-setting", data: { name }, disabled: !hasCurrentChat }).replace('type="button"', `type="button" aria-label="${label} · 공통 따름"`) : ""}</div>`;
-  const switchControl = (name: string, label: string, value: boolean, chat = false) => `<label class="field--check scope-switch"><span class="sr-only">${label} · ${chat ? "이 채팅" : "공통"}</span><input name="${name}" type="checkbox" aria-label="${label} · ${chat ? "이 채팅" : "공통"}"${value ? " checked" : ""}${chat && !hasCurrentChat ? " disabled" : ""}></label>`;
-  const row = (label: string, chat: string, common: string, note = "") => `<div class="field scope-row"><div class="scope-row__text"><span>${label}</span>${hint(note)}</div><div class="scope-slot">${chat}</div><div class="scope-slot">${common}</div></div>`;
-  const booleanRow = (key: "chatEnabled" | "includeUserMessages" | "memoryOnlyInjection" | "pairProgress" | "upcomingOccasions", common: "defaultChatEnabled" | "defaultIncludeUserMessages" | "defaultMemoryOnlyInjection" | "defaultPairProgress" | "defaultUpcomingOccasions", label: string, note = "") => row(label, scopedSelect(key, label, settings[key][chatId], [["true", "켬"], ["false", "끔"]], true), switchControl(common, label, settings[common]), note);
-  const budgetControl = (name: string, value: number | undefined, chat = false) => {
-    const presets = [4_000, 6_000, 8_000, 12_000];
-    const custom = value !== undefined && !presets.includes(value);
-    return `<div class="scope-budget" data-memory-budget>${scopedSelect(name, "기억 주입량", custom ? "custom" : value, [...presets.map(preset => [String(preset), `${preset.toLocaleString()}`] as const), ["custom", "직접 입력"]], chat)}<input aria-label="기억 주입량 · ${chat ? "이 채팅" : "공통"} 직접 입력" name="${name}Custom" type="number" min="1" max="${MAX_MEMORY_BUDGET}" step="1" required value="${value ?? settings.defaultMemoryBudget}"${custom ? "" : " hidden"}${chat && !hasCurrentChat || !custom ? " disabled" : ""}><small class="sub"${(value ?? settings.defaultMemoryBudget) > 12_000 ? "" : " hidden"}>큰 값은 메인 모델의 문맥을 더 많이 사용해요.</small></div>`;
-  };
-  const ownCount = [settings.chatEnabled[chatId], settings.profiles[chatId], chatLanguage, settings.extractionGroupTurns[chatId], settings.includeUserMessages[chatId], settings.memoryBudgets[chatId], settings.memoryOnlyInjection[chatId], settings.pairProgress[chatId], settings.upcomingOccasions[chatId]].filter(value => value !== undefined).length;
-  const memory = pane("memory", "기억", `
-    <div class="settings-context">${hasCurrentChat ? `<span class="settings-context__avatar" aria-hidden="true">${escapeHtml((state.current!.characterName ?? "?").slice(0, 1))}</span><span>${escapeHtml(state.current!.chatTitle)} · ${escapeHtml(state.current!.characterName)}</span>` : ""}</div>
-    <input type="hidden" name="clearPendingMemoryLanguage" value=""><input type="hidden" name="narrationViewpointChanged" value="">
-    ${group("이 채팅 · 캐릭터", `<div class="form__row">
-      ${check("characterEnabled", `<span class="field-label">이 캐릭터에서 RCM 사용 <span class="scope-badge">이 캐릭터</span></span>`, currentCharacterEnabled, "끄면 이 캐릭터의 모든 채팅에서 동기화와 기억 작업이 멈춰요.", !hasCurrentChat)}
-      <label class="field"><span>서술 시점 <span class="scope-badge">이 채팅</span></span><select id="narration-viewpoint" name="narrationViewpoint" aria-label="서술 시점 · 이 채팅" ${chatOff}><option value="">전지적 (기본)</option>${viewpointNames.map(name => `<option value="${escapeHtml(name)}"${settings.narrationViewpoint[chatId] === name ? " selected" : ""}>${escapeHtml(entityForName(data, name)?.displayName || name)}의 시점</option>`).join("")}</select>${hint("누가 아는지 표시만 바뀌어요. 메인 모델이 받는 기억은 같아요.")}</label>
-      <label class="field"><span>이야기 날짜 <span class="scope-badge">이 채팅</span></span><select name="statusClock" aria-label="이야기 날짜 · 이 채팅" ${chatOff}>${clockOptions}${!clock?.candidates.length ? `<option value="auto"${clock?.mode !== "memory" ? " selected" : ""}>자동</option>` : ""}<option value="memory"${clock?.mode === "memory" ? " selected" : ""}>기억 기준만</option></select>${hint(escapeHtml(clockHint))}</label>
-    </div>`)}
-    <div class="scope-dual">
-      <div class="scope-header"><span class="scope-header__label"></span><div>이 채팅<small>${hasCurrentChat ? escapeHtml(state.current!.chatTitle) : "채팅을 열면 바꿀 수 있어요"}</small></div><div>공통<small>모든 채팅 · 새 채팅</small></div></div>
-      ${group("사용", `
-        ${booleanRow("chatEnabled", "defaultChatEnabled", "RCM 사용", `끄면 동기화와 기억 작업이 멈춰요.<small data-character-disabled${currentCharacterEnabled ? " hidden" : ""}>캐릭터에서 꺼져 있어서 이 채팅도 멈춰 있어요.</small>`)}`)}
-      ${group("기억 만들기", `
-        ${row("채팅 유형", scopedSelect("profile", "채팅 유형", settings.profiles[chatId], profiles, true), scopedSelect("defaultProfile", "채팅 유형", settings.defaultProfile, profiles), "무엇을 더 챙겨 기억할지와 검색 가중치가 달라져요.")}
-        ${row("기억 정본 언어", scopedSelect("memoryLanguage", "기억 정본 언어", chatLanguage, languages, true) + (settings.memoryLanguages[chatId] === undefined && chatLanguage !== undefined ? `<input type="hidden" name="memoryLanguageServerValue" value="${escapeHtml(chatLanguage)}">` : ""), scopedSelect("defaultMemoryLanguage", "기억 정본 언어", settings.defaultMemoryLanguage, languages), `공통값은 새 채팅부터 적용돼요.${pendingMemoryLanguage ? ` 다음 재생성부터 ${escapeHtml(pendingMemoryLanguage.toUpperCase())}` : ""}`)}
-        ${row("한 번에 정리할 턴", numberControl("extractionGroupTurns", "한 번에 정리할 턴", settings.extractionGroupTurns[chatId], 1, 50, true), numberControl("defaultExtractionGroupTurns", "한 번에 정리할 턴", settings.defaultExtractionGroupTurns, 1, 50), "보호가 끝난 턴을 몇 개씩 모아 기억으로 만들어요.")}
-        ${booleanRow("includeUserMessages", "defaultIncludeUserMessages", "유저 메시지도 기억에 포함")}`)}
-      ${group("기억 보내기", `
-        ${row("기억 주입량", budgetControl("chatMemoryBudget", settings.memoryBudgets[chatId], true), budgetControl("defaultMemoryBudget", settings.defaultMemoryBudget))}
-        ${booleanRow("memoryOnlyInjection", "defaultMemoryOnlyInjection", "기억만 보내기", "인물·현재 탭은 계속 기록하지만 상태 장부는 보내지 않아요.")}
-        ${booleanRow("pairProgress", "defaultPairProgress", "진도 알리기", "아직 기록되지 않은 두 사람의 경험을 메인 모델에게 알려 줘요.")}
-        ${booleanRow("upcomingOccasions", "defaultUpcomingOccasions", "다가오는 일정 알리기", "생일·기념일·달력 일정이 7일 안으로 다가오면 한 줄로 알려 줘요.")}`)}
-      <div class="scope-tail"><div class="scope-legend"><span><i></i>공통 따름</span><span><i class="is-own"></i>이 채팅만 따로</span></div>${btn("이 채팅 설정을 모두 공통으로", {kind:"quiet", action:"reset-scoped-settings", disabled: !hasCurrentChat || ownCount === 0})}</div>
-    </div>
-    <h3 class="model-section-title scope-section-title">모든 채팅 공통</h3>
-    ${group("추출 · 기억 도구", `<div class="form__row">
-      ${check("postExtractionReview", "보조 모델로 한 번 더 재검수", settings.postExtractionReview, "정확도가 오르는 대신 호출이 늘어나요.")}
-      ${check("memoryToolsEnabled", "메인 모델에 기억 도구 제공", settings.memoryToolsEnabled, "끄면 자동 주입만 사용해요.")}
-      <label class="field"><span>도구 호출당 최대 반환량</span><input name="mcpCap" aria-label="도구 호출당 최대 반환량 · 공통" type="number" min="1500" max="4000" step="1" value="${settings.mcpCap}" required></label>
-    </div>`)}
-    ${group("최근 대화 보호", `<div class="form__row">
-      <label class="field"><span>원문 보호 · 턴</span><input name="sourceProtectionTurns" aria-label="원문 보호 · 턴 · 공통" type="number" min="1" max="20" step="1" value="${settings.sourceProtectionTurns}" required>${hint("최근 N턴과 겹치는 기억은 덜 넣어요.")}</label>
-      <label class="field"><span>수정 보호 · 턴</span><input name="editProtectionTurns" aria-label="수정 보호 · 턴 · 공통" type="number" min="1" max="5" step="1" value="${settings.editProtectionTurns}" required>${hint("최근 N턴은 수정이 끝날 때까지 기다려요.")}</label>
-      ${check("historyCutEnabled", "채팅 자르기 (실험적)", settings.historyCutEnabled, "입력 한도에 가까워지면 기억 정리가 끝난 오래된 대화를 묶어서 요청에서 빼요. 원본 채팅은 그대로예요.")}
-      <label class="field"${settings.historyCutEnabled ? "" : " hidden"}><span>채팅 자르기 기준 · 토큰</span><input name="historyCutTokens" aria-label="채팅 자르기 기준 · 토큰 · 공통" type="number" min="1000" step="1" placeholder="자동" value="${settings.historyCutTokens ?? ""}"${settings.historyCutEnabled ? "" : " disabled"}>${hint("비우면 Risu 최대 컨텍스트에서 응답 토큰을 빼요. 한도에 맞춰 기억 정리 시점을 조절하고, 최근 3턴과 아직 정리하지 않은 대화는 남겨요.")}</label>
-    </div>`)}
-    ${group("원문 정리", `<div class="form__row">
-      ${check("useLightboard", "Lightboard 데이터 제외", settings.canonicalizationPolicy.useLightboard, "LBDATA와 lb-lazy 태그를 기억 입력에서 빼요.")}
-    </div><div class="settings-regex-toolbar"><div><strong>추가 제외 규칙</strong></div><button class="btn btn--secondary" type="button" data-action="add-regex-rule">규칙 추가</button></div><details class="settings-regex-disclosure" data-regex-disclosure><summary><span class="settings-regex-summary">${regexRuleSummary(settings.canonicalizationPolicy.customRules.length, settings.canonicalizationPolicy.customRules.filter((rule) => rule.enabled).length)}</span></summary><div class="settings-regex-body"><div class="settings-regex-list" data-regex-rules>${settings.canonicalizationPolicy.customRules.map(regexRuleEditor).join("")}<div class="settings-regex-empty" data-regex-empty ${settings.canonicalizationPolicy.customRules.length ? "hidden" : ""}>추가한 제외 규칙이 없어요.</div></div><p class="settings-regex-note" id="regex-flags-help">위에서부터 순서대로 적용해요. Flags 기본값은 <code>gis</code>이고, 이미 만든 기억에는 다시 만들 때 적용돼요.</p></div></details>`)}`);
-
-  const display = pane("display", "화면", `
-    ${group("대시보드", `<div class="form__row">
-      <div class="field"><span class="label">화면 테마</span><div class="seg" role="radiogroup" aria-label="화면 테마"><label><input type="radio" name="dashboardTheme" value="dark"${state.settings.dashboardTheme === "light" ? "" : " checked"}><span>${lex().themeDark}</span></label><label><input type="radio" name="dashboardTheme" value="light"${state.settings.dashboardTheme === "light" ? " checked" : ""}><span>${lex().themeLight}</span></label></div></div>
-      ${wallpaperPicker(state.settings)}
-    </div>${/* The snow is a December surprise: the switch only appears in December; other months keep the saved value. */ ""}${new Date().getMonth() === 11 ? check("christmasSnow", "크리스마스 눈", settings.christmasSnow !== false) : settings.christmasSnow !== false ? '<input type="hidden" name="christmasSnow" value="on">' : ""}`)}
-    ${group("채팅 화면", `<div class="form__row">
-      ${check("majorAlerts", "주요 알림 띄우기", settings.majorAlerts !== false)}
-      ${check("statusWidgetVisible", "상태 칩 보이기", settings.statusWidgetVisible !== false)}
-      ${check("quizEnabled", "퀴즈 사용", settings.quizEnabled === true, "답변을 기다리는 동안 칩에서 풀어요. 보조 모델 호출이 조금 늘어나요.")}
-      ${hasCurrentChat && data.health?.capabilities?.quizManagement ? `<div class="field"><span>이 채팅 퀴즈</span><div class="decide" data-quiz-controls>${btn("남은 퀴즈 새로 만들기", { kind: "quiet", action: "quiz-regenerate", hit: true, disabled: quizGenerating })}${btn("점수 초기화", { kind: "quiet", action: "quiz-reset-stats", hit: true, disabled: quizGenerating })}</div></div>` : ""}
-    </div>`)}
-    ${group("참고 번역", `<label class="field"><span>표시</span><select name="translationDisplay"><option value="ko" ${settings.translationDisplay === "ko" ? "selected" : ""}>한국어 참고</option><option value="en" ${settings.translationDisplay === "en" ? "selected" : ""}>원문</option></select></label>`)}`);
-
-
-  const capability = providerCapability(serverLlm.provider);
-  const modelJump = `<nav class="model-jump" aria-label="모델 설정 바로가기">${([["extraction", "기억 추출"], ["mcp", "기억 검색"], ["embedding", "검색 임베딩"], ["translation", "참고 번역"]] as const).map(([target, label]) => `<button type="button" data-action="settings-model-jump" data-target="${target}">${label}</button>`).join("")}</nav>`;
-  const model = pane("model", "모델", `
-    ${!isServerConfigured(settings) || !serverConnectionReady ? notice(SERVER_SETUP_REQUIRED, { action: btn("서버 설정으로 이동", { kind: "quiet", action: "settings-section", data: { section: "server" } }) }) : ""}
-    ${modelJump}
-    <h3 class="model-section-title" data-model-anchor="extraction">기억 추출</h3>
-    ${group("", `<div class="form__row connection-card">
-      <label class="field"><span>처리 위치</span><select name="extractionEngine"><option value="risu" ${settings.extractionEngine === "risu" ? "selected" : ""}>Risu 보조 모델</option><option value="server" ${settings.extractionEngine === "server" ? "selected" : ""}>RCM 서버</option></select></label>
-      <label class="field" data-engine-fields="risu" ${settings.extractionEngine === "risu" ? "" : "hidden"}><span>Risu 모델 슬롯</span><select name="auxiliaryMode">${[["main", "Main"], ["memory", "Memory"], ["otherAx", "Other AX"], ["static", "고정 모델 ID"]].map(([value, label]) => `<option value="${value}" ${settings.auxiliaryMode === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
-      <label class="field" data-engine-fields="risu" data-static-model ${settings.extractionEngine === "risu" && settings.auxiliaryMode === "static" ? "" : "hidden"}><span>고정 모델 ID</span><input name="staticModel" value="${escapeHtml(settings.staticModel)}"></label>
-    <div class="settings-action-wrap" data-engine-fields="risu" ${settings.extractionEngine === "risu" ? "" : "hidden"}>${connectionCheck("risu")}</div></div>`)}
-    ${group(`서버 모델 연결 <span class="sub" data-provider-key-status>· ${serverLlmStatus}</span>`, `<div class="form__row connection-card">
-      <label class="field"><span>프로바이더</span><select name="serverLlmProvider" data-previous-provider="${serverLlm.provider}" data-configured-providers="${escapeHtml([...configuredProviders].join(","))}">${SERVER_LLM_PROVIDER_OPTIONS.map(([value, label]) => `<option value="${value}" ${serverLlm.provider === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
-      <label class="field"><span>엔드포인트</span><input name="serverLlmEndpoint" value="${escapeHtml(serverLlm.endpoint)}"></label>
-      <label class="field"><span>${capability.credentialLabel}</span>${secretInput("serverLlmApiKey", capability.credentialLabel, { placeholder: capability.credentialPlaceholder })}</label>
-      <label class="field"><span>모델 ID</span><input name="serverLlmModel" placeholder="${capability.defaultModel}" value="${escapeHtml(serverLlm.model)}"></label>
-      <label class="field" ${capability.temperature ? "" : "hidden"}><span>Temperature</span><input name="serverLlmTemperature" type="number" min="0" max="2" step="0.05" value="${serverLlm.temperature}"></label>
-      <label class="field" ${capability.thinking ? "" : "hidden"}><span>Thinking</span><select name="serverLlmThinking">${[["default", "기본값"], ["off", "Off"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]].map(([value, label]) => `<option value="${value}" ${serverLlm.thinking === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
-      <label class="field" ${capability.serviceTier ? "" : "hidden"}><span>처리 등급</span><select name="serverLlmServiceTier"><option value="standard" ${serverLlm.serviceTier === "standard" ? "selected" : ""}>Standard</option><option value="flex" ${serverLlm.serviceTier === "flex" ? "selected" : ""}>Flex · 저렴하지만 느림</option><option value="priority" ${serverLlm.serviceTier === "priority" ? "selected" : ""}>Priority · 비싸지만 우선 처리</option></select></label>
-    ${connectionCheck("server", serverConnectionReady && configuredProviders.size ? `<span class="settings-action__end" data-remove-server-row ${serverLlm.keyConfigured ? "" : "hidden"}><button class="btn btn--danger" type="button" data-action="remove-server-llm-key">현재 인증정보 제거</button></span>` : "")}</div>`, ` data-engine-fields="server" ${settings.extractionEngine === "server" ? "" : "hidden"}`)}
-    ${sourcePdfSettings(serverLlm,settings.extractionEngine)}
-    ${group("처리량", `<div class="form__row">
-      <label class="field"><span>호출당 최대 입력 토큰</span><input name="maxInputTokens" type="number" min="1024" step="1" value="${serverLlm.maxInputTokens ?? 80000}">${hint("넘치는 입력은 원문을 보존하며 나누어 처리해요.")}</label>
-      <label class="field" data-engine-fields="server" ${settings.extractionEngine === "server" ? "" : "hidden"}><span>호출당 최대 출력 토큰</span><input name="maxOutputTokens" type="number" min="256" step="1" value="${serverLlm.maxOutputTokens ?? 24000}"></label>
-      <div class="field" data-engine-fields="risu" ${settings.extractionEngine === "risu" ? "" : "hidden"}><span>최대 출력 토큰</span><p class="sub">Risu 보조 모델 설정을 따라요.</p></div>
-    </div><details class="settings-advanced"><summary>대기 시간</summary><div class="form__row">
-      <label class="field"><span>임베딩 · 초</span><input name="embeddingTimeoutSeconds" type="number" min="0.25" max="60" step="0.25" value="${(serverLlm.embeddingTimeoutMs ?? 15000) / 1000}"></label>
-      <label class="field"><span>재정렬 · 초</span><input name="rerankTimeoutSeconds" type="number" min="1" max="90" step="1" value="${(serverLlm.rerankTimeoutMs ?? 45000) / 1000}"></label>
-      <label class="field"><span>기억 추출·정리 · 초</span><input name="llmTimeoutSeconds" type="number" min="30" max="900" step="1" value="${(serverLlm.llmTimeoutMs ?? 300000) / 1000}"></label>
-    </div></details>`)}
-    ${group("고급 옵션", `<div class="form__row">${check("relaxAuxiliaryCensorship", "추가 검열 완화 (실험적)", serverLlm.relaxAuxiliaryCensorship === true, "모델이 기억 정리를 거절할 때 켜 봐 주세요.")}</div>
-      <details class="settings-advanced"><summary>추가되는 문구</summary><p class="sub" style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeHtml(AUXILIARY_CENSORSHIP_RELAXATION)}</p></details>`)}
-    ${mcpSelectorSettings(data.health?.mcpSelector, [...configuredProviders])}`);
-
-  const updateStatus = state.updateStatus;
-  const installedServerVersion = data.health?.ok
-    ? data.health.version || updateStatus?.currentServerVersion
-    : undefined;
-  const installedVersions = `<p class="sub">RCM ${escapeHtml(RCM_PRODUCT_VERSION)} · 플러그인 ${escapeHtml(RCM_PLUGIN_VERSION)}${installedServerVersion ? ` · 서버 ${escapeHtml(installedServerVersion)}` : ""}</p>`;
-  const updateNeedsAction = Boolean(updateStatus?.available || updateStatus?.restartRequired || pluginUpdateAvailable);
-  const revisionMismatch = data.connectionIssue?.kind === "incompatible";
-  const serverOlder = revisionMismatch && data.connectionIssue?.requiredUpdate !== "plugin";
-  const managedUpdate = updateStatus?.configured && updateStatus.canApplyAutomatically;
-  const manualServerUpdate = serverOlder && !managedUpdate
-    ? `<p class="sub">${!updateStatus ? "자동 업데이트 정보를 확인하지 못했어요." : !updateStatus.configured ? "이 서버에는 자동 업데이트가 설정되어 있지 않아요." : "이 설치는 자동 재시작을 지원하지 않아요."} 서버 설치 패키지를 내려받아 수동으로 업데이트해 주세요. 사용자 설정과 기억 데이터는 유지돼요.</p><a class="btn btn--primary" href="https://github.com/Pulproom/rcm/releases/latest" target="_blank" rel="noopener noreferrer">서버 패키지 받기</a>` : "";
-  const update = updateStatus?.configured && (!revisionMismatch || serverOlder && managedUpdate) ? group("업데이트", `${serverOlder ? '<p class="sub">서버를 먼저 업데이트해 주세요. 설치 후 다시 연결돼요.</p>' : ""}<div class="settings-connection ${updateStatus.error ? "is-error" : updateNeedsAction || serverOlder ? "is-pending" : "is-ok"}" role="status"><span class="settings-connection__mark">${icon(updateStatus.error ? "error" : updateNeedsAction || serverOlder ? "clock" : "check")}</span><div><strong>${updateStatus.error ? "업데이트 확인 필요" : updateStatus.restartRequired ? updateStatus.canApplyAutomatically ? "서버 업데이트 설치 가능" : "서버 재시작 필요" : updateStatus.available ? `${escapeHtml(updateStatus.latestVersion ?? "새 버전")} 설치 가능` : serverOlder ? "서버 업데이트 필요" : pluginUpdateAvailable ? "플러그인 업데이트 필요" : "최신 버전 사용 중"}</strong><small>서버 ${escapeHtml(updateStatus.currentServerVersion)}${pluginUpdateAvailable ? ` · 플러그인 ${escapeHtml(updateStatus.latestPluginVersion ?? "새 버전")}` : ""}</small></div></div>${updateStatus.error ? `<p class="sub">${escapeHtml(updateStatus.error)}</p>` : ""}<div class="actions">${updateStatus.restartRequired && updateStatus.canApplyAutomatically || updateStatus.available && updateStatus.canStageServer ? `<button class="btn btn--primary" type="button" data-action="stage-server-update">${updateStatus.canApplyAutomatically ? "서버 업데이트 설치" : "서버 업데이트 준비"}</button>` : ""}<button class="btn btn--secondary" type="button" data-action="check-update">다시 확인</button></div>${pluginUpdateAvailable ? `<p class="sub">Risu 플러그인 메뉴의 + 버튼으로 새 플러그인을 설치해 주세요.</p>` : ""}`) : "";
-  const server = pane("server", "서버", `
-    <div class="settings-connection ${connectionKind}" role="status"><span class="settings-connection__mark">${icon(data.connectionIssue?.kind === "incompatible" ? "clock" : data.health?.ok ? "check" : data.connectionIssue?.kind === "unconfigured" ? "clock" : "error")}</span><div><strong>${connectionTitle}</strong><small>${data.health?.version ? `버전 ${escapeHtml(data.health.version)} · ` : ""}${embeddingState}</small></div></div>
-    ${group("연결", `<div class="form__row">
-      <label class="field"><span>서버 주소</span><input name="serverUrl" value="${escapeHtml(settings.serverUrl)}"></label>
-      <label class="field"><span>서버 토큰</span>${secretInput("serverToken", "서버 토큰", { value: settings.serverToken })}</label>
-    </div>`)}
-    ${installedVersions}${data.connectionIssue?.kind === "incompatible" ? `<p class="sub">${escapeHtml(data.connectionIssue.detail)}</p>` : ""}${manualServerUpdate}${update}`);
-  const voyage = `<div class="setting-group" data-settings-model-extra data-model-anchor="embedding" ${section === "model" ? "" : "hidden"}><h3 class="model-section-title">검색 임베딩</h3><form id="voyage-form" class="connection-card"><label class="field"><span>Voyage API 키</span>${secretInput("voyageApiKey", "Voyage API 키", { placeholder: embedding?.configured ? "저장된 키 유지" : "키 입력", disabled: voyageBusy })}</label>${connectionCheck("voyage", embedding?.configured ? '<span class="settings-action__end"><button class="btn btn--danger" type="button" data-action="remove-voyage-key">저장된 키 제거</button></span>' : "")}${voyageState ? `<div class="notice" role="${voyageState.kind === "success" ? "status" : "alert"}">${icon(voyageState.kind === "success" ? "check" : "error")}<div>${escapeHtml(voyageState.message)}${errorDetails(voyageState.errorReport)}</div></div>` : ""}</form></div>`;
-  const translation = `<section class="setting-group" data-settings-model-extra data-model-anchor="translation" ${section === "model" ? "" : "hidden"}><h3 class="model-section-title">참고 번역</h3><div class="form__row connection-card" data-translation-card>
-    <label class="field"><span>번역 방식</span><select form="settings-form" name="translationProvider">${[["google", "Google 번역 (무료)"], ["risu", "Risu 보조 모델"], ["server", "RCM 서버 모델"]].map(([v, label]) => `<option value="${v}" ${settings.translationProvider === v ? "selected" : ""}>${label}</option>`).join("")}</select></label>
-    <label class="field" data-translation-mode="risu" ${settings.translationProvider === "risu" ? "" : "hidden"}><span>모델 슬롯</span><select form="settings-form" name="translationSlot">${[["translate", "Risu 번역 슬롯"], ["main", "Main"], ["memory", "Memory"], ["otherAx", "Other AX"], ["static", "고정 모델 ID"]].map(([v, label]) => `<option value="${v}" ${settings.translationSlot === v ? "selected" : ""}>${label}</option>`).join("")}</select></label>
-    <label class="field" data-translation-static ${settings.translationProvider === "risu" && settings.translationSlot === "static" ? "" : "hidden"}><span>고정 모델 ID</span><input form="settings-form" name="translationModel" value="${escapeHtml(settings.translationModel)}"></label>
-    ${translationConnectionSettings(settings,serverLlm,data.health?.translationConnection)}
-    <label class="field" data-translation-mode="risu" ${settings.translationProvider === "risu" ? "" : "hidden"}><span>호출당 최대 출력</span><input form="settings-form" name="translationMaxOutput" type="number" min="256" max="128000" step="1" value="${settings.translationMaxOutput}"></label>
-    ${translationNoteSettings(settings)}
-    <label class="field field--check"><span><input form="settings-form" name="translationBackground" type="checkbox" ${settings.translationBackground ? "checked" : ""}> 백그라운드 자동 번역</span><small class="sub">꺼두면 보고 있는 항목만 번역해요.</small></label>
-    <div class="settings-action-wrap" data-translation-llm ${settings.translationProvider === "google" ? "hidden" : ""}>${connectionCheck("translation", `<span class="settings-action__end" data-remove-translation-row ${settings.translationProvider === "server" && data.health?.translationConnection?.credentialSource === "dedicated" && data.health.translationConnection.dedicatedKeyConfigured ? "" : "hidden"}><button class="btn btn--danger" type="button" data-action="remove-translation-key">저장된 키 제거</button></span>`)}</div>
-    <div class="field"><span>번역 캐시</span><div class="settings-cache-row"><span class="sub">${formatTranslationCacheStats(cacheStats)}</span></div></div><div class="settings-action-wrap"><div class="settings-action">${btn("이 채팅 비우기", { kind: "quiet", action: "clear-chat-translation-cache", disabled: !hasCurrentChat })}${btn("전체 비우기", { kind: "quiet", action: "clear-translation-cache" })}</div></div>
-    <div class="field" data-google-retranslation-row ${showGoogleTranslations ? "" : "hidden"}><span>Google 번역</span><div class="settings-cache-row"><span class="sub" data-google-retranslation-count>현재 채팅 ${googleTranslationCount}개 남음</span></div></div><div class="settings-action-wrap" data-google-retranslation-row ${showGoogleTranslations ? "" : "hidden"}><div class="settings-action">${btn("보조 모델로 다시 번역", { kind: "quiet", action: "retranslate-google" })}</div></div>
-  </div></section>`;
-  const saveAction = btn(voyageBusy ? "저장 중…" : "설정 저장", { kind: "primary", icon: "save", action: "submit-form", data: { formId: "settings-form" }, disabled: voyageBusy });
-  // The phone skin lists the sections like the Settings app; on a phone a section opens as its own screen.
-  const sectionIcons: Record<SettingsSection, [string, string]> = { memory: ["bookmark", "indigo"], display: ["eye", "teal"], model: ["sliders", "orange"], server: ["settings", "gray"] };
-  const sectionNav = `<nav class="settings-nav" aria-label="설정 구간">${nav.map(([key, title, hint]) => `<button type="button" class="settings-nav__row" data-action="settings-section" data-section="${key}"${section === key ? ' aria-current="true"' : ""}><span class="settings-nav__ic settings-nav__ic--${sectionIcons[key][1]}">${icon(sectionIcons[key][0])}</span><span class="settings-nav__t">${title}<small>${hint}</small></span>${icon("chevron")}</button>`).join("")}</nav>`;
-  const back = `<button type="button" class="back hit settings-back" data-action="settings-back">${icon("back")}<span>설정</span></button>`;
-  return `<div class="settingspage${sectionOpen ? " is-open" : ""}">${pageHeader("설정", "")}${sectionNav}<div class="settings-panel">${back}<form id="settings-form" class="form">${memory}${display}${model}${server}</form>${voyage}${translation}<div class="form__bar settings-bar"><span class="sub" data-scope-count${section === "memory" ? "" : " hidden"}>이 채팅만 따로 정한 항목 ${hasCurrentChat ? ownCount : 0}개</span>${saveAction}</div></div></div>`;
 }
 
 export function structuredTranslationRecords(state: RuntimeState, data: DashboardData, activeTab: Tab,
@@ -3785,10 +3252,6 @@ export function backgroundTranslationRecords(state: RuntimeState, data: Dashboar
     ...structuredTranslationRecords(state, data, "world", {}, "", false, undefined, undefined, "past"),
   ].filter(record => record.text);
   return [...new Map(records.map(record => [JSON.stringify([record.kind, record.itemId, record.text]), record])).values()];
-}
-
-function dashboardChat(data: Partial<DashboardData>, chatId: string | undefined): any | undefined {
-  return data.chatId === chatId && data.currentChat !== undefined ? data.currentChat : data.adminChats?.find(chat => chat.id === chatId);
 }
 
 function dashboardCanonicalLanguage(state: RuntimeState, chatId: string | undefined, data: DashboardData): MemoryLanguage {
@@ -3878,7 +3341,7 @@ async function loadDashboardDataRequest(state:RuntimeState,client:ServerClient,o
   const loadRevision=(dashboardLoads.get(state) ?? 0)+1;dashboardLoads.set(state,loadRevision);
   let supportsViews=false, screenBatch:any;
   const viewParameters=()=>{
-    const keys:Partial<Record<Tab,string[]>>={overview:['date','tz','offset','memoryIds','stateIds','translationMemoryIds','sentOpen'],timeline:['reader','display','selected','query','sortOrder','bookmarkedOnly','landmarkOnly','pinnedOnly','alwaysInjectOnly','includeInactive'],story:['selectedGroupId','selectedPart'],initial:['selectedPerson'],relationships:['selectedPair'],world:options.parameters?.calendar==='true'?['calendar','year','month','selectedDate']:['calendar','nowMode','selectedRecord']};
+    const keys:Partial<Record<Tab,string[]>>={overview:['date','tz','offset','memoryIds','stateIds','translationMemoryIds','sentOpen'],timeline:['reader','display','selected','query','sortOrder','bookmarkedOnly','landmarkOnly','pinnedOnly','alwaysInjectOnly','includeInactive'],story:['selectedGroupId','selectedPart','detailPart'],initial:['selectedPerson'],relationships:['selectedPair'],world:options.parameters?.calendar==='true'?['calendar','year','month','selectedDate']:['calendar','nowMode','selectedRecord']};
     return {...(state.current?.storyNow ? {storyNow:JSON.stringify(state.current.storyNow)} : {}),translationTarget:state.settings.translationDisplay==='ko'?'ko':'',...Object.fromEntries((keys[options.tab ?? 'overview'] ?? []).flatMap(key=>options.parameters?.[key]===undefined ? [] : [[key,options.parameters[key]]])),persona:state.current?.identityHints?.userPersonaName ?? '',...(options.tab==='timeline' && options.parameters?.reader==='false'?{selected:''}:{})};
   };
   const parameterKey=()=>JSON.stringify([options.tab ?? 'overview',viewParameters()]);
@@ -4270,21 +3733,25 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
   });
   // Start the authenticated lookup while the host mounts the dashboard.
   const homePhoto = createHomePhoto(root, client, () => state.settings, () => markSettingsEdited(), () =>
-    confirmDashboard("설정을 저장하면 모든 기기에서 이 사진이 삭제돼요.", false, { title:"배경 사진을 삭제할까요?", confirm:"삭제", danger:true }));
+    confirmDelete({ title: "배경 사진을 삭제할까요?", note: "설정을 저장하면 모든 기기에서 사라져요." }));
   void homePhoto.load(isServerConfigured(state.settings));
   await setToastDashboard(state, document);
   let activeTab: Tab = focusSettings ? "settings" : "overview";
   const albumShelf = createAlbumShelfController(root, client, {
     render: () => render(),
-    confirm: message => confirmDashboard(message, false, { title: "앨범 지우기", confirm: "앨범 지우기", danger: true }),
   });
   const albumView = createAlbumViewController(root, albumClient(client), {
     toast: message => showActionSaveState({ kind: "success", message }),
     host: risuai,
     render: () => render(),
     closed: () => { activeTab = "albums"; void refresh(); },
-    confirm: message => confirmDashboard(message, false, { title: "앨범 지우기", confirm: "앨범 지우기", danger: true }),
   });
+  const albumOpenActions = new Map<string, (id: string) => Promise<void>>([
+    ["open-album", albumView.openAlbumView],
+    ["update-album", albumView.openAlbumUpdate],
+    ["export-album-html", albumView.openAlbumExport],
+    ["copy-album-board", albumView.openAlbumBoard],
+  ]);
   const albumWizard = createAlbumWizardController(root, client, {
     host: risuai,
     currentChatId: () => state.current?.chatId, openAlbumView: id => albumView.openAlbumView(id),
@@ -4317,7 +3784,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     renderSourceNavigationCompletion: () => renderSourceNavigationCompletion(root, complete => render(true, complete)),
     isDashboardOpen: () => dashboardOpen,
     regenerationFailed: () => { addLog(state.logs, "error", "Regeneration preparation failed: [오류 원문 제외]", "REGENERATION_PREPARATION_FAILED"); },
-    confirmUnpack: () => confirmDashboard("압축을 풀면 접혀 있던 원본 기억이 타임라인에 다시 나타나고, 현재 압축 요약 카드는 삭제돼요. 계속할까요?", false, { title: "압축 풀기", confirm: "압축 풀기", cancel: "취소" }),
+    confirmUnpack: () => confirmDashboard("접혀 있던 원본 기억이 타임라인에 다시 나타나고, 지금 압축 요약 카드는 삭제돼요.", false, { title: "압축을 풀까요?", confirm: "압축 풀기", cancel: "취소" }),
   });
 
   const timelineView = createTimelineView();
@@ -4326,13 +3793,13 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
   const focusMemoryId = state.dashboardFocusMemoryId;
   state.dashboardFocusMemoryId = undefined;
   if (focusMemoryId) { activeTab = "timeline"; selectedMemory = focusMemoryId; timelineView.mobileDetail = true; }
-  const storyView: StoryViewState = { selectedGroupId: "", query: "", indexOpen: false, expandedMemoryId: "", editingOverview: false };
+  const storyView: StoryViewState = { selectedGroupId: "", query: "", expandedMemoryId: "", editingOverview: false };
   const peopleView = createPeopleView();
   const peopleManagement: PeopleManagementState = {};
   const peopleActions = createPeopleController(peopleView, peopleManagement, root, client, {
     getData: () => data, getChatId: () => state.current?.chatId, render: invalidate => render(invalidate),
     prepareEditor: action => {
-      if (action === "select-person") navigation.supersede();
+      if (action === "select-person") { navigation.supersede(); socialEditor = undefined; }
       formDirty = false;
     },
   });
@@ -4372,7 +3839,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
   const attentionView = createAttentionView();
   const attention = createAttentionController(attentionView, root, () => render(false), client,
     async chatId => { if(chatId===state.current?.chatId)await syncCurrentSourceLedger(client,state,chatId); });
-  let settingsSection: SettingsSection = focusSettings ? "model" : "memory";
+  let settingsSection: SettingsSection = focusSettings === "embedding" ? "embedding" : focusSettings ? "extract" : state.current ? "chat" : "make";
   /** On narrow screens, a settings section opens over the section list. */
   let settingsSectionOpen = Boolean(focusSettings);
   let data: DashboardData = { ...emptyData(), connectionIssue: state.serverConnectionIssue };
@@ -4392,8 +3859,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
   const mutateProcessingReview=async(action:Parameters<typeof attention.mutate>[0],target:HTMLElement)=>{
     const scope=scopedProcessingReview();if(!scope)return;
     const result=await attention.mutate(action,target,encodeURIComponent(scope.chatId),scope.data,
-      message=>showActionSaveState({kind:'success',message}),
-      (message,options)=>confirmDashboard(message,false,options));
+      message=>showActionSaveState({kind:'success',message}));
     if(result){
       if (result.kind === "reconciliation") await invalidateReconciliationTranslations(scope.chatId, scope.data, result);
       formDirty=false;await loadProcessingReview(scope.chatId,scope.title);render();
@@ -4474,7 +3940,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
   const currentUpgradeLock = () => state.statusSummary?.upgrade ? state.statusSummary.upgrade.lock : data.chatId === state.current?.chatId ? data.upgrade?.lock : undefined;
   const controlChatLocked = (chatId?:string) => !chatId || chatId === state.current?.chatId
     ? Boolean(currentUpgradeLock()) : data.adminChats.some(chat=>chat.id === chatId && chat.upgradeLocked);
-  const confirmUpgradeOff = () => confirmDashboard('진행 중인 다시 만들기를 취소하고 기억을 끌까요?',false,{title:'기억 끄기',confirm:'취소하고 끄기',cancel:'계속 만들기'});
+  const confirmUpgradeOff = () => confirmDashboard('진행 중인 다시 만들기를 취소해요.',false,{title:'기억을 끌까요?',confirm:'취소하고 끄기',cancel:'계속 만들기'});
   const dailyMemoryView: DailyMemoryView = { key: "", offset: 0 };
   let renderedDailyMemoryKey = "";
   let dashboardOpen = true;
@@ -4492,6 +3958,8 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
   const markSettingsEdited = () => {
     settingsRevision++;
     formDirty = true;
+    // The change handlers update dependent fields first. Putting every value back leaves nothing to protect.
+    queueMicrotask(() => { if (activeTab === "settings" && !syncSettingsPage(root, homePhoto.changed())) formDirty = false; });
   };
   let newDataAvailable = false;
   let pendingData: DashboardData | undefined;
@@ -4516,7 +3984,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
   let googleSettingsLoad = 0, googleSettingsBusy = false;
   const googleSettingsContext = () => {
     const chat = state.current;
-    if (!dashboardOpen || activeTab !== "settings" || settingsSection !== "model" || !chat || !data.health?.instanceId
+    if (!dashboardOpen || activeTab !== "settings" || settingsSection !== "translation" || !chat || !data.health?.instanceId
       || state.settings.translationProvider === "google" || !isChatMemoryEnabled(state.settings, chat.chatId, chat.characterId)
       || root.querySelector<HTMLSelectElement>('[name="translationProvider"]')?.value !== state.settings.translationProvider) return "";
     return JSON.stringify([state.settings.serverUrl, data.health.instanceId, chat.chatId, state.settings.translationProvider]);
@@ -4531,7 +3999,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
   };
   let cacheStatsRead = 0;
   const readVisibleCacheStats = async () => {
-    if (activeTab !== "settings" || settingsSection !== "model" || !isServerConfigured(state.settings)) return;
+    if (activeTab !== "settings" || settingsSection !== "translation" || !isServerConfigured(state.settings)) return;
     const server = state.settings.serverUrl;
     const read = ++cacheStatsRead;
     const stats = await translationCacheStats(state).catch(() => undefined);
@@ -4607,12 +4075,24 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     const query = storyView.query.trim().toLocaleLowerCase();
     let visible = 0;
     root.querySelectorAll<HTMLElement>("[data-story-row]").forEach((row) => {
-      const match = !query || Boolean(row.textContent?.toLocaleLowerCase().includes(query));
+      const match = Boolean(query && row.textContent?.toLocaleLowerCase().includes(query));
       row.hidden = !match;
       if (match) visible += 1;
     });
     const empty = root.querySelector<HTMLElement>("[data-story-search-empty]");
     if (empty) empty.hidden = !query || visible > 0;
+  };
+
+  // The contents scroll on their own beside the act. They open at the beginning; an act chosen elsewhere is brought into view once.
+  let shownAct: string | undefined;
+  const showChosenAct = () => {
+    const list = root.querySelector<HTMLElement>(".storysplit > .storytoc"), chosen = list?.querySelector<HTMLElement>('[aria-current="true"]');
+    if (!list || !chosen || shownAct === chosen.dataset.groupId) return;
+    const opening = shownAct === undefined;
+    shownAct = chosen.dataset.groupId ?? "";
+    if (opening || list.scrollHeight <= list.clientHeight) return;
+    const box = list.getBoundingClientRect(), item = chosen.getBoundingClientRect();
+    if (item.top < box.top || item.bottom > box.bottom) list.scrollTop += item.top - box.top - (box.height - item.height) / 2;
   };
 
   const applyRelationshipSearch = () => {
@@ -4673,6 +4153,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     setDirty: value => { formDirty = value; },
     render: () => render(),
     confirm: confirmDashboard,
+    confirmDiscard,
     confirmHide: confirmHideLineWithStoryOption,
     showError: error => showActionSaveState({ kind: "error", errorReport: formatServerError(error), message: errorMessage(error) }),
   });
@@ -4680,7 +4161,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
   const prepareRelationshipSheetSwitch = async (): Promise<boolean> => {
     formDirty = editorHasChanges();
     const reset = relationshipSheetEditorsAfterSwitch(formDirty,
-      !formDirty || await confirmDashboard("저장하지 않은 관계 변경을 버릴까요?"));
+      !formDirty || await confirmDiscard());
     if (!reset) return false;
     ({ intimacyEditor, relationshipEditing, relationshipEditingDirection, anniversaryEditorEntryId: pairView.anniversaryEditorEntryId, socialEditor, worldEditor, worldEditorOnNow } = reset);
     formDirty = false;
@@ -4693,7 +4174,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
   };
 
   const syncEditorInput = (input: HTMLInputElement) => {
-    if (input.closest("#settings-form, #voyage-form")) return markSettingsEdited();
+    if (input.closest(".settingspage")) return markSettingsEdited();
     syncCalendarInput(input);
     if (input.closest(editorInputSelector)) syncEditorDirtyState();
   };
@@ -4962,6 +4443,27 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     await refresh();
   };
 
+  const shownText = (text: string, key: string): string => displayText(text, translations.get(key), activeDisplay());
+  const memoryDialogItem = (memory: any): DialogItem => {
+    const time = memory.story_time ?? memory.storyTime ?? null, place = memoryPlaceHtml(memory, translations, activeDisplay());
+    return { titleHtml: shownText(String(memory.title ?? "제목 없는 기억"), `${memory.id}:title`), subHtml: [time ? escapeHtml([storyDayText(time), storyClock(time)].filter(Boolean).join(" ")) : "", place].filter(Boolean).join(" · ") };
+  };
+  const worldDialogItem = (kind: WorldEditor["kind"], item: any): DialogItem => ({
+    lead: kind === "belief" ? `${item.holder ?? ""} → ${item.subject ?? ""}` : kind === "promise" ? `${item.promisor ?? ""} → ${item.promisee ?? ""}`
+      : [item.subject, item.socialRelation ? item.socialRelation.label : predicateLabel(item.predicate)].filter(Boolean).join(" · "),
+    textHtml: shownText(String((kind === "promise" ? item.content : item.value) || "내용 없음"), `${kind}:${item.id}`),
+  });
+  /** Resolves true once the archive reached the browser; a failure shows on the page. */
+  const backUp = async (chatId?: string): Promise<boolean> => {
+    try {
+      if (chatId === "") throw new Error("백업할 채팅을 선택해 주세요.");
+      await dataActions.exportBackup(chatId);
+      return true;
+    } catch (error) {
+      dataView.backupExportError = errorMessage(error); dataView.backupExportErrorReport = formatServerError(error); render();
+      return false;
+    }
+  };
   const activeDisplay = (): TranslationDisplay => activeCanonicalLanguage() === "ko" ? "en" : state.settings.translationDisplay;
   const datasetsLoaded = (tab: Tab): boolean => dashboardDatasetsForTab(tab).every((dataset) => data.loadedDatasets?.includes(dataset));
   const renderAlbums = () => {
@@ -4980,14 +4482,13 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     : foreignScreenData() ? loading()
     : activeTab === "albums" ? renderAlbums()
     : activeTab === "overview" ? overview(state, data, view, datasetsLoaded("overview"), sentView, dailyMemoryView)
-    : activeTab === "initial" ? initialCalibrationPage(data, peopleView, view, activeDisplay(), peopleManagement.mergePreview, socialEditor, peopleManagement.deletePreview, setupView.confirming, timelineView.accessEditing, state.lineageProbe, worldEditor && !worldEditorOnNow ? worldEditor : undefined)
+    : activeTab === "initial" ? initialCalibrationPage(data, peopleView, view, activeDisplay(), peopleManagement.mergePreview, socialEditor, setupView.confirming, timelineView.accessEditing, state.lineageProbe, worldEditor && !worldEditorOnNow ? worldEditor : undefined)
     : activeTab === "story" ? storySpinePage(data, view, storyView, koreanTranslationEnabled(state.settings.autoTranslate, state.settings.translationDisplay, activeCanonicalLanguage()), activeCanonicalLanguage(), state.current ? state.settings.storyOverviewBackups[state.current.chatId] : undefined, datasetsLoaded("story"))
     : activeTab === "timeline" ? organizationView.open ? memoryOrganization(organizationView, data.memories, view, activeDisplay(), state.settings.translationDisplay) : timeline(data, selectedMemory, view, timelineView, koreanTranslationEnabled(state.settings.autoTranslate, state.settings.translationDisplay, activeCanonicalLanguage()), activeCanonicalLanguage(), memoryTranslationErrors.get(selectedMemory))
       : activeTab === "relationships" ? relationshipsV2(state, data, selectedRelationship, view, activeDisplay(), peopleManagement.mergePreview, intimacyEditor, relationshipSection, relationshipEditing, relationshipTier, relationshipMobileDetail, relationshipQuery, socialEditor, worldEditor, relationshipEditingDirection, pairView.diaryFilter, pairView.diarySort, pairView.anniversaryEditorEntryId, { mode: pairView.emotionMode, ...pairView.flowViews.get(selectedRelationship) }, timelineView.accessEditing)
         : activeTab === "world" ? worldEditor && worldEditorOnNow ? `<div class="now-edit">${worldEditorPanel(data, worldEditor, "현재")}</div>`
             : renderNowPage(data, data.personaEntity, nowFilter, nowSort, promiseStatusInFlight, view, activeDisplay(), { ...nowView, accessEditing: timelineView.accessEditing })
           : activeTab === "reviews" ? (scopedProcessingReview()?`<div class="ph-review-owner"><span class="ph-chat">${escapeHtml(scopedProcessingReview()!.title)}</span>${btn('처리로 돌아가기',{kind:'quiet',action:'processing-review-close'})}</div>${attentionPage(scopedProcessingReview()!.data,new Map(),activeDisplay(),attentionView)}`:attentionPage(data, view, activeDisplay(), attentionView))
-            : activeTab === "conflicts" ? conflicts(data)
               : activeTab === "operations" ? operations(state, data, processing.view)
                 : activeTab === "data" ? dataManagement(state, data, dataView, translations)
                   : settingsV2(state, data, settingsSection, voyageSaveState, voyageSaveBusy, cacheStats, settingsSectionOpen, googleSettingsScope === googleSettingsContext() ? googleSettingsRecords.length : 0);
@@ -5014,7 +4515,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
         const id = row.dataset.translateMemory!;
         const memory = byId.get(id);
         if (!memory || !ids.has(id)) continue;
-        patch(row.querySelector(".row__slug b"), memorySlugHtml(memory, numbers, translations, display));
+        patch(row.querySelector(".row__slug b"), memoryPlaceHtml(memory, translations, display) ?? "");
         patch(row.querySelector(".row__title"), memoryDisplayTitle(memory, translations, display));
         patch(row.querySelector(".row__sub"), displayText(String(memory.content ?? ""), translations.get(`${id}:content`), display));
       }
@@ -5022,9 +4523,8 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
         const reader = root.querySelector(".timeline article.reader");
         if (reader) {
           const { topLevel } = timelineMemoryView(data.memories, timelineView);
-          const names = data.entities.flatMap(entity => [entity.name, entity.displayName, ...(entity.aliases ?? [])]).filter(Boolean);
           template.innerHTML = timelineReader(data, byId.get(selectedMemory), topLevel, translations, timelineView,
-            display === "ko", activeCanonicalLanguage(), numbers, names, memoryTranslationErrors.get(selectedMemory));
+            display === "ko", activeCanonicalLanguage(), numbers, memoryTranslationErrors.get(selectedMemory));
           decorateFoldSummaries(template.content);
           if (template.content.firstElementChild) patchTranslationChildren(reader, template.content.firstElementChild);
         }
@@ -5119,6 +4619,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       : organizationView.open
         ? [
             ...next.memories.map(memory => ({ serverInstanceId: next.health!.instanceId, chatId: state.current!.chatId, sourceLanguage, kind: "memory-title", itemId: `${memory.id}:title`, text: String(memory.title ?? "") })),
+            ...(organizationView.tab === "compress" ? next.memories.flatMap(memoryLocationTranslationRecords).map(record => ({ ...record, serverInstanceId: next.health!.instanceId, chatId: state.current!.chatId, sourceLanguage })) : []),
             ...(organizationView.tab === "organize" && organizationView.detail
               ? (organizationView.detail.memories?.length
                   ? organizationView.detail.memories
@@ -5338,6 +4839,25 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     }, 2_400);
   };
 
+  const showSettingsSection = (next: SettingsSection) => {
+    maskSecretInputs(root);
+    settingsSection = next;
+    settingsSectionOpen = true;
+    void readVisibleCacheStats();
+    void loadGoogleSettingsRecords();
+    root.querySelectorAll<HTMLElement>("[data-settings-pane]").forEach((pane) => { pane.hidden = pane.dataset.settingsPane !== next; });
+    root.querySelectorAll<HTMLElement>(".settings-nav__row").forEach((row) => { if (row.dataset.section === next) row.setAttribute("aria-current", "true"); else row.removeAttribute("aria-current"); });
+    root.querySelector(".settingspage")?.classList.add("is-open");
+    if (next === "translation") updateNoteStatus(root);
+    documentScroller(root)?.scrollTo({ top: 0 });
+  };
+  const openSettingsSheet = (dialog: HTMLDialogElement) => openPageSheet(dialog, () => { syncSourcePdfSettings(root); markSettingsEdited(); });
+  const closeSettingsSheet = (dialog: HTMLDialogElement, apply: boolean) => {
+    if (apply && ![...dialog.querySelectorAll<HTMLInputElement>("input")].every(input => input.reportValidity())) return;
+    maskSecretInputs(dialog);
+    dialog.close(apply ? "confirm" : "cancel");
+  };
+
   const updateRegexRuleSummary = () => {
     const rules = Array.from(root.querySelectorAll<HTMLElement>("[data-regex-rule]"));
     const summary = root.querySelector<HTMLElement>(".settings-regex-summary");
@@ -5367,7 +4887,8 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       if (text) details.toggleAttribute("data-fits", text.scrollHeight <= text.clientHeight + 1);
     });
   };
-  const onDashboardResize = () => measurePhoneClamps();
+  const onDashboardResize = () => { holdHomeScreen(window); measurePhoneClamps(); };
+  holdHomeScreen(window);
   // A clamp opened while it overflowed may fit by the time it is closed again (the window may have grown).
   root.addEventListener("toggle", (event) => {
     if(event.target instanceof HTMLDetailsElement && event.target.open && event.target.dataset.capsuleId && data.timelinePage){
@@ -5383,13 +4904,6 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       }
     }
 
-    if (event.target instanceof HTMLDetailsElement && event.target.open && state.current && event.target.querySelector('[data-action="translate-canonical"]')) {
-      const details = event.target;
-      void loadCanonicalMenuPreview(details, state.current.chatId, client).catch(error => {
-        const hint = details.querySelector<HTMLElement>('[data-action="translate-canonical"] .menu__hint');
-        if (hint?.isConnected) hint.textContent = errorMessage(error);
-      });
-    }
     // Product-owned disclosure key grammar, shared with the render's open-state preservation.
     if (event.target instanceof HTMLDetailsElement && event.target.isConnected && event.target.open && event.target.dataset.preserveOpen?.startsWith('memory-evidence:')) {
       const id = event.target.dataset.preserveOpen.slice('memory-evidence:'.length);
@@ -5403,7 +4917,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
   // The scene sheet is rendered with the story page; each render shows it modally again and wires its exits.
   let sheetShown = { scene: "", top: 0 };
   const presentSceneSheet = () => {
-    const sheet = root.querySelector<HTMLDialogElement>("dialog.scene-sheet");
+    const sheet = root.querySelector<HTMLDialogElement>("dialog.storysheet");
     if (!sheet || sheet.open) return;
     const again = sheet.dataset.scene === sheetShown.scene;
     sheet.addEventListener("close", () => {
@@ -5416,13 +4930,12 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     });
     sheet.addEventListener("click", (event) => { if (event.target === sheet) sheet.close(); });
     // A downward swipe that starts with the text scrolled to its top closes the sheet, as on iOS.
-    const body = sheet.querySelector<HTMLElement>(".scene-sheet__body");
+    const body = sheet.querySelector<HTMLElement>(".dialog__body");
     let startY = Number.NaN;
     sheet.addEventListener("touchstart", (event) => { startY = (body?.scrollTop ?? 0) <= 0 ? event.touches[0]?.clientY ?? Number.NaN : Number.NaN; }, { passive: true });
     sheet.addEventListener("touchend", (event) => { if ((event.changedTouches[0]?.clientY ?? 0) - startY > 90) sheet.close(); }, { passive: true });
     body?.addEventListener("scroll", () => { sheetShown.top = body.scrollTop; }, { passive: true });
-    // The same scene shown again after a render (a translation arrived) keeps its reading place and does not re-enter.
-    if (again) sheet.classList.add("is-shown");
+    // The same scene shown again after a render (a translation arrived) keeps its reading place .
     sheet.showModal();
     if (again && body) body.scrollTop = sheetShown.top;
     else sheetShown = { scene: sheet.dataset.scene ?? "", top: 0 };
@@ -5430,6 +4943,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
   let gapDialog: HTMLDialogElement | undefined;
   let upgradeDialog: HTMLDialogElement | undefined;
   let upgradeBusy = false;
+  let editorReturn: { place: string; page: number; reader: number } | undefined;
   const render = (preservePageScroll = true, completeSourceNavigation = false, translationOnly = false) => {
     const timingStartedAt = typeof __RCM_DISTRIBUTION__ === "undefined" || !__RCM_DISTRIBUTION__ ? performance.now() : 0;
     try {
@@ -5458,7 +4972,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     const previousRows = root.querySelector<HTMLElement>("#memory-rows");
     const timelineAnchor = (() => {
       if (!previousRows) return undefined;
-      const rows = Array.from(previousRows.querySelectorAll<HTMLElement>(":scope > .row[data-id]"));
+      const rows = Array.from(previousRows.querySelectorAll<HTMLElement>(":scope > .cells > .row[data-id]"));
       const anchor = rows.findLast((row) => row.offsetTop <= previousRows.scrollTop) ?? rows[0];
       return anchor?.dataset.id ? { id: anchor.dataset.id, offset: previousRows.scrollTop - anchor.offsetTop } : undefined;
     })();
@@ -5476,6 +4990,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     const pageScroller = documentScroller(root);
     const pageScroll = { left: pageScroller?.scrollLeft ?? 0, top: pageScroller?.scrollTop ?? 0 };
     const rowsScroll = previousRows?.scrollTop ?? 0;
+    const previousReaderScroll = root.querySelector<HTMLElement>(".split > .readercol")?.scrollTop ?? 0;
     const retryFailure = retryFeedback?.kind === "success" ? state.statusSummary?.embeddingError
       ? { last_error: state.statusSummary.embeddingError }
       : data.jobs.find(job => job.status === "failed" && parseJson<Record<string, unknown>>(job.payload_json, {}).pipelineManualRetry === true) : undefined;
@@ -5484,6 +4999,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     const retrySuggestion = retryOffer?.chatId === state.current?.chatId && state.current && isChatMemoryEnabled(state.settings, state.current.chatId, state.current.characterId)
       ? notice(`새 설정을 저장했어요. 실패한 작업 ${retryOffer!.count}건을 다시 시도할 수 있어요.`, { action: btn("새 설정으로 다시 시도", { kind: "primary", action: "retry-failed", disabled: retryBusy }) }) : "";
     if (!translationOnly) contentTemplates.clear();
+    const editingBefore = Boolean(root.querySelector(".page .reader.is-editing"));
     const contentTemplate = contentTemplates.get(activeDisplay());
     let tabHtml: string;
     if (translationOnly && contentTemplate?.data === data && contentTemplate.tab === activeTab && contentTemplate.template.reusable) {
@@ -5509,7 +5025,8 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       && !(completeSourceNavigation && activeElement.closest('#organization-search-form input, #organization-jump-form input'))
       && isDashboardEditingControl(activeElement) && (!organizationView.open
         || activeElement.closest('#organization-addition-form textarea, #organization-search-form input, #organization-jump-form input')));
-    const protectDirtyForm = formDirty && EDITABLE_DASHBOARD_TABS.includes(activeTab) && page.dataset.tab === activeTab;
+    const sheetOpen = page.dataset.tab === activeTab && Boolean(page.querySelector("[data-settings-sheet][open]"));
+    const protectDirtyForm = sheetOpen || formDirty && EDITABLE_DASHBOARD_TABS.includes(activeTab) && page.dataset.tab === activeTab;
     const pageContent = content;
     const pageUnchanged = page.dataset.tab === activeTab && renderedPageTab === activeTab && renderedPageContent === pageContent;
     let replacedPage = false;
@@ -5556,8 +5073,19 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       const position = preservedScroll.get(element.dataset.preserveScroll!);
       if (position) element.scrollTo(position);
     });
+    // An edit screen opens at its top, and closing it returns to where the reader was.
+    const editingNow = Boolean(page.querySelector(".reader.is-editing"));
+    if (replacedPage && editingNow !== editingBefore) {
+      const place = [activeTab, peopleView.selectedId, selectedRelationship, selectedMemory].join("|");
+      const reader = root.querySelector<HTMLElement>(".split > .readercol");
+      if (editingNow) {
+        editorReturn = { place, page: pageScroll.top, reader: previousReaderScroll };
+        reader?.scrollTo({ top: 0 }); pageScroller?.scrollTo({ top: 0 });
+      } else if (editorReturn?.place === place) { reader?.scrollTo({ top: editorReturn.reader }); pageScroller?.scrollTo({ top: editorReturn.page }); }
+      if (!editingNow) editorReturn = undefined;
+    }
     if (nextRows) {
-      const anchor = timelineAnchor && Array.from(nextRows.querySelectorAll<HTMLElement>(":scope > .row[data-id]"))
+      const anchor = timelineAnchor && Array.from(nextRows.querySelectorAll<HTMLElement>(":scope > .cells > .row[data-id]"))
         .find((row) => row.dataset.id === timelineAnchor.id);
       nextRows.scrollTop = anchor ? anchor.offsetTop + timelineAnchor.offset : rowsScroll;
     }
@@ -5568,7 +5096,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     }
     layoutRelationshipFlow(root);
     if (!data.timelinePage && activeTab === "timeline") timelineActions.applySearch(data.memories.length);
-    if (activeTab === "story") applyStorySearch();
+    if (activeTab === "story") { applyStorySearch(); showChosenAct(); }
     if (activeTab === "story") presentSceneSheet();
     if (activeTab === "initial") peopleActions.applySearch();
     if (activeTab === "relationships" && relationshipSection !== "acquaintances") applyRelationshipSearch();
@@ -5592,13 +5120,13 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       if (item.left < box.left) control.scrollLeft += item.left - box.left;
       else if (item.right > box.right) control.scrollLeft += item.right - box.right;
     });
-    snow.update(activeTab === "overview");
-    if (activeTab === "settings" && replacedPage) homePhoto.sync();
+    snow.update(activeTab === "overview" && !sentView.open);
+    if (activeTab === "settings" && replacedPage) { homePhoto.sync(); syncSettingsPage(root); }
     measurePhoneClamps();
     observeVisibleMemories();
     observeTimelinePage();
     if (replacedPage) void readVisibleCacheStats();
-    if (replacedPage && settingsSection === "model") updateNoteStatus(root);
+    if (replacedPage && settingsSection === "translation") updateNoteStatus(root);
     void loadGoogleSettingsRecords();
     queueMicrotask(() => { if (dashboardOpen) void queueStructuredTranslations(); });
     } finally {
@@ -5648,7 +5176,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       const manifest=homeInjectionManifest(state,data.health?.instanceId);
       const searches=state.current && state.lastTurnSearches?.chatId === state.current.chatId ? state.lastTurnSearches.calls : [];
       const now=new Date(), date=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
-      const parameters:Record<string,string>={selectedPerson:peopleView.selectedId,selectedPair:selectedRelationship,calendar:String(nowView.mode==='calendar'),year:String(nowView.calendar?.year ?? ''),month:String(nowView.calendar?.month ?? ''),selectedDate:nowView.calendar?.selectedDate ?? '',selectedGroupId:storyView.selectedGroupId,selectedPart:storyView.selectedPart ?? '',date,tz:Intl.DateTimeFormat().resolvedOptions().timeZone,offset:String(dailyMemoryView.key === dailyMemoryKey(state.current?.chatId ?? '',now) ? dailyMemoryView.offset : 0),
+      const parameters:Record<string,string>={selectedPerson:peopleView.selectedId,selectedPair:selectedRelationship,calendar:String(nowView.mode==='calendar'),year:String(nowView.calendar?.year ?? ''),month:String(nowView.calendar?.month ?? ''),selectedDate:nowView.calendar?.selectedDate ?? '',selectedGroupId:storyView.selectedGroupId,selectedPart:storyView.selectedPart ?? '',detailPart:storyView.detailSheet?.startsWith('part|') ? storyView.detailSheet.slice(5) : '',date,tz:Intl.DateTimeFormat().resolvedOptions().timeZone,offset:String(dailyMemoryView.key === dailyMemoryKey(state.current?.chatId ?? '',now) ? dailyMemoryView.offset : 0),
         sentOpen:String(sentView.open),translationMemoryIds:(manifest?.memoryIds ?? []).join(','),nowMode:nowView.mode,selectedRecord:nowView.selected,
         persona:state.current?.identityHints?.userPersonaName ?? '',memoryIds:[...new Set([...(manifest?.memoryIds ?? []),...searches.flatMap(call=>call.memoryIds)])].join(','),
         stateIds:[...(manifest?.assertionIds ?? []).map(id=>`assertion:${id}`),...(manifest?.beliefIds ?? []).map(id=>`belief:${id}`),...(manifest?.promiseIds ?? []).map(id=>`promise:${id}`),...(manifest?.stateEvidenceIds ?? [])].join(','),
@@ -5716,9 +5244,9 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
         newDataAvailable = false;
       }
       if (timelineView.retryDeletion && !timelineView.retryDeletion.ids.some(id=>data.memories.some(memory=>memory.id===id && memory.userOnlyRetry===true))) timelineView.retryDeletion=undefined;
-      if (timelineView.canonicalSelection) {
+      if (timelineView.mergeSelection) {
         const activeIds = new Set(data.memories.filter((memory) => memory.active !== false).map((memory) => String(memory.id)));
-        for (const id of [...timelineView.canonicalSelection]) if (!activeIds.has(id)) timelineView.canonicalSelection.delete(id);
+        for (const id of [...timelineView.mergeSelection]) if (!activeIds.has(id)) timelineView.mergeSelection.delete(id);
       }
       if (!pendingData) {
         const validationTarget = options.navigation?.snapshotAfterRefresh() ?? currentViewSnapshot();
@@ -5743,6 +5271,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
         if (!availableStoryGroups.some((item) => item.key === storyView.selectedGroupId)) {
           const selectedStory = availableStoryGroups.at(-1);
           storyView.selectedGroupId = selectedStory?.key ?? "";
+          storyView.actOpen = false;
           storyView.expandedMemoryId = "";
           storyView.detailSheet = "";
         }
@@ -5819,7 +5348,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       if (nextTab === "relationships" && next.selectedRelationship !== undefined) relationshipSection = "state";
       organizationView.open = false;
       timelineView.retryDeletion=undefined;
-      timelineView.canonicalSelection=undefined;
+      timelineView.mergeSelection=undefined;
       timelineView.creating = false;
       timelineView.editing = false;
       storyView.editingOverview = false;
@@ -5918,10 +5447,10 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
   root.addEventListener("pointerdown", (event) => {
     if (
       activeTab === "timeline"
-      && !timelineView.canonicalSelection
+      && !timelineView.mergeSelection
       && !timelineView.retryDeletion
       && !timelineView.mergingScenes
-      && Boolean(data.health?.capabilities?.canonicalTranslation || data.health?.capabilities?.sceneMerge)
+      && Boolean(data.health?.capabilities?.sceneMerge)
       && (event.pointerType !== "mouse" || event.button === 0)
     ) {
       const row = (event.target as HTMLElement | null)?.closest<HTMLElement>('#memory-rows [data-action="select-memory"]');
@@ -5938,10 +5467,10 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
           timer: window.setTimeout(() => {
             if (!timelineLongPress || timelineLongPress.pointerId !== pointerId) return;
             timelineLongPress = undefined;
-            if (activeTab !== "timeline" || timelineView.canonicalSelection || timelineView.retryDeletion || timelineView.mergingScenes) return;
+            if (activeTab !== "timeline" || timelineView.mergeSelection || timelineView.retryDeletion || timelineView.mergingScenes) return;
             const memory = data.memories.find((item) => String(item.id) === memoryId);
             if (!memory || memory.active === false) return;
-            timelineView.canonicalSelection = new Set([memoryId]);
+            timelineView.mergeSelection = new Set([memoryId]);
             timelineView.retryDeletion = undefined;
             timelineView.mobileDetail = false;
             longPressTriggered = { pointerId, memoryId };
@@ -6026,9 +5555,9 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       : organizationView.data.regenerations.find((run) => `regeneration:${run.id}` === candidateId);
     if (!candidateId || item?.status !== "ready" || !state.current) return true;
     const confirmed = await confirmDashboard(
-      "적용하지 않은 후보를 버릴까요? 이 후보는 다시 열 수 없어요.",
+      "이 후보는 다시 열 수 없어요.",
       false,
-      { title: "후보 버리기", confirm: "후보 버리기", cancel: "계속 확인" },
+      { title: "적용하지 않은 후보를 버릴까요?", confirm: "버리기", cancel: "계속 확인" },
     );
     if (!confirmed) return false;
     try {
@@ -6048,20 +5577,23 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     }
   };
 
-  const revealCalendarEditor = () => {
-    if (window.matchMedia("(max-width: 899px)").matches) root.querySelector(".cal-agenda:has(.cal-form)")?.scrollIntoView();
+  const copyDiagnostic = async (text: string, manualField: () => HTMLTextAreaElement | undefined, success = "진단 정보를 복사했어요.") => {
+    const copied = await copyText(text, manualField);
+    showActionSaveState({ kind: copied ? "success" : "error", message: copied ? success : MANUAL_COPY_MESSAGE });
   };
 
   const onDashboardClick = async (event: MouseEvent) => {
     const clickedElement = event.target as HTMLElement;
     const target = clickedElement.closest<HTMLElement>("[data-action]");
     if (!target) return;
+    // Safari leaves focus in the field when a button is tapped, and a focused field holds back the redraw that closes its form.
+    if (target.matches("button") && document.activeElement instanceof HTMLElement && isDashboardEditingControl(document.activeElement)) target.focus({ preventScroll: true });
     const action = target.dataset.action;
     if(action==='processing-review'){
       event.preventDefault();
       const chatId=target.dataset.chatId;if(!chatId)return;
       const unit=processing.view.history?.items.find(u=>u.chatId===chatId);
-      try{await loadProcessingReview(chatId,unit?.chatTitle??'이 채팅');attention.applyTabFilter(target.dataset.attentionFilter);activeTab='reviews';render();}
+      try{await loadProcessingReview(chatId,unit?.chatTitle??'이 채팅');attention.open(target.dataset.attentionGroup);activeTab='reviews';render();}
       catch(error){showActionSaveState({kind:'error',message:errorMessage(error),errorReport:formatServerError(error)});}
       return;
     }
@@ -6087,9 +5619,10 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       upgradeBusy = true;
       target.setAttribute('aria-busy', 'true');
       try {
+        const status = await client.getUpgrade(chatId);
+        if (state.current?.chatId !== chatId) return;
         if (action === 'upgrade-sheet') {
-          const status = await client.getUpgrade(chatId);
-          if (!dashboardOpen || state.current?.chatId !== chatId) return;
+          if (!dashboardOpen) return;
           status.workEnabled = status.workEnabled !== false && isChatMemoryEnabled(state.settings,chatId,state.current.characterId);
           upgradeDialog?.close();
           upgradeDialog = openUpgradeSheet(status, { start: async backup => {
@@ -6098,8 +5631,6 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
           } });
           upgradeDialog.dataset.chatId = chatId;
         } else {
-          const status = await client.getUpgrade(chatId);
-          if (state.current?.chatId !== chatId) return;
           const runId = status.lock?.runId ?? status.lastRun?.runId;
           if (action === 'upgrade-dismiss') await client.dismissUpgrade(chatId);
           else if (runId && action === 'upgrade-cancel' && (status.lock?.phase ?? status.lastRun?.phase) === 1) await client.cancelUpgrade(chatId, runId);
@@ -6116,14 +5647,25 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       } finally { upgradeBusy = false; state.requestActivityRefresh?.(); target.removeAttribute('aria-busy'); }
       return;
     }
-    if (data.health?.capabilities?.memoryAlbum && ["album-menu", "open-album", "new-album", "update-album", "export-album-html", "copy-album-board", "duplicate-album", "delete-album"].includes(action ?? "")) {
-      if (action === "new-album") { activeTab = "albums"; await albumWizard.open(target.dataset.chatId, Number(target.dataset.startStep ?? 1)); }
-      else if (action === "open-album" && target.dataset.albumId) { activeTab = "albums"; albumWizard.clear(); await albumView.openAlbumView(target.dataset.albumId); }
-      else if (action === "update-album" && target.dataset.albumId) { activeTab = "albums"; albumWizard.clear(); await albumView.openAlbumUpdate(target.dataset.albumId); }
-      else if (action === "export-album-html" && target.dataset.albumId) { activeTab = "albums"; albumWizard.clear(); await albumView.openAlbumExport(target.dataset.albumId); }
-      else if (action === "copy-album-board" && target.dataset.albumId) { activeTab = "albums"; albumWizard.clear(); await albumView.openAlbumBoard(target.dataset.albumId); }
-      else await albumShelf.handle(target);
-      return;
+    if (data.health?.capabilities?.memoryAlbum) {
+      if (action === "new-album") {
+        activeTab = "albums";
+        await albumWizard.open(target.dataset.chatId, Number(target.dataset.startStep ?? 1));
+        return;
+      }
+      const openAlbum = albumOpenActions.get(action ?? "");
+      if (openAlbum) {
+        if (!target.dataset.albumId) return;
+        activeTab = "albums";
+        albumWizard.clear();
+        await openAlbum(target.dataset.albumId);
+        return;
+      }
+      if (action === "album-menu") return;
+      if (action === "duplicate-album" || action === "delete-album") {
+        await albumShelf.handle(target);
+        return;
+      }
     }
     if (action === "open-setup-sources" || action === "initial-retry") {
       await setupActions.open(action, target);
@@ -6139,7 +5681,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     if (action === 'gap-sheet' && data.gapRecovery) {
       gapDialog?.remove();
       gapDialog = document.createElement('dialog');
-      gapDialog.className = 'dialog film gap-sheet';
+      gapDialog.className = 'dialog film';
       gapDialog.dataset.chatId = data.chatId;
       gapDialog.setAttribute('aria-labelledby', 'gap-title');
       gapDialog.innerHTML = recoverySheet(data.gapRecovery, data.memories);
@@ -6212,30 +5754,25 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     if (action === "copy-processing-diagnostics") {
       const field = target.closest(".fold")?.querySelector<HTMLTextAreaElement>("textarea[data-processing-diagnostic]");
       if (!field) return;
-      const copied = await copyText(field.value, () => { field.hidden = false; return field; });
-      showActionSaveState({ kind: copied ? "success" : "error", message: copied ? "진단 정보를 복사했어요." : MANUAL_COPY_MESSAGE });
+      await copyDiagnostic(field.value, () => { field.hidden = false; return field; });
+      return;
+    }
+    if (action === "copy-attention-technical") {
+      const technical = attentionTechnical(scopedProcessingReview()?.data ?? data, target.dataset.id ?? "");
+      if (!technical) return;
+      await copyDiagnostic(technical, () => undefined, "기술 정보를 복사했어요.");
       return;
     }
     if (action === "copy-plugin-diagnostics") {
       const summary = pluginDiagnosticSummary(state, data);
-      const copied = await copyText(summary, () => {
-        const section = target.closest("section"); if (!section) return;
-        let field = section.querySelector<HTMLTextAreaElement>("textarea[data-copy-manual]");
-        if (!field) {
-          field = document.createElement("textarea"); field.readOnly = true; field.dataset.copyManual = "";
-          field.setAttribute("aria-label", "진단 정보"); field.style.cssText = "width:100%;min-height:160px;font:inherit";
-          section.append(field);
-        }
-        field.value = summary; return field;
-      });
-      showActionSaveState({ kind: copied ? "success" : "error", message: copied ? "진단 정보를 복사했어요." : MANUAL_COPY_MESSAGE });
+      await copyDiagnostic(summary, () => diagnosticCopyField(target, summary));
       return;
     }
-    if (["data-search", "data-filter", "select-probe-source", "ack-delete"].includes(action ?? "")) return;
+    if (["data-search", "data-filter", "select-probe-source"].includes(action ?? "")) return;
     // The pair sheet shows one editor at a time; opening another asks before dropping typed changes, then closes the rest.
     if (["edit-relationship", "new-intimacy", "edit-intimacy", "new-anniversary", "new-first-met", "designate-anniversary", "edit-address", "new-social", "edit-social", "new-world", "edit-world", "end-world", "delete-world"].includes(action ?? "")
       && activeTab === "relationships") {
-      if (editorHasChanges() && !await confirmDashboard("저장하지 않은 변경을 버릴까요?")) return;
+      if (editorHasChanges() && !await confirmDiscard()) return;
       formDirty = false;
       if (!["new-anniversary", "new-first-met", "designate-anniversary"].includes(action ?? "")) pairView.anniversaryEditorEntryId = "";
     }
@@ -6325,6 +5862,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       const nextTab = target.dataset.tab as Tab;
       processingReview=undefined;
       if (nextTab === "world") nowView.mobileDetail = false;
+      if (nextTab === "story") storyView.actOpen = false;
       sentView.open = false;
       const previousSettingsSection = settingsSection;
       const previousAttentionView = { ...attentionView };
@@ -6332,7 +5870,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
         settingsSection = target.dataset.settingsSection as SettingsSection;
         settingsSectionOpen = true;
       } else if (nextTab === "settings") settingsSectionOpen = false;
-      if (nextTab === "reviews") attention.applyTabFilter(target.dataset.attentionFilter);
+      if (nextTab === "reviews") attention.open(target.dataset.attentionGroup);
       if (await navigate({
         tab: nextTab, scrollTop: 0, selectedMemory: "", timelineMobileDetail: false,
         selectedRelationship: "", relationshipPerson: "", relationshipMobileDetail: false,
@@ -6366,6 +5904,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       shell.innerHTML = regexRuleEditor({ name: "", enabled: true, pattern: "", flags: "gis" });
       const row = shell.firstElementChild as HTMLElement | null;
       if (!row) return;
+      row.dataset.new = "";
       list.append(row);
       const empty = list.querySelector<HTMLElement>("[data-regex-empty]");
       if (empty) empty.hidden = true;
@@ -6385,50 +5924,30 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     }
     if (action === "embedding-settings") {
       activeTab = "settings";
-      settingsSection = "model";
+      settingsSection = "embedding";
       settingsSectionOpen = true;
       focusSettings = "embedding";
       render(false);
       return;
     }
-    if (action === "clear-scoped-setting" || action === "reset-scoped-settings") {
+    if (action === "reset-scoped-settings") {
       const form = root.querySelector<HTMLFormElement>("#settings-form");
       form?.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-scoped-setting]").forEach(control => {
-        if (control.disabled || action === "clear-scoped-setting" && control.name !== target.dataset.name) return;
-        control.value = control.tagName === "SELECT" ? "inherit" : "";
+        if (!control.disabled) control.value = control.tagName === "SELECT" ? "inherit" : "";
       });
-      if (action === "reset-scoped-settings") {
-        const clearPending = form?.querySelector<HTMLInputElement>('[name="clearPendingMemoryLanguage"]');
-        if (clearPending) clearPending.value = "true";
-      }
-      syncMemoryBudgetControls(root); syncScopedSettingsControls(root); markSettingsEdited();
+      const clearPending = form?.querySelector<HTMLInputElement>('[name="clearPendingMemoryLanguage"]');
+      if (clearPending) clearPending.value = "true";
+      syncMemoryBudgetControls(root); markSettingsEdited();
       return;
     }
+    if (action === "pick-scoped-setting") { await chooseScopedSetting(root, target.dataset.name ?? ""); return; }
+    if (action === "settings-sheet-open") { openSettingsSheet(root.querySelector<HTMLDialogElement>(`#${target.dataset.sheet}`)!); return; }
+    if (action === "settings-sheet-close" || action === "settings-sheet-apply") { closeSettingsSheet(target.closest("dialog")!, action === "settings-sheet-apply"); return; }
     if (action === "settings-section") {
       const next = target.dataset.section as SettingsSection;
       if (!(SETTINGS_SECTIONS as readonly string[]).includes(next)) return;
-      maskSecretInputs(root);
-      settingsSection = next;
-      const count = root.querySelector<HTMLElement>("[data-scope-count]"); if (count) count.hidden = next !== "memory";
-      settingsSectionOpen = true;
-      void readVisibleCacheStats();
-      void loadGoogleSettingsRecords();
-      root.querySelectorAll<HTMLElement>("[data-settings-pane]").forEach((pane) => { pane.hidden = pane.dataset.settingsPane !== next; });
-      root.querySelectorAll<HTMLElement>('.settingspage .tab[data-action="settings-section"]').forEach((button) => button.setAttribute("aria-selected", String(button.dataset.section === next)));
-      root.querySelectorAll<HTMLElement>(".settings-nav__row").forEach((row) => { if (row.dataset.section === next) row.setAttribute("aria-current", "true"); else row.removeAttribute("aria-current"); });
-      root.querySelector(".settingspage")?.classList.add("is-open");
-      root.querySelectorAll<HTMLElement>("[data-settings-model-extra]").forEach(element => { element.hidden = next !== "model"; });
-      if (next === "model") updateNoteStatus(root);
+      showSettingsSection(next);
       if (next === "server" && target.closest(".notice")) root.querySelector<HTMLInputElement>('[name="serverUrl"]')?.focus({ preventScroll: true });
-      documentScroller(root)?.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-      return;
-    }
-    if (action === "settings-model-jump") {
-      const key = target.dataset.target ?? "";
-      const dest = key === "mcp"
-        ? root.querySelector<HTMLElement>("[data-mcp-selector]")
-        : root.querySelector<HTMLElement>(`[data-model-anchor="${key}"]`);
-      dest?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
       return;
     }
     if (action === "settings-back") {
@@ -6443,14 +5962,21 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       for (const item of [...scope.extractionAudits,...scope.reconciliationReviews]) item.detailError = undefined;
       render(false); return;
     }
+    if (["select-attention", "attention-back", "attention-later"].includes(action ?? "") && editorHasChanges()) {
+      if (!await confirmDiscard()) return;
+      formDirty = false;
+    }
     if (attention.handleViewAction(action, target)) return;
     if (action === "load-data-inventory") {
       void dataActions.loadInventory(data, () => activeTab === "data");
       return;
     }
-    if (dataActions.handleViewAction(action, target, data)) return;
-    if (action === "confirm-deleted-chat-cleanup") {
-      if (!await dataActions.cleanup(data)) return;
+    if (action === "open-deleted-chat-cleanup") {
+      const chats = deletedHostChats(state, data, dataView);
+      if (dataView.inventoryStatus !== "ready" || dataView.cleanupRunning || !chats.length) return;
+      if (!await confirmDelete({ title: `채팅 ${chats.length}개의 RCM 기록을 삭제할까요?`, items: chats.map(chat => chatDialogItem(chat, state, dataView)),
+        note: "다른 Risu에서 쓰는 채팅이 없는지 확인해 주세요. RCM 백업이 없으면 되살릴 수 없어요." })) return;
+      if (!await dataActions.cleanup(data, chats.map(chat => chat.id))) return;
       ++refreshGeneration;
       pendingData = undefined;
       newDataAvailable = false;
@@ -6533,7 +6059,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     }
     if (action === "cancel-story-overview") {
       formDirty = editorHasChanges();
-      if (formDirty && !await confirmDashboard("저장하지 않은 줄거리 수정을 버릴까요?")) return;
+      if (formDirty && !await confirmDiscard()) return;
       storyView.editingOverview = false;
       storyView.overviewDraft = undefined;
       formDirty = false;
@@ -6541,53 +6067,35 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       render(false);
       return;
     }
-    if (action === "toggle-story-index") {
-      storyView.indexOpen = !storyView.indexOpen;
-      render(false);
-      return;
-    }
-    if (action === "select-story-season") {
-      // A season opens on its latest act, with the episode row back at its start.
-      storyView.selectedPart = target.dataset.season ?? "";
-      storyView.selectedGroupId = target.dataset.groupId ?? "";
-      storyView.expandedMemoryId = "";
-      storyView.detailSheet = "";
-      if(data.health?.capabilities?.dashboardViews)await refresh({forceApply:true});else render();
-      return;
-    }
     if (action === "toggle-story-overview") {
       storyView.overviewExpanded = !storyView.overviewExpanded;
       render();
       return;
     }
-    if (action === "scroll-story-reel") {
-      const dir = Number(target.dataset.dir ?? 1);
-      const railEl = target.closest(".actsec")?.querySelector<HTMLElement>(".reel");
-      if (railEl) {
-        const step = Math.max(280, Math.round(railEl.clientWidth * 0.78));
-        railEl.scrollBy({ left: dir * step, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-      }
-      return;
-    }
     if (action === "select-story-group") {
-      // An episode card or the act index puts that act on screen, in its own season, and brings it into view.
       target.closest<HTMLDetailsElement>("details[data-menu]")?.removeAttribute("open");
+      const phone = window.matchMedia("(max-width: 899px)").matches;
+      if (!storyView.actOpen) storyView.contentsScroll = documentScroller(root)?.scrollTop ?? 0;
+      storyView.actOpen = true;
       storyView.selectedGroupId = target.dataset.groupId ?? "";
       storyView.selectedPart = target.dataset.season ?? "";
       storyView.expandedMemoryId = "";
       storyView.detailSheet = "";
-      if(data.health?.capabilities?.dashboardViews)await refresh({forceApply:true});else render();
-      // After render has restored the page position, glide to the act and stop below the sticky act bar.
-      window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
-        const shown = root.querySelector<HTMLElement>(".actview");
-        const scroller = documentScroller(root);
-        if (!shown || !scroller) return;
-        // Only bars that stay pinned while scrolling cover the act.
-        const barBottom = Math.max(0, ...Array.from(root.querySelectorAll<HTMLElement>(".topbar, .reelnav"))
-          .filter((bar) => /sticky|fixed/u.test(getComputedStyle(bar).position))
-          .map((bar) => bar.getBoundingClientRect().bottom));
-        scroller.scrollTo({ top: scroller.scrollTop + shown.getBoundingClientRect().top - barBottom - 12, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-      }));
+      // The act's title and synopsis are already here; its scenes and people follow from the server.
+      render();
+      const scroller = documentScroller(root), shown = root.querySelector<HTMLElement>(".storyact");
+      if (phone) scroller?.scrollTo({ top: 0 });
+      else if (scroller && shown) {
+        const top = shown.getBoundingClientRect().top - STORY_BAR;
+        if (top < 0) scroller.scrollTo({ top: scroller.scrollTop + top });
+      }
+      if (data.health?.capabilities?.dashboardViews) await refresh({ forceApply: true });
+      return;
+    }
+    if (action === "story-back") {
+      storyView.actOpen = false;
+      render();
+      documentScroller(root)?.scrollTo({ top: storyView.contentsScroll ?? 0 });
       return;
     }
     if (action === "toggle-story-memory" || action === "open-story-sheet") {
@@ -6601,6 +6109,8 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       render();
       const restorePosition = () => documentScroller(root)?.scrollTo(mainPosition);
       restorePosition();
+      // Only the part being read carries its beats and people.
+      if (storyView.detailSheet.startsWith("part|") && data.health?.capabilities?.dashboardViews) void refresh({ forceApply: true });
       window.requestAnimationFrame(() => {
         restorePosition();
         window.requestAnimationFrame(restorePosition);
@@ -6611,7 +6121,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       const chat = encodeURIComponent(state.current.chatId);
       if (action === "rebuild-story-spine") {
         const estimate=await client.request<{segment:number;arc:number;overview:number;total:number}>(`/v1/chats/${chat}/story-spine/rebuild/estimate`);
-        if (!await confirmDashboard(`줄거리를 처음부터 다시 만들까요? 기억과 원문은 바뀌지 않아요.\n보조 모델 약 ${estimate.total}회 (구간 ${estimate.segment} · 줄거리 묶음 ${estimate.arc} · 전체 개요 ${estimate.overview}). 긴 구간은 나뉘어 조금 더 늘 수 있어요.`)) return;
+        if (!await confirmDashboard(`처음부터 새로 써요. 기억과 원문은 그대로예요.\n보조 모델을 약 ${estimate.total}번 불러요.`, false, { title: "줄거리를 다시 만들까요?", confirm: "다시 만들기" })) return;
         await syncCurrentSourceLedger(client,state,decodeURIComponent(chat));
         await client.request(`/v1/chats/${chat}/story-spine/rebuild`, { method: "POST" });
         void drainWorker(state, client);
@@ -6624,7 +6134,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       await refresh({ forceApply: true });
       return;
     }
-    if (action === "close-scene-sheet") {
+    if (action === "close-story-sheet") {
       target.closest<HTMLDialogElement>("dialog")?.close();
       return;
     }
@@ -6676,6 +6186,10 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
         ? root.querySelector<HTMLFormElement>(`#${target.dataset.formId}`)
         : target.closest<HTMLFormElement>("form");
       if (!form) return;
+      if (form.id === "settings-form") {
+        const invalid = [...form.elements].find(control => control instanceof HTMLInputElement && control.willValidate && !control.validity.valid);
+        if (invalid) revealSettingsControl(invalid as HTMLElement, showSettingsSection, openSettingsSheet);
+      }
       try { if (form.id === "settings-form") validateSettingsNumbers(form); }
       catch (error) { showActionSaveState({ kind: "error", message: errorMessage(error) }); return; }
       if (!form.reportValidity()) return;
@@ -6695,11 +6209,24 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       } catch (error) { showActionSaveState({ kind: "error", message: errorMessage(error), errorReport: formatServerError(error) }); render(); }
       return;
     }
-    if (action === "export-complete-backup" || action === "export-chat-backup") { try { const chatId=action==="export-chat-backup"?(target.dataset.chatId||state.current?.chatId):undefined;if(action==="export-chat-backup"&&!chatId)throw new Error("백업할 채팅을 선택해 주세요.");await dataActions.exportBackup(chatId); } catch (error) { dataView.backupExportError = errorMessage(error); dataView.backupExportErrorReport = formatServerError(error); render(); } return; }
-    if (action === "confirm-data-operation" && dataView.confirmation) {
-      if (dataView.cleanupRunning) return;
+    if (action === "export-complete-backup" || action === "export-chat-backup") {
+      await backUp(action === "export-chat-backup" ? target.dataset.chatId || state.current?.chatId || "" : undefined);
+      return;
+    }
+    if (action === "open-data-operation") {
+      const operation = target.dataset.operation as DataOperation, chat = data.adminChats.find(item => item.id === target.dataset.chatId);
+      if (!chat || dataView.cleanupRunning) return;
+      if (operation === "delete") {
+        for (let backedUp = false; ;) {
+          const answer = await confirmChatDelete(chatDialogItem(chat, state, dataView), backedUp);
+          if (!answer) return;
+          if (answer === "confirm") break;
+          if (dataView.backupExportPhase || !await backUp(chat.id)) return;
+          backedUp = true;
+        }
+      } else if (!await confirmDelete({ title: "처음부터 다시 만들까요?", items: [chatDialogItem(chat, state, dataView)], confirm: "다시 만들기", danger: false, note: rebuildNote(chat) })) return;
       try {
-        const result = await dataActions.confirmOperation(() => data, chooseExtractionReviewOverride,
+        const result = await dataActions.runOperation(operation, chat.id, () => data, chooseExtractionReviewOverride,
           picker => { if (picker) setupView.picker = picker; activeTab = "initial"; },
           chatId => {
             ++refreshGeneration; // Ignore reads started before the deletion.
@@ -6771,7 +6298,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     if (action === "revert-lineage" && state.current) {
       const chatId = state.current.chatId;
       const serverUrl = state.settings.serverUrl;
-      if (!await confirmDashboard("상속 연결을 끊고, 이어받은 뒤 바뀌지 않은 기록만 지울까요? 이 채팅에서 만든 기록과 그 기록이 참조하는 자료는 남겨요. 구버전 상속처럼 구분할 수 없는 기록도 남겨요.")) return;
+      if (!await confirmDelete({ title: "상속 연결을 끊을까요?", confirm: "연결 끊기", note: "이어받은 뒤 바뀌지 않은 기록만 지워요. 이 채팅에서 만든 기록과 그 기록이 참조하는 자료, 구버전 상속처럼 구분할 수 없는 기록은 남아요." })) return;
       if (state.current?.chatId !== chatId || state.settings.serverUrl !== serverUrl) return;
       const result = await client.request<{ lineage: ChatLineageStatus }>(`/v1/chats/${encodeURIComponent(chatId)}/lineage/revert`, { method: "POST" }, 30_000);
       if (state.settings.serverUrl !== serverUrl || state.current?.chatId !== chatId) return;
@@ -6780,13 +6307,13 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       syncLineageActivity(state, chatId, result.lineage);
       await refresh(); return;
     }
-    if (['canonical-memory-select','retry-memory-select'].includes(action ?? '') && data.timelinePage && data.chatId) {
+    if (['timeline-memory-select','retry-memory-select'].includes(action ?? '') && data.timelinePage && data.chatId) {
       const all=await client.request<any>(`/v1/chats/${encodeURIComponent(data.chatId)}/memories?view=rows`);
       data.memories=all.items;data.timelinePage=undefined;
     }
-    if (action === 'canonical-memory-check') return;
-    if (action === 'canonical-memory-select') {
-      timelineView.canonicalSelection = timelineView.canonicalSelection ? undefined : new Set();
+    if (action === 'timeline-memory-check') return;
+    if (action === 'timeline-memory-select') {
+      timelineView.mergeSelection = timelineView.mergeSelection ? undefined : new Set();
       timelineView.retryDeletion = undefined;
       timelineView.mobileDetail = false;
       render(); return;
@@ -6795,7 +6322,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     if (action === "retry-memory-select") {
       if (timelineView.retryDeletion?.busy) return;
       const day=target.dataset.day ?? "";
-      timelineView.canonicalSelection = undefined;
+      timelineView.mergeSelection = undefined;
       beginRetryMemorySelection(timelineView,day,timelineRetryGroups(data.memories,timelineView).get(day) ?? []);
       timelineView.mobileDetail=false;
       render();
@@ -6807,17 +6334,17 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       return;
     }
     if (action === "select-memory") {
-      if (timelineView.canonicalSelection && window.matchMedia("(max-width: 899px)").matches) {
+      if (timelineView.mergeSelection && window.matchMedia("(max-width: 899px)").matches) {
         if (timelineView.mergingScenes || target.dataset.active === "false") return;
         const id = target.dataset.id ?? "";
         if (!id) return;
-        if (timelineView.canonicalSelection.has(id)) timelineView.canonicalSelection.delete(id);
-        else timelineView.canonicalSelection.add(id);
+        if (timelineView.mergeSelection.has(id)) timelineView.mergeSelection.delete(id);
+        else timelineView.mergeSelection.add(id);
         render();
         return;
       }
       formDirty = editorHasChanges();
-      if (formDirty && !await confirmDashboard("저장하지 않은 정본 변경을 버리고 다른 기억을 열까요?")) return;
+      if (formDirty && !await confirmDiscard()) return;
       formDirty = false;
       navigation.supersede();
       selectedMemory = target.dataset.id ?? "";
@@ -6845,7 +6372,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     }
     if (action === "cancel-manual-memory") {
       formDirty = editorHasChanges();
-      if (formDirty && !await confirmDashboard("저장하지 않은 기억을 버리고 목록으로 돌아갈까요?")) return;
+      if (formDirty && !await confirmDiscard()) return;
       formDirty = false;
       timelineActions.closeDetail();
       render(false);
@@ -6858,7 +6385,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     }
     if (action === "timeline-back") {
       formDirty = editorHasChanges();
-      if (formDirty && !await confirmDashboard("저장하지 않은 정본 변경을 버리고 목록으로 돌아갈까요?")) return;
+      if (formDirty && !await confirmDiscard()) return;
       formDirty = false;
       timelineView.editing = false;
       timelineView.creating = false;
@@ -6872,7 +6399,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     }
     if (action === "timeline-adjacent" && target.dataset.id) {
       formDirty = editorHasChanges();
-      if (formDirty && !await confirmDashboard("저장하지 않은 정본 변경을 버리고 다른 기억을 열까요?")) return;
+      if (formDirty && !await confirmDiscard()) return;
       formDirty = false;
       selectedMemory = target.dataset.id;
       await readMemory(selectedMemory);
@@ -6885,7 +6412,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     }
     if (action === "cancel-memory-edit") {
       formDirty = editorHasChanges();
-      if (formDirty && !await confirmDashboard("저장하지 않은 정본 변경을 버리고 수정 화면을 닫을까요?")) return;
+      if (formDirty && !await confirmDiscard()) return;
       formDirty = false;
       timelineView.editing = false;
       if (pendingData) { data = pendingData; pendingData = undefined; newDataAvailable = false; }
@@ -6988,7 +6515,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     if (action === "close-person" || action === "close-person-editor") {
       await peopleActions.closePerson(action, async () => {
         formDirty = editorHasChanges();
-        if (formDirty && !await confirmDashboard("저장하지 않은 인물 변경을 버릴까요?")) return false;
+        if (formDirty && !await confirmDiscard()) return false;
         formDirty = false;
         return true;
       }, async () => {
@@ -7046,13 +6573,13 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     if (action === "edit-relationship") { intimacyEditor = undefined; relationshipEditingDirection = target.dataset.directionKey ?? ""; relationshipEditing = true; render(); return; }
     if (action === "close-relationship-editor") {
       formDirty = editorHasChanges();
-      if (formDirty && !await confirmDashboard("저장하지 않은 관계 변경을 버릴까요?")) return;
+      if (formDirty && !await confirmDiscard()) return;
       relationshipEditing = false; relationshipEditingDirection = ""; intimacyEditor = undefined; formDirty = false; render(); return;
     }
     if (action === "reset-relationship-auto") {
       const [from, to] = (target.dataset.key ?? "").split("|");
       if (!from || !to || !state.current) return;
-      if (!await confirmDashboard("수동으로 고정한 관계 요약과 값을 해제하고, 저장된 초기 상태와 관계 변화를 기준으로 다시 계산할까요?\n\n완료 전까지 현재 값이 표시될 수 있어요.")) return;
+      if (!await confirmDashboard("직접 고친 관계 요약과 값을 지우고, 초기 상태와 관계 변화를 기준으로 다시 계산해요. 끝날 때까지는 지금 값이 보일 수 있어요.", false, { title: "자동 계산으로 되돌릴까요?", confirm: "되돌리기" })) return;
       await syncCurrentSourceLedger(client,state,state.current.chatId);
       const chat = encodeURIComponent(state.current.chatId);
       const result = await client.request<{ ok: boolean }>(`/v1/chats/${chat}/relationships`, { method: "PATCH", body: JSON.stringify({ from, to, clear: true }) });
@@ -7066,44 +6593,27 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       return;
     }
     if (action === "open-christmas-mail") {
-      openChristmasMail(state, client, data.chatId, data.personaEntity, !!data.health?.capabilities?.christmasMail,
-        label => confirmDashboard(`${label}\n같은 서버에 연결된 모든 기기에서 이 편지가 사라져요.`, false, {title:"편지를 지울까요?",confirm:"삭제",danger:true}));
+      const authors = data.entities.filter(e => isMainCharacterEntity(e) && e.name !== data.personaEntity);
+      openChristmasMail(state, client, data.chatId, data.personaEntity, authors, data.health?.capabilities,
+        (sender, sub) => confirmDelete({ title: "편지를 삭제할까요?", items: [{ person: sender, title: sender, sub }], note: "같은 서버에 연결된 모든 기기에서 사라져요." }));
       return;
     }
     if (action === "open-home-widgets") {
-      const dialog = document.createElement("dialog");
-      dialog.className = "dialog film";
-      dialog.setAttribute("aria-labelledby", "rcm-widgets-title");
-      const current = state.settings.homeWidgets ?? {};
-      const body = `<p class="dialog__text">홈 화면에 보여줄 위젯을 골라 주세요. 달력 위젯을 꺼도 ‘현재 → 달력’ 탭에서 언제든 쓸 수 있어요.</p><div class="wg-picker">${HOME_WIDGET_DEFS.map((item) => `<label class="check"><input type="checkbox" name="widget" value="${item.key}"${current[item.key] !== false ? " checked" : ""}><span>${escapeHtml(item.label)}<small>${escapeHtml(item.hint)}</small></span></label>`).join("")}</div>`;
-      dialog.innerHTML = dialogHtml({ id: "rcm-widgets-title", title: "홈 위젯 설정", body, confirm: "적용", cancel: "취소" });
-      document.body.append(dialog);
-      try {
-        const saved = await new Promise<boolean>((resolve) => {
-          dialog.addEventListener("click", (ev) => {
-            const button = (ev.target as Element | null)?.closest<HTMLButtonElement>("button[value]");
-            if (button) dialog.close(button.value);
-          });
-          dialog.addEventListener("close", () => resolve(dialog.returnValue === "confirm"), { once: true });
-          dialog.showModal();
-        });
-        if (saved) {
-          const nextWidgets: Partial<Record<HomeWidgetKey, boolean>> = {};
-          dialog.querySelectorAll<HTMLInputElement>('input[name="widget"]').forEach((box) => {
-            nextWidgets[box.value as HomeWidgetKey] = box.checked;
-          });
-          state.settings = { ...state.settings, homeWidgets: nextWidgets };
-          await saveSettings(state.settings);
-          render();
-          showActionSaveState({ kind: "success", message: "홈 위젯 설정을 저장했어요." });
-        }
-      } finally {
-        dialog.remove();
+      const id = "rcm-widgets-title", current = state.settings.homeWidgets ?? {};
+      const body = formCard(HOME_WIDGET_DEFS.map((item) => `<label class="check"><input type="checkbox" name="widget" value="${item.key}"${current[item.key] !== false ? " checked" : ""}><span>${escapeHtml(item.label)}<small>${escapeHtml(item.hint)}</small></span></label>`));
+      const foot = `<button type="button" class="btn btn--primary" value="confirm">저장</button>`;
+      const homeWidgets = await presentSheet({ id, html: sheetHtml({ id, title: "홈 위젯", body, foot }) }, (value, dialog) => value !== "confirm" ? undefined
+        : Object.fromEntries(Array.from(dialog.querySelectorAll<HTMLInputElement>('input[name="widget"]'), (box) => [box.value, box.checked])) as Partial<Record<HomeWidgetKey, boolean>>);
+      if (homeWidgets) {
+        state.settings = { ...state.settings, homeWidgets };
+        await saveSettings(state.settings);
+        render();
+        showActionSaveState({ kind: "success", message: "홈 위젯 설정을 저장했어요." });
       }
       return;
     }
     if (action === "open-calendar" || action === "open-calendar-new") {
-      if (editorHasChanges() && !await confirmDashboard("저장하지 않은 변경을 버릴까요?")) return;
+      if (editorHasChanges() && !await confirmDiscard()) return;
       const anchor = resolveCalendarAnchor(data, nowView.calendar);
       const date = target.dataset.date && calendarDatePattern.test(target.dataset.date) ? target.dataset.date : anchor.selectedDate;
       nowView.mode = "calendar";
@@ -7119,7 +6629,6 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       render();
       window.scrollTo({ top: 0 });
       await refresh();
-      if (action === "open-calendar-new") revealCalendarEditor();
       hydrateVisibleTranslations();
       return;
     }
@@ -7130,7 +6639,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       if (action === "calendar-month" && !delta) return;
       if (action === "calendar-select-day" && !calendarDatePattern.test(date)) return;
       if (action !== "now-mode" || nowView.mode !== next) {
-        if (editorHasChanges() && !await confirmDashboard("저장하지 않은 변경을 버릴까요?")) return;
+        if (editorHasChanges() && !await confirmDiscard()) return;
         formDirty = false;
         if (action === "now-mode") {
           nowView.mode = next;
@@ -7156,7 +6665,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       if (action === "new-calendar-event" && !data.health?.capabilities?.calendarEvents) return;
       const existing = action === "edit-calendar-event" ? data.calendarEvents?.find(item => item.id === (target.dataset.id ?? "")) : undefined;
       if (action === "edit-calendar-event" && !existing) return;
-      if (editorHasChanges() && !await confirmDashboard("저장하지 않은 변경을 버릴까요?")) return;
+      if (editorHasChanges() && !await confirmDiscard()) return;
       if (action === "cancel-calendar-event") {
         if (nowView.calendar) nowView.calendar.editing = undefined;
       } else {
@@ -7167,13 +6676,12 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       formDirty = false;
       render();
       if (action !== "cancel-calendar-event") {
-        revealCalendarEditor();
         root.querySelector<HTMLInputElement>('#calendar-event-form input[name="title"]')?.focus();
       }
       return;
     }
     if (action === "open-calendar-source") {
-      if (editorHasChanges() && !await confirmDashboard("저장하지 않은 변경을 버릴까요?")) return;
+      if (editorHasChanges() && !await confirmDiscard()) return;
       const nowKind = target.dataset.nowKind;
       const nowId = target.dataset.nowId ?? "";
       const chains = buildRecordChains(data);
@@ -7196,7 +6704,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     }
     if (action === "add-record-to-calendar") {
       if (!data.health?.capabilities?.calendarEvents) return;
-      if (editorHasChanges() && !await confirmDashboard("저장하지 않은 변경을 버릴까요?")) return;
+      if (editorHasChanges() && !await confirmDiscard()) return;
       const calendar = calendarFromRecord(data, state, nowView.calendar, target.dataset);
       nowView.mode = "calendar";
       nowView.selected = "";
@@ -7204,7 +6712,6 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       nowView.calendar = calendar;
       formDirty = false;
       render();
-      revealCalendarEditor();
       return;
     }
     if (action === "delete-calendar-event") {
@@ -7212,7 +6719,8 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       const id = target.dataset.id ?? "";
       const targetChatId = data.chatId ?? state.current.chatId;
       const targetServerUrl = state.settings.serverUrl;
-      if (!id || !targetChatId || !await confirmDashboard("이 일정을 달력에서 삭제할까요?", false, { title: "일정 삭제", confirm: "삭제", cancel: "취소", danger: true })) return;
+      const event = data.calendarEvents?.find(item => item.id === id);
+      if (!event || !targetChatId || !await confirmDelete({ title: "일정을 삭제할까요?", items: [{ title: event.title, sub: [storyDayText(event.date), event.time].filter(Boolean).join(" ") }], note: "달력에서 사라져요." })) return;
       if (state.current?.chatId !== targetChatId || state.settings.serverUrl !== targetServerUrl) {
         showActionSaveState({ kind: "error", message: "다른 채팅으로 바뀌어서 삭제를 취소했어요." });
         return;
@@ -7296,10 +6804,10 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       root.querySelector<HTMLElement>(".world-editor")?.scrollIntoView({ block: "nearest" });
       return;
     }
-    if (action === "edit-world" || action === "end-world" || action === "delete-world") {
+    if (action === "edit-world") {
       const kind = target.dataset.kind as WorldEditor["kind"];
       if (!["assertion", "belief", "promise"].includes(kind) || !target.dataset.id) return;
-      worldEditor = { kind, id: target.dataset.id, promiseStatus: kind === "promise" ? target.dataset.status : undefined, mode: action === "edit-world" ? "edit" : action === "end-world" ? "end" : "delete", social: target.dataset.social === "true" };
+      worldEditor = { kind, id: target.dataset.id, promiseStatus: kind === "promise" ? target.dataset.status : undefined, mode: "edit", social: target.dataset.social === "true" };
       worldEditorOnNow = activeTab === "world";
       formDirty = false;
       render();
@@ -7338,7 +6846,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       return;
     }
     if (action === "remove-voyage-key") {
-      if (!await confirmDashboard("현재 RCM 서버에 저장된 Voyage API key를 제거할까요? 검색은 FTS로 계속돼요.", false, { confirm: "키 제거", danger: true })) return;
+      if (!await confirmDelete({ title: "검색 임베딩 키를 삭제할까요?", note: "검색은 텍스트 검색으로 계속돼요. 다시 쓰려면 키를 새로 입력해야 해요." })) return;
       try {
         await client.request("/v1/admin/voyage-key", { method: "DELETE" });
         addLog(state.logs, "info", "Voyage API key removed from the server", "EMBEDDING_KEY_REMOVED");
@@ -7347,23 +6855,28 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       return;
     }
     if(action === "remove-translation-key") {
+      if (!await confirmDelete({ title: "번역 키를 삭제할까요?", note: "다시 쓰려면 키를 새로 입력해야 해요." })) return;
+      target.closest("dialog")?.close("confirm");
       try {
         const response=await client.request<{config:TranslationConnectionPublicConfig}>("/v1/admin/translation-key",{method:"DELETE"});
         if(data.health)data.health.translationConnection=response.config;
         render();
-      }catch(error){showActionSaveState({kind:"error",errorReport: formatServerError(error), message:`번역 인증정보 제거 실패 · ${errorMessage(error)}`});}
+      }catch(error){showActionSaveState({kind:"error",errorReport: formatServerError(error), message:`번역 인증정보 삭제 실패 · ${errorMessage(error)}`});}
       return;
     }
     if(action === "remove-mcp-key") {
+      if (!await confirmDelete({ title: "검색 모델 키를 삭제할까요?", note: "다시 쓰려면 키를 새로 입력해야 해요." })) return;
+      target.closest("dialog")?.close("confirm");
       try {
         const response=await client.request<{config:McpSelectorPublicConfig}>("/v1/admin/mcp-selector-key",{method:"DELETE"});
         if(data.health)data.health.mcpSelector=response.config;
         render();
-      }catch(error){showActionSaveState({kind:"error",errorReport: formatServerError(error), message:`MCP 인증정보 제거 실패 · ${errorMessage(error)}`});}
+      }catch(error){showActionSaveState({kind:"error",errorReport: formatServerError(error), message:`검색 모델 키 삭제 실패 · ${errorMessage(error)}`});}
       return;
     }
     if (action === "remove-server-llm-key") {
-      if (!await confirmDashboard("현재 선택한 프로바이더의 인증정보를 제거할까요? 서버 처리는 즉시 일시정지돼요.", false, { confirm: "인증정보 제거", danger: true })) return;
+      if (!await confirmDelete({ title: "보조 모델 인증정보를 삭제할까요?", note: "서버 처리가 바로 일시정지돼요. 다시 쓰려면 새로 입력해야 해요." })) return;
+      target.closest("dialog")?.close("confirm");
       try {
         const result = await client.request<{ worker: ServerWorkerStatus }>("/v1/admin/server-llm-key", { method: "DELETE" });
         state.serverWorker = result.worker;
@@ -7381,7 +6894,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     try {
       if (action === 'merge-scenes') {
         if (timelineView.mergingScenes) return;
-        const validation = validateContiguousSceneMerge(mergeableSceneCandidates(data.memories), timelineView.canonicalSelection ?? []);
+        const validation = validateContiguousSceneMerge(mergeableSceneCandidates(data.memories), timelineView.mergeSelection ?? []);
         if (!validation.ok) {
           const message = validation.reason === "not_contiguous"
             ? "타임라인에서 연속된 장면만 합칠 수 있어요."
@@ -7404,8 +6917,8 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
         });
         const serverUrl = state.settings.serverUrl;
         if (!await confirmDashboard("", false, {
-          title: "장면 합치기",
-          confirm: `${scenes.length}개 장면 합치기`,
+          title: `장면 ${scenes.length}개를 합칠까요?`,
+          confirm: "합치기",
           cancel: "취소",
           bodyHtml: sceneMergeConfirmation(scenes),
         })) return;
@@ -7419,7 +6932,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
             130_000,
           );
           if (state.current?.chatId !== actionChatId || state.settings.serverUrl !== serverUrl) return;
-          timelineView.canonicalSelection = undefined;
+          timelineView.mergeSelection = undefined;
           selectedMemory = merged.memoryId;
           translations.clear(); memoryTranslationErrors.clear(); translationRequested.clear();
           invalidateAutomaticTurnPacket(state, actionChatId);
@@ -7436,36 +6949,9 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
           render();
         }
         return;
-      } else if (action === 'translate-canonical') {
-        const memoryIds = target.dataset.id ? [target.dataset.id] : [...(timelineView.canonicalSelection ?? [])];
-        const endpoint = `/v1/chats/${chat}/canonical-translation`, serverUrl = state.settings.serverUrl;
-        const estimate = await client.request<CanonicalTranslationPreview>(`${endpoint}/preview`, { method:'POST',body:JSON.stringify({memoryIds}) });
-        if (state.current?.chatId !== actionChatId || state.settings.serverUrl !== serverUrl) return;
-        const language = CANONICAL_LANGUAGE_UI_NAMES[estimate.language];
-        if (!await confirmDashboard('', false, { title:'정본 언어로 바꾸기',confirm:`${language}로 바꾸기`,cancel:'취소',bodyHtml:canonicalTranslationConfirmation(estimate) })) return;
-        if (state.current?.chatId !== actionChatId || state.settings.serverUrl !== serverUrl) return;
-        const result = await client.request<{jobId:string;calls:number}>(`${endpoint}/start`, { method:'POST',body:JSON.stringify({memoryIds}) });
-        if (state.current?.chatId !== actionChatId || state.settings.serverUrl !== serverUrl) return;
-        timelineView.canonicalSelection = undefined;
-        showActionSaveState({kind:'success',message:result.calls ? '정본 언어로 바꾸기를 시작했어요. 관리 → 처리에서 진행 상황을 볼 수 있어요.' : '바꿀 문장이 없어요.'});
-        void drainWorker(state,client);
-        if (result.calls) followCanonicalTranslation(client, actionChatId, result.jobId, {
-          active: () => dashboardOpen && state.current?.chatId === actionChatId && state.settings.serverUrl === serverUrl,
-          changed: async () => {
-            translations.clear(); memoryTranslationErrors.clear(); translationRequested.clear();
-            invalidateAutomaticTurnPacket(state, actionChatId);
-            await refresh();
-          },
-          done: async message => {showActionSaveState({kind:'success',message});},
-          failed: error => showActionSaveState({kind:'error',message:errorMessage(error),errorReport:formatServerError(error)}),
-        });
       } else if (action === 'retry-memory-delete') {
-        await deleteRetryMemorySelection(timelineView,data.memories,client,actionChatId,async (message,labels)=>{
-          const selection=timelineView.retryDeletion!;
-          const numbers=sceneNumbers(data.memories);
-          const items=selection.ids.filter(id=>selection.selected.has(id)).map(id=>data.memories.find(memory=>memory.id===id && memory.userOnlyRetry===true)).filter(Boolean);
-          const bodyHtml=`<p class="dialog__text">${escapeHtml(message)}</p><ul class="retry-delete-list">${items.map(memory=>`<li><span>${escapeHtml(memorySlug(memory,numbers))}</span><b>${escapeHtml(String(memory.title ?? memory.id))}</b></li>`).join("")}</ul>`;
-          const accepted=await confirmDashboard(message,false,{...labels,bodyHtml});
+        await deleteRetryMemorySelection(timelineView,data.memories,client,actionChatId,async memories=>{
+          const accepted=await confirmDelete({ title: `기억 ${memories.length}개를 삭제할까요?`, items: memories.map(memoryDialogItem), note: "되돌릴 수 없어요." });
           if (accepted) render();
           return accepted;
         });
@@ -7481,9 +6967,9 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
             .filter(row=>nowView.selection?.has(row.key) && row.type !== 'promise')
             .map(row=>({kind:row.type === 'seed' ? 'seed' : row.type === 'belief' ? 'belief' : 'assertion',id:row.id}));
         if (!items.length) return;
-        if (operation === 'delete' && !await confirmDashboard(items.every(item=>item.kind === 'seed')
-          ? '복선 표시만 지우고, 그 장면의 기억은 남겨요.' : '선택한 기록을 삭제할까요? 복선 표시를 지워도 그 장면의 기억은 남겨요.', false,
-          {title:`${items.length}개 삭제`,confirm:'삭제',danger:true})) return;
+        if (operation === 'delete' && !await confirmDelete({ title: items.length > 1 ? `${items.length}개를 삭제할까요?` : `${objectOf(items[0]!.kind === "seed" ? "복선" : worldRecordLabel(items[0]!.kind as "assertion" | "belief", findWorldRecord(data, items[0]!.kind as "assertion" | "belief", items[0]!.id)))} 삭제할까요?`,
+          items: items.map(item => item.kind === "seed" ? { textHtml: shownText(String(data.seeds?.find(seed => seed.id === item.id)?.text ?? ""), `seed:${item.id}`) } : worldDialogItem(item.kind as "assertion" | "belief", findWorldRecord(data, item.kind as "assertion" | "belief", item.id) ?? {})),
+          note: `${items.some(item => item.kind === "seed") ? "복선이 나온 장면의 기억은 남아요. " : ""}되돌릴 수 없어요.` })) return;
         nowView.selectionBusy = true; render();
         try {
           const result: {ok:boolean;results?:Array<{id:string;kind:string;ok:boolean;error?:string}>} = action === 'edit-seed'
@@ -7503,8 +6989,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       }
       if (isAttentionMutationAction(action)) {
         const result = await attention.mutate(action, target, chat, data,
-          message => showActionSaveState({ kind: "success", message }),
-          (message, options) => confirmDashboard(message, false, options));
+          message => showActionSaveState({ kind: "success", message }));
         if (!result) return;
         if (result.kind === "reconciliation") {
           await invalidateReconciliationTranslations(state.current.chatId, data, result);
@@ -7537,7 +7022,10 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
         const result = await pairActions.mutateAnniversary(action, target, {
           getData: () => data, getChatId: () => state.current!.chatId,
           queue: landmarkPatchQueue, currentLandmarks: currentMemoryLandmarks,
-          confirmDelete: message => confirmDashboard(message, false, { confirm: "기념일 삭제", danger: true }),
+          confirmDelete: label => {
+            const memory = data.memories.find(item => item.id === target.dataset.memoryId);
+            return confirmDelete({ title: "기념일을 삭제할까요?", items: [{ title: label, subHtml: memory ? memoryDialogItem(memory).subHtml : "" }], note: "장면은 그대로 남아요." });
+          },
         });
         if (!result) return;
         if (action === "delete-anniversary") await invalidateTranslations({ itemIdPrefix: `landmark:${target.dataset.memoryId}#` });
@@ -7561,14 +7049,25 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
         activeTab = "initial";
         peopleActions.enterMerge();
       } else if (action === "delete-intimacy") {
+        const item = data.physicalIntimacy.find((row: any) => String(row.id) === target.dataset.id);
+        const labelKey = item && intimacyLabelTranslationKey(item), circumstance = String(item?.circumstance ?? "").trim();
+        if (!item || !await confirmDelete({ title: "스킨십 기록을 삭제할까요?", items: [{ lead: `${item.participantA} · ${item.participantB}`,
+          titleHtml: labelKey ? shownText(milestoneLabel(item), labelKey) : escapeHtml(milestoneLabel(item)),
+          textHtml: circumstance ? shownText(circumstance, `intimacy:${item.id}:circumstance`) : "" }], note: "장면은 그대로 남아요. 되돌릴 수 없어요." })) return;
         await client.request(`/v1/chats/${chat}/physical-intimacy/${encodeURIComponent(target.dataset.id ?? "")}`, { method: "DELETE" });
         intimacyEditor = undefined;
         await refresh({ forceApply: true });
         showActionSaveState({ kind: "success", message: "스킨십 기록 삭제됨" });
-      } else if (action === "confirm-end-world" || action === "confirm-delete-world") {
+      } else if (action === "end-world" || action === "delete-world") {
         const kind = target.dataset.kind as WorldEditor["kind"];
         const itemId = target.dataset.id ?? "";
-        const mode = action === "confirm-end-world" ? "end" : "delete";
+        const mode = action === "end-world" ? "end" : "delete";
+        const item = findWorldRecord(data, kind, itemId);
+        if (!item) return;
+        const noun = worldRecordLabel(kind, item, target.dataset.social === "true");
+        if (!await confirmDelete({ title: `${objectOf(noun)} ${mode === "end" ? "종료" : "삭제"}할까요?`, items: [worldDialogItem(kind, item)], ...(mode === "end"
+          ? { note: "이전 기록에 남고, 자동 전달에서는 빠져요.", confirm: "종료", danger: false }
+          : { note: "이전 기록에도 남지 않고, 되돌릴 수 없어요." }) })) return;
         await client.request(`/v1/chats/${chat}/world-state/${encodeURIComponent(kind)}/${encodeURIComponent(itemId)}?mode=${mode}`, { method: "DELETE" });
         showActionSaveState({ kind: "success", message: mode === "end" ? "종료됨" : "삭제됨" });
         await invalidateWorldTranslations(kind, itemId);
@@ -7644,7 +7143,8 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
         await client.request(`/v1/chats/${chat}/memories/${encodeURIComponent(memory.id)}`, { method: "PATCH", body: JSON.stringify(body) });
       } else if (action === "delete-memory") {
         const id = target.dataset.id ?? "";
-        if (!await confirmDashboard("이 기억과 연결된 trace/edge를 영구 삭제할까요? Risu 원문은 삭제되지 않아요.", false, { title: "기억 삭제", confirm: "기억 삭제", danger: true })) return;
+        if (!await confirmDelete({ title: "기억을 삭제할까요?", items: data.memories.filter(memory => String(memory.id) === id).map(memoryDialogItem),
+          note: "연결된 기록도 함께 사라지고, 되돌릴 수 없어요. Risu 원문은 그대로예요." })) return;
         await client.request(`/v1/chats/${chat}/memories/${encodeURIComponent(id)}`, { method: "DELETE" });
         await invalidateTranslations({ itemIdPrefix: `${id}:` });
         await invalidateTranslations({ itemIdPrefix: `landmark:${id}#` });
@@ -7676,6 +7176,9 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
         render();
         return;
       } else if (action === "delete-social") {
+        const { holder = "", subject = "" } = target.dataset, item = data.socialKnowledge.find((row: any) => row.holder === holder && row.subject === subject);
+        if (!await confirmDelete({ title: "지인 관계를 삭제할까요?", items: [{ title: `${holder} → ${subject}`, sub: [SOCIAL_KNOWLEDGE_LEVEL_LABELS[item?.level as keyof typeof SOCIAL_KNOWLEDGE_LEVEL_LABELS], ...(item?.knownAs ?? [])].filter(Boolean).join(" · ") }],
+          note: "부르는 이름과 아는 내용도 함께 사라지고, 되돌릴 수 없어요." })) return;
         await peopleActions.deleteSocial(target, chat);
       } else if (action === "backfill-social") {
         requireChatMemoryEnabled(state, state.current.chatId);
@@ -7686,7 +7189,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
           return;
         }
         const reviewNote = preview.postExtractionReview ? "\n검수가 켜져 있으면 보조 호출이 더해질 수 있어요." : "";
-        if (!await confirmDashboard(`지인 관계를 다시 찾을까요?\n원문 묶음 ${preview.sourceGroups}개 · 보조 호출 약 ${preview.sourceGroups}번${reviewNote}\n처리된 이야기 전체를 다시 읽어요.`)) return;
+        if (!await confirmDashboard(`원문 묶음 ${preview.sourceGroups}개 · 보조 호출 약 ${preview.sourceGroups}번${reviewNote}\n처리된 이야기 전체를 다시 읽어요.`, false, { title: "아는 사이를 다시 찾을까요?", confirm: "다시 찾기" })) return;
         await syncCurrentSourceLedger(client,state,decodeURIComponent(chat));
         const result = await client.request<{ queuedJobs: number }>(`/v1/chats/${chat}/social-knowledge/backfill`, { method: "POST" });
         addLog(state.logs, "info", result.queuedJobs ? `지인 관계 백필 ${result.queuedJobs}개 묶음을 대기열에 추가했습니다.` : "이미 지인 관계 백필이 진행 중이거나 처리할 원문이 없습니다.", "SOCIAL_BACKFILL_REQUESTED");
@@ -7744,19 +7247,19 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
         }
         addLog(state.logs, "info", "Backfill result acknowledged", "BACKFILL_ACKNOWLEDGED");
       } else if (action === "delete-queue") {
-        if (!await confirmDashboard(`${state.settings.workerPaused ? "" : "안전한 삭제를 위해 worker를 먼저 일시정지해요.\n\n"}현재 채팅의 queued/failed/만료된 작업을 삭제할까요? 원문은 보존되며 자동 재생성을 막기 위해 취소 상태로 표시돼요.`)) return;
+        if (!await confirmDelete({ title: "대기 작업을 삭제할까요?", note: `기다리거나 실패하거나 만료된 작업이 사라져요. 원문은 남고, 저절로 다시 처리되지 않아요.${state.settings.workerPaused ? "" : " 처리는 일시정지돼요."}` })) return;
         await pauseWorkerForQueueMutation(state, client);
         const result = await client.request<{ deletedJobs: number; cancelledMessages: number }>(`/v1/chats/${chat}/jobs`, { method: "DELETE" });
         addLog(state.logs, "info", `${result.deletedJobs} extraction job(s) deleted; ${result.cancelledMessages} source message(s) cancelled`, "JOBS_CANCELLED");
         showActionSaveState({ kind: "success", message: `대기열 ${result.deletedJobs}건 삭제됨 · worker 일시정지` });
       } else if (action === "clear-completed-jobs") {
-        if (!await confirmDashboard("완료·취소·교체된 작업 기록을 대기열 목록에서 정리할까요? 기억과 검토 기록은 그대로 보존돼요.")) return;
+        if (!await confirmDashboard("완료·취소·교체된 작업 기록을 목록에서 지워요. 기억과 검토 기록은 그대로예요.", false, { title: "작업 기록을 정리할까요?", confirm: "정리" })) return;
         const result = await client.request<{ archivedJobs: number }>(`/v1/chats/${chat}/jobs/completed`, { method: "DELETE" });
         addLog(state.logs, "info", `${result.archivedJobs} completed job record(s) archived`, "JOBS_ARCHIVED");
         showActionSaveState({ kind: "success", message: `완료 기록 ${result.archivedJobs}건 정리됨` });
       } else if (action === "restore-cancelled") {
         requireChatMemoryEnabled(state, state.current.chatId);
-        if (!await confirmDashboard(`${state.settings.workerPaused ? "" : "안전한 복구를 위해 worker를 먼저 일시정지해요.\n\n"}취소된 원문을 pending 상태로 되돌릴까요? 다음 동기화에서 작업이 다시 생성될 수 있지만, worker는 일시정지를 유지해요.`)) return;
+        if (!await confirmDashboard(`${state.settings.workerPaused ? "" : "안전하게 되살리려고 처리를 먼저 일시정지해요.\n\n"}취소된 원문을 다시 처리할 수 있게 되돌려요. 다음 동기화에서 작업이 새로 생길 수 있고, 처리는 일시정지 상태로 남아요.`, false, { title: "취소한 작업을 되살릴까요?", confirm: "되살리기" })) return;
         await syncCurrentSourceLedger(client,state,decodeURIComponent(chat));
         await pauseWorkerForQueueMutation(state, client);
         const result = await client.request<{ restoredMessages: number }>(`/v1/chats/${chat}/jobs/requeue-cancelled`, { method: "POST" });
@@ -7798,8 +7301,10 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
   });
 
   root.addEventListener("keydown", event => {
-    if(event.isComposing || event.key!=="Enter" || !(event.target instanceof HTMLInputElement) || !event.target.closest("#pair-progress-form, #settings-form"))return;
+    if(event.isComposing || event.key!=="Enter" || !(event.target instanceof HTMLInputElement) || !event.target.closest("#pair-progress-form, #settings-form, [data-settings-sheet]"))return;
     event.preventDefault();
+    const sheet = event.target.closest<HTMLDialogElement>("[data-settings-sheet]");
+    if (sheet) { closeSettingsSheet(sheet, true); return; }
     const form = event.target.closest("form");
     if (form?.id === "settings-form") root.querySelector<HTMLButtonElement>('[data-action="submit-form"][data-form-id="settings-form"]')?.click();
     else form?.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));
@@ -7826,8 +7331,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     try {
       if (form.id === "cleanup-opened-chats-form") {
         const selected = new Set(JSON.parse(form.dataset.chatIds ?? "[]") as string[]);
-        if (!selected.size || !await confirmDashboard("RCM을 사용한 적 없는 채팅의 서버 사본을 정리해요. Risu 채팅은 그대로 남고, 다시 열면 원문이 동기화돼요.", false,
-          { title: "미사용 서버 사본 정리", confirm: "서버 사본 정리", danger: true })) return;
+        if (!selected.size || !await confirmDelete({ title: `쓰지 않는 서버 사본 ${selected.size}개를 삭제할까요?`, note: "RCM을 쓴 적 없는 채팅이에요. Risu 채팅은 그대로 남고, 다시 열면 원문이 동기화돼요." })) return;
         const chatIds = unusedChatCopyIds(data, state.current?.chatId).filter(id => selected.has(id) && !controlChatLocked(id));
         if (!chatIds.length) {
           showActionSaveState({ kind: "info", message: "정리할 미사용 서버 사본이 없어요." });
@@ -7849,7 +7353,12 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
         const voyageForm = root.querySelector<HTMLFormElement>("#voyage-form");
         const voyageKey = voyageForm ? String(new FormData(voyageForm).get("voyageApiKey") ?? "").trim() : "";
         const voyageSaved = !voyageKey || await saveVoyageKey(voyageForm!);
-        if (voyageSaved && form.isConnected && settingsRevision === submittedRevision) formDirty = false;
+        if (voyageSaved && form.isConnected && settingsRevision === submittedRevision) {
+          formDirty = false;
+          renderedPageContent = ""; // Redraw from what was saved, even when the markup matches: a typed key must not linger.
+          const bar = root.querySelector<HTMLElement>(".settings-bar");
+          if (bar) bar.hidden = true;
+        }
         addLog(state.logs, "info", "Settings persistence verified", "SETTINGS_SAVED");
         settingsSaving = false;
         const savedChat = state.current?.chatId, savedServer = state.settings.serverUrl;
@@ -8115,7 +7624,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
           if (overlap) {
             const existing = overlap.item;
             const existingText = relationPreview(String(existing.subject), String(existing.socialRelation.target), String(existing.socialRelation.label), relationKind, existing.socialRelation.direction === "mutual");
-            if (overlap.overlap === "reverse" && creating && await confirmDashboard(`${existingText}이(가) 이미 있어요. 서로 같은 관계로 합칠까요?`, false, { confirm: "서로 같은 관계로 합치기" })) {
+            if (overlap.overlap === "reverse" && creating && await confirmDashboard(`이미 있는 관계: ${existingText}`, false, { title: "서로 같은 관계로 합칠까요?", confirm: "합치기" })) {
               const merged = await client.request<{ ok: boolean }>(`/v1/chats/${chat}/world-state`, { method: "PATCH", body: JSON.stringify({
                 kind: "assertion", id: String(existing.id),
                 socialRelation: { ...existing.socialRelation, direction: "mutual" }, knownBy: existing.socialRelation.knownBy ?? [], knownByEveryone: existing.socialRelation.knownByEveryone ?? false,
@@ -8212,10 +7721,13 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     const relationForm = (event.target as HTMLElement).closest<HTMLFormElement>('#world-state-form[data-social="true"]');
     if (relationForm) syncRelationForm(relationForm);
     const input = event.target as HTMLInputElement;
-    if (input.dataset.action === 'choose-small-review-source') { attention.handleViewAction(input.dataset.action, input); return; }
+    if (input.dataset.action === 'choose-answer') { attention.handleViewAction(input.dataset.action, input); return; }
+    // A real click can run microtasks between input and change. Let change
+    // commit dependent settings before syncing the switches from the form.
+    if (input.type === "checkbox" && input.closest(".settingspage")) return;
     if (input.closest("[data-memory-budget]")) syncMemoryBudgetControls(root);
     if (input.name === "translationLoreNoteName") updateNoteStatus(root);
-    if (input.closest("#settings-form")) {syncScopedSettingsControls(root);syncSourcePdfSettings(root);}
+    if (input.closest("#settings-form")) syncSourcePdfSettings(root);
     if (setupActions.handleSearch(input)) return;
 
     // The colour sheet's preview face follows the picker live; saving still goes through submit-form.
@@ -8295,7 +7807,11 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
     const input = event.target as HTMLInputElement;
     if (upgradeEditLocked(input,controlChatLocked)) return;
     if (input.closest("[data-memory-budget]")) syncMemoryBudgetControls(root);
-    if (input.closest("#settings-form")) syncScopedSettingsControls(root);
+    if (input.dataset.scopedSwitch) {
+      const control = root.querySelector<HTMLSelectElement>(`[name="${input.dataset.scopedSwitch}"]`)!;
+      // Matching every chat again means following it, not a second setting that happens to agree.
+      control.value = input.checked === root.querySelector<HTMLInputElement>('[name="defaultChatEnabled"]')!.checked ? "inherit" : String(input.checked);
+    }
     if (input.name === "historyCutEnabled") {
       const limit = root.querySelector<HTMLInputElement>('[name="historyCutTokens"]')!;
       limit.disabled = !input.checked;
@@ -8334,8 +7850,8 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       homePhoto.color(input.value);
       return;
     }
-    if (input.dataset.action === 'canonical-memory-check' && input instanceof HTMLInputElement) {
-      const selection = timelineView.canonicalSelection, key = input.dataset.key ?? '';
+    if (input.dataset.action === 'timeline-memory-check' && input instanceof HTMLInputElement) {
+      const selection = timelineView.mergeSelection, key = input.dataset.key ?? '';
       if (!selection) return;
       if (input.checked) selection.add(key); else selection.delete(key);
       render(); return;
@@ -8366,7 +7882,6 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       state.lineageProbe.selectedParentId = input.value || undefined;
       render(); return;
     }
-    if (dataActions.acknowledgeDelete(input)) return;
     if (input.name === "translationUseLoreNote" || input.name === "translationProvider") updateNoteStatus(root);
     if (["translationProvider", "translationSlot", "translationServerProvider", "translationServerEndpoint", "translationServerCredentialSource"].includes(input.name)) {
       updateTranslationConnectionControls(root,input.name);
@@ -8392,14 +7907,9 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       maskSecretInputs(root);
       const configured = new Set((input.dataset.configuredProviders ?? "").split(",").filter(Boolean));
       const configuredHere = configured.has(input.value);
-      const keyStatus = root.querySelector<HTMLElement>("[data-provider-key-status]");
       const keyInput = root.querySelector<HTMLInputElement>('input[name="serverLlmApiKey"]');
       const remove = root.querySelector<HTMLElement>('[data-remove-server-row]');
-      if (keyStatus) keyStatus.textContent = configuredHere ? "인증정보 저장됨" : "인증정보 없음";
-      if (keyInput) {
-        keyInput.value = "";
-
-      }
+      if (keyInput) keyInput.value = "";
       if (remove) remove.hidden = !configuredHere;
       updateProviderFields(root, "serverLlm");
       syncSourcePdfSettings(root);
@@ -8413,7 +7923,7 @@ export async function openDashboard(state: RuntimeState, client: ServerClient, p
       const inspection = await response.json() as any;
       const scope = inspection?.manifest?.scope;
       if (scope === "complete") {
-        if (await confirmDashboard("현재 RCM 서버의 모든 기억과 설정을 이 백업으로 교체할까요? 현재 설치의 서버 주소와 토큰은 유지돼요.")) await restoreCompleteBackup(bytes);
+        if (await confirmDelete({ title: "전체 백업으로 바꿀까요?", note: "지금 RCM 서버의 모든 기억과 설정이 이 백업으로 바뀌어요. 서버 주소와 토큰은 그대로예요.", confirm: "바꾸기" })) await restoreCompleteBackup(bytes);
         return;
       }
       if (scope !== "chat") throw new Error("지원하지 않는 백업 종류예요.");

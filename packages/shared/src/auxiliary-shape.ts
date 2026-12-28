@@ -1,3 +1,4 @@
+import { MEMORY_DETAIL_KIND_VALUES } from "./structured-contract-values.js";
 import { z } from "zod";
 
 export const AuxiliaryShapeDiagnosticSchema = z.object({
@@ -57,4 +58,17 @@ export function normalizeAuxiliaryShape(value:unknown,schema:z.ZodType,context:A
     return next;
   };
   return {value:visit(value,schema,[]),diagnostics};
+}
+
+/** Advisory labels only; never infer semantic enums or fill missing kinds. */
+export function normalizeAdvisoryDetailKinds(value: Record<string, any>): void {
+  const details = [
+    ...(Array.isArray(value.memories) ? value.memories.flatMap((memory: any) => Array.isArray(memory?.details) ? memory.details : []) : []),
+    ...(Array.isArray(value.detailAdditions) ? value.detailAdditions.map((addition: any) => addition?.detail) : []),
+  ];
+  for (const detail of details) if (detail && typeof detail.kind === "string" && detail.kind.trim().length > 0
+    && detail.kind.length <= 120 && !(MEMORY_DETAIL_KIND_VALUES as readonly string[]).includes(detail.kind)) {
+    detail.originalKind = detail.kind;
+    detail.kind = "other";
+  }
 }

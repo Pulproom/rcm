@@ -1,7 +1,7 @@
 import { markSourceDeleted } from "./albums.js";
 import { assertChatUnlocked } from './upgrade-lock.js';
 import { batchHasStoredMaterial } from './source-coverage.js';
-import { CHAT_DERIVED_TABLES, deleteDerivedRows } from './derived-state.js';
+import { CHAT_DERIVED_TABLES, deleteChatCaches, deleteDerivedRows } from './derived-state.js';
 import { restorePromiseEventKind, detailAccessEditsKey, dialogueAccessIdentityKey } from './item-access.js';
 import { userDeletionsKey, ledgerEditOriginsKey } from './user-deletions.js';
 import { beginInitialCalibration } from './initial-calibration.js';
@@ -713,6 +713,7 @@ export function discardRegeneration(db: RcmDatabase, chatId: string, runId: stri
 function deleteRegenerationShadow(db: RcmDatabase, chatId: string): void {
   db.transaction(() => {
     if (!db.prepare("SELECT 1 FROM chats WHERE id=? AND is_internal=1").get(chatId)) return;
+    deleteChatCaches(db, [chatId]);
     markSourceDeleted(db, chatId);
     db.prepare("DELETE FROM server_meta WHERE key IN (?,?,?,?,?,?)").run(chatPacketBudgetKey(chatId), removedAliasesKey(chatId), lineageRevisionKey(chatId), `source_coverage_retry:${chatId}`, `source_coverage_family:${chatId}`, `source_coverage_folded:${chatId}`);
     db.prepare("DELETE FROM chats WHERE id=? AND is_internal=1").run(chatId);

@@ -1,7 +1,8 @@
 import { renderAlbumMiniCover } from "./album-shelf.js";
 import type { AlbumDocument } from "@rcm/shared";
 import type { AlbumVersionRow } from "../album/api.js";
-import { escapeHtml as esc, icon } from "./film/ui.js";
+import { albumSheet } from "./album-sheet.js";
+import { escapeHtml as esc, sheetHtml } from "./film/ui.js";
 
 /** Leafing through kept looks: `doc` is set once a past look is on screen. */
 export interface AlbumVersionsState {
@@ -23,7 +24,7 @@ export function albumVersionWhen(createdAt: number, now = Date.now()): string {
 }
 
 function cover(row: AlbumVersionRow): string {
-  return `<span class="avh-cover" aria-hidden="true"><span class="album-mini-stage">${renderAlbumMiniCover({ id: "version", title: row.title ?? "", theme: row.theme, tint: row.tint, names: [], coverPhotoId: null })}</span></span>`;
+  return `<span class="ae-mini" aria-hidden="true"><span class="album-mini-stage">${renderAlbumMiniCover({ id: "version", title: row.title ?? "", theme: row.theme, tint: row.tint, names: [], coverPhotoId: null })}</span></span>`;
 }
 
 function meta(row: AlbumVersionRow, currentTitle: string): string {
@@ -37,55 +38,44 @@ function meta(row: AlbumVersionRow, currentTitle: string): string {
 /** Shown from the menu until a past look is ready, and when there is nothing kept yet. */
 export function renderAlbumVersionsDialog(state: AlbumVersionsState | undefined): string {
   const busy = !state || state.loading;
-  const body = state?.error ? `<div class="au-empty" role="alert">${esc(state.error)}</div>`
-    : busy ? '<div class="au-empty" role="status">남겨 둔 모습을 불러오는 중…</div>'
-    : '<div class="au-empty"><b>아직 남겨 둔 모습이 없어요</b><p>앨범을 다시 고치기 시작하면 고치기 전 모습이 여기에 남아요.</p></div>';
-  return `<div class="av-scrim av-export-scrim" data-album-action="album-overlay-close"></div><section class="av-pop av-export av-update" role="dialog" aria-modal="true" aria-label="버전 기록" aria-busy="${busy && !state?.error}"><header class="au-head"><h3>버전 기록</h3>${button("album-overlay-close", icon("close"), 'aria-label="닫기"')}</header><div class="au-body">${body}</div><footer class="au-foot">${button("album-overlay-close", "닫기")}</footer></section>`;
+  const body = `<p class="dialog__text" role="${state?.error ? "alert" : "status"}">${state?.error ? esc(state.error) : busy ? "남겨 둔 모습을 불러오는 중…" : "아직 남겨 둔 모습이 없어요. 앨범을 다시 고치기 시작하면 고치기 전 모습이 여기에 남아요."}</p>`;
+  return albumSheet({ title: "버전 기록", body, close: 'data-album-action="album-overlay-close"', busy: busy && !state?.error });
 }
 
-/** The date list above the bar; rows are newest first. */
-export function renderAlbumVersionList(state: AlbumVersionsState, currentTitle: string): string {
-  const rows = (state.list ?? []).map((row, i) => button("album-version-pick",
-    `${cover(row)}<span class="avh-main"><b>${albumVersionWhen(row.createdAt)}</b><small>${meta(row, currentTitle)}</small></span>`,
-    `class="avh-row" data-value="${i}"${i === state.index ? ' aria-current="true"' : ""}`)).join("");
-  return `<div class="av-scrim" data-album-action="album-overlay-close"></div><div class="av-pop av-pop--versions" role="dialog" aria-modal="true" aria-label="남겨 둔 모습">${rows}</div>`;
-}
-
-export function renderAlbumVersionBar(state: AlbumVersionsState, listOpen: boolean): string {
+/**
+ * The kept looks as a strip of covers, newest first, standing under the album they change. It is part of the page, not a
+ * window over it: the past look stays readable and can be scrolled while choosing.
+ */
+export function renderAlbumVersionBar(state: AlbumVersionsState, currentTitle: string): string {
   const list = state.list ?? [], row = list[state.index];
   if (!row) return "";
-  const hold = state.restoring ? " disabled" : "";
-  return `<div class="avh-bar" role="toolbar" aria-label="버전 기록" aria-busy="${Boolean(state.loading || state.restoring)}">${state.error ? `<p class="avh-error" role="alert">${esc(state.error)}</p>` : ""}${
-    button("album-version-step", icon("back"), `class="avh-step" data-value="1" aria-label="더 예전 모습"${state.index >= list.length - 1 ? " disabled" : hold}`)}${
-    button("album-version-list", `<b>${albumVersionWhen(row.createdAt)}</b><small>${list.length - state.index} / ${list.length}</small>${icon("chevron")}`, `class="avh-when" aria-haspopup="dialog" aria-expanded="${listOpen}"${hold}`)}${
-    button("album-version-step", icon("chevron"), `class="avh-step" data-value="-1" aria-label="더 최근 모습"${state.index <= 0 ? " disabled" : hold}`)}<i class="avh-sep" aria-hidden="true"></i>${
-    button("album-version-restore", state.restoring ? "되돌리는 중…" : "이 모습으로 되돌리기", `class="av-export-save avh-restore"${state.loading || state.restoring ? " disabled" : ""}`)}</div>`;
+  const covers = list.map((item, i) => {
+    const when = albumVersionWhen(item.createdAt), split = when.lastIndexOf(" 오");
+    return button("album-version-pick", `${cover(item)}<b>${when.slice(0, split)}</b><small>${when.slice(split + 1)}</small>`, `data-value="${i}" aria-label="${when}"${i === state.index ? ' aria-current="true"' : ""}${state.restoring ? " disabled" : ""}`);
+  }).join("");
+  return `<section class="dialog film avh-bar" aria-label="버전 기록" aria-busy="${Boolean(state.loading || state.restoring)}">${sheetHtml({ id: "album-versions-title", title: "버전 기록", closeAttrs: ' data-album-action="album-versions-close"',
+    body: `<div class="avh-strip">${covers}</div><p class="avh-meta"${state.error ? ' role="alert"' : ""}>${state.error ? esc(state.error) : meta(row, currentTitle)}</p>`,
+    foot: button("album-version-restore", state.restoring ? "되돌리는 중…" : "이 모습으로 되돌리기", `class="btn btn--primary"${state.loading || state.restoring ? " disabled" : ""}`) })}</section>`;
 }
 
 export const ALBUM_VERSIONS_CSS = `
-.av-base.is-past .av-scroll{padding-bottom:96px}
+.av-base.is-past .av-scroll{padding-bottom:320px}
 .avh-chip{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:99px;background:var(--accent-soft,var(--tungsten-dim));color:var(--accent-text,var(--tungsten));font-size:11.5px;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums;flex:none;align-self:center}
-.avh-bar{position:absolute;z-index:20;left:50%;bottom:24px;transform:translateX(-50%);display:flex;align-items:center;gap:6px;padding:6px;max-width:calc(100% - 32px);background:var(--screen-2);border:1px solid var(--rule-2);border-radius:14px;box-shadow:0 20px 44px -18px #0009}
-.album-view .avh-step{width:44px;display:grid;place-items:center;border-radius:10px;color:var(--ink-2);flex:none}
-.album-view .avh-when{display:inline-flex;align-items:center;gap:10px;padding:0 12px;border-radius:10px;white-space:nowrap;font-variant-numeric:tabular-nums}
-.album-view :is(.avh-step,.avh-when):hover,.album-view .avh-when[aria-expanded=true]{background:var(--screen-3)}
-.album-view .avh-bar button:disabled{opacity:.36;cursor:default}.album-view .avh-step:disabled{background:none}
-.avh-when b{font-size:14.5px;font-weight:550}.avh-when small{font-size:12px;color:var(--ink-3)}
-.album-view .avh-when .i{width:14px;height:14px;color:var(--ink-3);transform:rotate(-90deg)}.album-view .avh-when[aria-expanded=true] .i{transform:rotate(90deg)}
-.avh-sep{width:1px;height:24px;background:var(--rule-2);margin:0 6px;flex:none}
-.album-view .avh-restore{padding:0 20px;border-radius:8px;font-weight:600;white-space:nowrap}
-.avh-bar[aria-busy=true] .avh-restore{cursor:progress}
-.avh-error{position:absolute;left:50%;bottom:calc(100% + 8px);transform:translateX(-50%);margin:0;padding:6px 12px;border-radius:8px;background:var(--screen-2);border:1px solid var(--rule-2);color:var(--cut);font-size:13px;white-space:nowrap}
-.album-view .avh-row{display:grid;grid-template-columns:30px minmax(0,1fr);gap:0 14px;align-items:center;width:100%;min-height:58px;padding:8px 10px;border-radius:8px;text-align:left}
-.album-view .avh-row:hover{background:var(--screen-3)}.album-view .avh-row[aria-current=true]{background:var(--accent-soft,var(--tungsten-dim))}
-.avh-cover{container-type:inline-size;position:relative;width:30px;height:40px;border-radius:2px;box-shadow:0 0 0 1px #8080804a;overflow:hidden}
-.avh-main{min-width:0}.avh-main b{display:block;font-size:14.5px;font-weight:550;line-height:1.45;font-variant-numeric:tabular-nums}.avh-main small{display:block;font-size:12.5px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.album-view[data-skin=phone] .avh-bar{border-radius:999px;background:var(--screen);border-color:var(--rule)}.album-view[data-skin=phone] .avh-step{border-radius:50%}.album-view[data-skin=phone] :is(.avh-when,.avh-restore){border-radius:999px}
-@container(min-width:641px){.av-pop--versions{right:auto;top:auto;left:50%;bottom:92px;transform:translateX(-50%);width:400px;padding:6px;border-radius:14px;max-height:min(420px,calc(100% - 180px))}}
-@container(max-width:640px){
-.av-base.is-past .av-scroll{padding-bottom:148px}
-.avh-bar,.album-view[data-skin=phone] .avh-bar{left:0;right:0;bottom:0;transform:none;max-width:none;flex-wrap:wrap;justify-content:space-between;gap:4px 0;padding:8px 12px max(20px,env(safe-area-inset-bottom));border-radius:0;border-width:1px 0 0;box-shadow:none}
-.album-view .avh-when{flex:1;justify-content:center}.avh-sep{display:none}.album-view .avh-restore{flex-basis:100%}
+.dialog.avh-bar{display:flex;position:absolute;z-index:20;left:50%;bottom:24px;transform:translateX(-50%);max-width:calc(100% - 32px)}
+.avh-strip{display:flex;gap:12px;margin:0 -16px;padding:4px 20px;overflow-x:auto;scrollbar-width:none}
+.avh-strip button{flex:none;width:78px;padding:0;border:0;background:none;color:var(--ink-3);font:400 var(--t-meta)/1.4 var(--sans);font-variant-numeric:tabular-nums;text-align:center;cursor:pointer}
+.avh-strip button:disabled{opacity:.5;cursor:default}
+.avh-strip .ae-mini{border-radius:6px;margin-bottom:8px}
+.avh-strip b,.avh-strip small{display:block;font:inherit;white-space:nowrap}
+.avh-strip [aria-current=true]{color:var(--accent-text);font-weight:600}
+.avh-strip [aria-current=true] .ae-mini{outline:2.5px solid var(--tungsten);outline-offset:2.5px}
+.dialog__body>.avh-meta{margin:14px 0 0;font-size:var(--t-ui);line-height:1.45;color:var(--ink-2);text-align:center;font-variant-numeric:tabular-nums}
+.avh-meta[role=alert]{color:var(--cut)}
+.avh-bar .dialog__body{padding-bottom:16px}
+.avh-bar .dialog__foot>.btn{flex:1}
+.avh-bar[aria-busy=true] .btn{cursor:progress}
+@media(max-width:760px){
+.dialog.avh-bar{left:0;right:0;bottom:0;transform:none;max-width:none;margin:0}
 .avh-chip{font-size:11px;padding:0 7px}
 }
 `;

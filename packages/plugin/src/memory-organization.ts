@@ -2,7 +2,7 @@ import { createCompressionState, compressionPanel, segments } from "./dashboard/
 import { parseStoryTime, sceneNumbers, contiguousSourceRangeSelection, type MemoryGroupingResult } from '@rcm/shared';
 import { displayText } from './translation.js';
 import type { TranslationDisplay } from './types.js';
-import { btn, empty, escapeHtml, fold, icon, menu, notice, row } from './dashboard/film/ui.js';
+import { btn, cells, empty, escapeHtml, fold, icon, menu, notice, row } from './dashboard/film/ui.js';
 
 export interface OrganizationRange {
   id: string; startOrdinal: number; endOrdinal: number; sourceMessageIds: string[]; eligible: boolean;
@@ -161,7 +161,7 @@ export function memoryOrganization(view: OrganizationView, memories: any[], tran
   const header = `<div class="intro org-intro">${back('organization-close','타임라인')}<h1 class="pagetitle">기억 정리·압축</h1></div>
     ${segments("정리 모드","organization-tab",view.tab,{organize:"원문 정리",compress:"기억 압축"},"org-tabs-main")}`;
   const error = view.error ? notice(view.error,{tone:"cut",errorReport:view.errorReport}) : "";
-  if (view.tab === "compress") return `<div class="organization">${header}${error}${compressionPanel(view,translations,display)}</div>`;
+  if (view.tab === "compress") return `<div class="organization${view.compressSubTab === "list" && view.mobileDetail ? " is-detail" : ""}">${header}${error}${compressionPanel(view,memories,translations,display)}</div>`;
   const focused = view.data.ranges.find((row) => row.id === view.focusedId);
   const candidates = [...view.data.groups.filter((row) => row.status !== 'capsuled').map((row) => ({ ...row, key: `group:${row.id}`, label: '묶기' })),
     ...view.data.regenerations.map((row) => ({ ...row, key: `regeneration:${row.id}`, label: row.mode === 'episode' ? '구간 재생성' : '이후 기억 재생성' })),
@@ -184,7 +184,7 @@ export function memoryOrganization(view: OrganizationView, memories: any[], tran
     return `<div data-range-id="${html(range.id)}" class="org-range${view.highlightedIds.includes(range.id) ? ' is-hl' : ''}${range.memoryExcluded ? ' is-excluded' : ''}">
       ${row({slug:meta,slugEnd:`기억 ${range.memoryIds.length}개`,title,sub:range.memoryExcluded?"원문 제외됨":range.reason ?? undefined,
         action:"organization-detail",data:{id:range.id},current:range.id===view.focusedId})}${rowExclusion(range)}</div>`;
-  }).join("");
+  });
   const role = (value: string) => value === 'user' ? '사용자' : value === 'assistant' ? '캐릭터' : '시스템';
   const roleKind = (value: string) => value === 'user' ? 'user' : value === 'assistant' ? 'char' : 'sys';
   const preview = (value: string | null) => (value ?? '').replace(/\s+/g, ' ').trim().slice(0, 220) || '원문을 사용할 수 없어요';
@@ -199,13 +199,13 @@ export function memoryOrganization(view: OrganizationView, memories: any[], tran
       : memories.filter((memory) => focused.memoryIds.includes(memory.id)))
     : [];
   const details = focused
-    ? `<article class="reader"><div class="reader__bar">${back('organization-list', '구간 목록')}</div><h2 class="reader__title">${rangeLabel(focused)}</h2>${focused.reason ? notice(focused.reason) : ''}<div class="org-detail__action">${action('organization-add-memory', '+ 빠진 기억 추가', focused.id, Boolean(view.busy || !focused.additionEligible))}${action('regenerate-episode','↻ 이 구간 다시 만들기',focused.id,!!view.busy || !focused.eligible)}${exclusionAction(focused)}${menu({ label: '구간 더보기', items: [{ label: '여기부터 다시 만들기', icon: 'refresh', action: 'regenerate-canonical', data: { id: focused.id }, disabled: Boolean(view.busy || !focused.eligible) }] })}</div><h3 class="org-h">연결된 기억 <span class="n">${linkedMemories.length}</span></h3>${memoryList(linkedMemories, translations, display)}${sourceHeader}${sources}</article>`
+    ? `<article class="reader"><div class="reader__bar">${back('organization-list', '구간 목록')}</div><h2 class="reader__title">${rangeLabel(focused)}</h2>${focused.reason ? notice(focused.reason) : ''}<div class="org-detail__action">${action('organization-add-memory', '빠진 기억 추가', focused.id, Boolean(view.busy || !focused.additionEligible))}${action('regenerate-episode','이 구간 다시 만들기',focused.id,!!view.busy || !focused.eligible)}${exclusionAction(focused)}${menu({ label: '구간 더보기', items: [{ label: '여기부터 다시 만들기', icon: 'refresh', action: 'regenerate-canonical', data: { id: focused.id }, disabled: Boolean(view.busy || !focused.eligible) }] })}</div><h3 class="org-h">연결된 기억 <span class="n">${linkedMemories.length}</span></h3>${memoryList(linkedMemories, translations, display)}${sourceHeader}${sources}</article>`
     : empty('원문 구간을 선택해 주세요', '목록에서 연결된 기억과 원문을 확인할 수 있어요.');
   const holds = (view.data.legacyHolds ?? []).map((hold) => `<div class="msg msg--warning"><span class="msg__icon">${icon('alert')}</span><div><strong>이전 수동 보류가 남아 있어요</strong><p>이미 처리된 기억은 유지하고, 미처리 원문만 다시 준비해요.</p>${action('organization-release-hold', '수동 보류 해제', hold.id)}</div></div>`).join('');
-  const pending = candidates.length ? `<section class="org-work"><h3 class="org-h">확인할 작업 <span class="n">${candidates.length}</span></h3>${candidates.map((item) => row({ title: item.label, end: `<span class="org-state">${candidateState(item.status)}</span>`, action: 'organization-candidate', data: { id: item.key }, current: item.key === view.candidateId })).join('')}</section>` : '';
+  const pending = candidates.length ? `<section class="org-work"><h3 class="org-h">확인할 작업 <span class="n">${candidates.length}</span></h3>${cells(candidates.map((item) => row({ title: item.label, end: `<span class="org-state">${candidateState(item.status)}</span>`, action: 'organization-candidate', data: { id: item.key }, current: item.key === view.candidateId })))}</section>` : '';
   const applied = activeGroups.length ? fold('적용된 묶기', activeGroups.map((group) => `<div class="org-applied"><span>${html(group.title)}</span>${btn('묶기 해제', { kind: 'quiet', action: 'organization-ungroup', data: { id: group.id } })}</div>`).join(''), { count: activeGroups.length }) : '';
   const search = `<div class="org-find"><form id="organization-search-form" class="org-find__q"><label class="org-find__field">${icon('search')}<input name="query" type="search" enterkeyhint="search" value="${html(view.search ?? '')}" placeholder="원문 검색" maxlength="500" aria-label="원문 검색"></label>${view.search ? btn('지우기', { kind: 'quiet', action: 'organization-clear-search', data: { id: '' } }) : ''}</form><form id="organization-jump-form" class="org-find__n"><label class="org-find__field"><span aria-hidden="true">#</span><input name="ordinal" type="number" inputmode="numeric" enterkeyhint="go" min="1" step="1" value="${html(view.jump ?? '')}" placeholder="메시지" aria-label="메시지 번호로 이동"></label></form></div>${view.searchStatus ? `<p class="sub org-find__status" role="status">${html(view.searchStatus)}</p>` : ''}`;
-  const list = `<div class="listcol">${search}${holds}${pending}${applied}<div class="list tl-rows" data-preserve-scroll="organization-list">${rows || empty('아직 원문 구간이 없어요', '원문이 동기화되면 여기에 구간이 나타나요.')}</div></div>`;
+  const list = `<div class="listcol">${search}${holds}${pending}${applied}<div class="tl-rows" data-preserve-scroll="organization-list">${cells(rows) || empty('아직 원문 구간이 없어요', '원문이 동기화되면 여기에 구간이 나타나요.')}</div></div>`;
   const busy = view.busy ? `<div class="notice" role="status">${icon('clock')}<span>처리 예상량을 확인하고 있어요…</span></div>` : '';
   return `<div class="organization${view.mobileDetail ? ' is-detail' : ''}">${header}${busy}${error}<div class="split">${list}<div class="readercol" data-preserve-scroll="reader:organization:${escapeHtml(view.candidateId)}">${view.candidateId ? candidateDetail(view, memories, translations, display) : view.addition ? additionForm(view, sourceDisplay) : details}</div></div></div>`;
 }

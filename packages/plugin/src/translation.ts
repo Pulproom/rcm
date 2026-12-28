@@ -1,8 +1,8 @@
 declare const __RCM_DISTRIBUTION__: boolean;
 import type { CachedTranslation, DashboardTranslations } from "@rcm/shared";
 import { recordDashboardTranslationLookup, recordDashboardTranslationWork } from "./dashboard/load-timing.js";
-import { memoryLocationTranslationRecords, withSceneTranslationContext, prepareTranslationSources, shownAsWritten, type TranslationSource, type TranslationRecord } from "@rcm/shared";
-import { SETTINGS_FAILURE_GUIDANCE, settingsFailureCode, settingsFailureMessage, auxiliaryUsageMetadata } from "@rcm/shared";
+import { prepareTranslationSources, shownAsWritten, type TranslationSource, type TranslationRecord } from "@rcm/shared";
+import { settingsFailureCode, settingsFailureMessage, auxiliaryUsageMetadata } from "@rcm/shared";
 import { risuModelSlot, runRisuModel } from "./worker.js";
 import { estimateTokens, splitAuxiliarySource, withAuxiliaryStoryFraming, planTranslation, translationSystemPrompt, validateTranslation, translationTimeoutMs, TranslationError, sanitizeDiagnosticText, prepareAuxiliaryText } from "@rcm/shared";
 import type { RuntimeState, TranslationDisplay, TranslationProvider } from "./types.js";
@@ -10,7 +10,7 @@ import type { MemoryLanguage } from "@rcm/shared";
 import { ServerClient } from "./api-client.js";
 import { addLog, isChatMemoryEnabled } from "./settings.js";
 import { retryAfterMs } from "./server-errors.js";
-import { translationParts, splitTranslationBatch, untranslatedParts, TRANSLATION_CONTEXT_LIMITS, type TranslationBatch, type TranslationRequest } from "@rcm/shared";
+import { translationParts, splitTranslationBatch, untranslatedParts, type TranslationBatch, type TranslationRequest } from "@rcm/shared";
 import { readerReferences } from "./context.js";
 
 const chatTranslationGeneration = new Map<string, number>();

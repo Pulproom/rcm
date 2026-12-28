@@ -1,5 +1,5 @@
 import { withKoreanParticle, type GapRecoveryStatus } from '@rcm/shared';
-import { btn, escapeHtml, icon, iconBtn } from './film/ui.js';
+import { btn, escapeHtml, icon, iconBtn, sheetHtml } from './film/ui.js';
 import { sceneNumbers, storyScenes } from './scenes.js';
 
 type Hole = GapRecoveryStatus['holes'][number] & Partial<GapRecoveryStatus['results'][number]> & {jobIds?: string[]};
@@ -74,10 +74,10 @@ export function recoveryProgress(done: number, total: number): string {
 export function recoverySheet(status: GapRecoveryStatus, memories: any[]): string {
   const s = recoverySummary(status);
   const turns = s.rows.reduce((n, row) => n + (row.turnCount ?? row.sourceMessageIds.length), 0);
-  return `<div class="gap-sheet__head"><h2 id="gap-title">${s.started && !s.running ? '빠진 기억을 채웠어요' : `중간에 빠진 기억 ${s.rows.length}곳`}</h2>${btn('닫기', { kind: 'quiet', icon: 'close', action: 'gap-close' })}</div><p class="sub">${s.started ? escapeHtml(s.text) : '장면 기억만 만들고 관계·약속은 그대로 둬요.'}</p><ul class="gap-holes">${s.rows.map(row => {
+  return sheetHtml({ id: 'gap-title', title: s.started && !s.running ? '빠진 기억을 채웠어요' : `중간에 빠진 기억 ${s.rows.length}곳`, closeAttrs: ' data-action="gap-close"', body: `<p class="dialog__text">${s.started ? escapeHtml(s.text) : `${turns}턴에서 장면 기억만 만들고, 관계·약속은 그대로 둬요.`}</p><ul class="cells gap-holes">${s.rows.map(row => {
     const failed = row.status === 'failed';
     const result = row.result?.outcome === 'created' ? row.result.memories.map(memory => `새 기억 「${memory.title}」`).join(' · ')
       : row.result?.outcome === 'nothing_to_add' ? '더할 장면이 없었어요' : failed ? row.error || '다시 시도해 주세요' : row.jobId ? '기억 만드는 중' : '아직 만들지 않았어요';
     return `<li class="${failed ? 'is-bad' : row.result ? 'is-done' : 'is-pending'}">${icon(failed ? 'alert' : row.result ? 'check' : 'film')}<div><b>${escapeHtml(recoveryLocation(row, memories))}</b><span class="n">${row.turnCount ?? row.sourceMessageIds.length}턴</span><p>${escapeHtml(result)}${failed && row.result ? `<br>${escapeHtml(row.error)}` : ''}</p></div>${failed ? btn('다시 시도', { kind: 'quiet', action: 'gap-retry', data: { jobIds: JSON.stringify(row.jobIds ?? [row.jobId]) } }) : ''}</li>`;
-  }).join('')}</ul><div class="gap-sheet__foot"><span class="sub">${s.rows.length}곳 · ${turns}턴</span><div class="actions">${!s.started ? btn('나중에', { kind: 'quiet', action: 'gap-close' }) + btn('빠진 기억 만들기', { kind: 'primary', action: 'gap-start' }) : btn('확인', { kind: 'primary', action: 'gap-close' })}</div></div>`;
+  }).join('')}</ul>`, foot: !s.started ? btn('나중에', { kind: 'quiet', action: 'gap-close' }) + btn('빠진 기억 만들기', { kind: 'primary', action: 'gap-start' }) : btn('확인', { kind: 'primary', action: 'gap-close' }) });
 }

@@ -35,6 +35,8 @@ export type LockHomeInput = {
   alerts: Array<{ tone: "cut" | "wait"; text: string; body?: string; action?: string; data?: Record<string, string>; actions?: NotificationAction[] }>;
   /** App notices (update, backfill, lineage…) rendered as they are, above the notifications. */
   noticesHtml: string;
+  /** Upkeep that can wait, shown after the story. */
+  quietNoticeHtml?: string;
   emptyTitle: string;
 };
 
@@ -55,7 +57,7 @@ const notification = (opts: { tone: string; iconName: string; head: string; meta
  */
 export function renderLockHome(input: LockHomeInput): string {
   const widgetItems: Array<{ value: string; label: string; action: string; data: Record<string, string>; due?: boolean }> = [
-    { value: String(input.overdue), label: "기한 지난 약속", action: "tab", data: { tab: "world" }, due: input.overdue > 0 },
+    ...(input.overdue > 0 ? [{ value: String(input.overdue), label: "기한 지난 약속", action: "tab", data: { tab: "world" }, due: true }] : []),
     ...(input.daysTogether === null ? [] : [{ value: `D+${input.daysTogether}`, label: "함께한 날", action: "", data: {} }]),
     { value: String(input.scenes), label: "함께한 장면", action: "tab", data: { tab: "timeline" } },
   ];
@@ -84,6 +86,7 @@ export function renderLockHome(input: LockHomeInput): string {
         action: "tab", data: { tab: "world" },
       })
       : "",
+    input.quietNoticeHtml ?? "",
   ].filter(Boolean).join("");
 
   // Below the lock screen, the widget page: everything the Film home shows, one card per subject.
@@ -104,9 +107,8 @@ export function renderLockHome(input: LockHomeInput): string {
   const widgetPage = `${calendar}${chapter}${pairs}${recent}${sent}${processing}${widgetPickerBtn}`;
 
   return `<div class="lock"><h1 class="sr-only">홈</h1><div class="lock__wall" aria-hidden="true"></div>
-    <button type="button" data-action="open-christmas-mail" class="lock-post" aria-label="크리스마스 우체통" title="크리스마스 우체통"></button>
     <section class="lock__time"><p class="lock__date${/^\d{1,2}\.\d{1,2}$/.test(input.date ?? "") ? "" : " lock__date--free"}">${escapeHtml(input.latest ? input.date ?? "—" : input.title)}</p>${input.latest ? "" : `<p class="lock__day">첫 장면을 기다리고 있어요</p>`}<div class="lock__widgets">${widgets}</div></section>
-    <div class="lock__side"><section class="lock__notes" aria-label="알림">${input.noticesHtml}${notes}</section>
+    <div class="lock__side">${/* It scrolls with this column, so it never sits on a widget. */ ""}<button type="button" data-action="open-christmas-mail" class="lock-post" aria-label="우체통" title="우체통"></button><section class="lock__notes" aria-label="알림">${input.noticesHtml}${notes}</section>
     ${widgetPage ? `<section class="lock__more" aria-label="위젯">${widgetPage}</section>` : ""}</div>
   </div>`;
 }

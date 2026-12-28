@@ -7,6 +7,23 @@ import { isChatMemoryEnabled, saveSettings, resolveChatSetting } from "../settin
 import { invalidateChatTranslations } from "../translation.js";
 type FormValues = Record<string, FormDataEntryValue>;
 type ChatSettingsPatch = Pick<PluginSettings, "characterEnabled" | "chatEnabled" | "chatCatchUpPending" | "includeUserMessages" | "pairProgress" | "upcomingOccasions" | "memoryOnlyInjection" | "defaultChatEnabled" | "defaultIncludeUserMessages" | "defaultPairProgress" | "defaultUpcomingOccasions" | "defaultMemoryOnlyInjection">;
+/** What 이 채팅 can set apart from every chat, by the name of its control. `common` is the control every chat shares. */
+export const SCOPED_SETTINGS: Record<string, { label: string; common: string; unit?: string }> = {
+  chatEnabled: { label: "RCM 사용", common: "defaultChatEnabled" },
+  profile: { label: "채팅 유형", common: "defaultProfile" },
+  memoryLanguage: { label: "기억을 적는 언어", common: "defaultMemoryLanguage" },
+  extractionGroupTurns: { label: "한 번에 정리할 턴", common: "defaultExtractionGroupTurns", unit: "턴" },
+  includeUserMessages: { label: "유저 메시지도 기억에 포함", common: "defaultIncludeUserMessages" },
+  chatMemoryBudget: { label: "기억 주입량", common: "defaultMemoryBudget" },
+  memoryOnlyInjection: { label: "기억만 보내기", common: "defaultMemoryOnlyInjection" },
+  pairProgress: { label: "진도 알리기", common: "defaultPairProgress" },
+  upcomingOccasions: { label: "다가오는 일정 알리기", common: "defaultUpcomingOccasions" },
+};
+
+export function dashboardChat(data: Partial<DashboardData>, chatId: string | undefined): any | undefined {
+  return data.chatId === chatId && data.currentChat !== undefined ? data.currentChat : data.adminChats?.find(chat => chat.id === chatId);
+}
+
 export interface ChatSettingsChange {
   characterEnabled: boolean;
   effectiveEnabled: boolean;
@@ -129,7 +146,7 @@ export function readChatMemorySettings(state: RuntimeState, values: FormValues, 
 export function assertChatMemoryLanguageSupported(state: RuntimeState, memoryLanguage: MemoryLanguage, verifiedHealth: DashboardData["health"]): void {
   if (state.current && memoryLanguage !== resolveChatSetting(state.settings, "memoryLanguages", state.current.chatId)
     && (Number(verifiedHealth?.apiRevision ?? 0) !== RCM_API_REVISION || !verifiedHealth?.capabilities?.multilingualCanonicalMemory)) {
-    throw new Error("현재 RCM 서버 계약에서만 기억 정본 언어를 변경할 수 있어요.");
+    throw new Error("현재 RCM 서버 계약에서만 기억을 적는 언어를 변경할 수 있어요.");
   }
 }
 
@@ -224,15 +241,9 @@ export function applyCurrentChatSettings(state: RuntimeState, change: ChatSettin
 }
 
 export function syncChatEnabledControl(root: HTMLElement, checked: boolean): void {
-  const chat = root.querySelector<HTMLInputElement | HTMLSelectElement>('[name="chatEnabled"]');
-  if (chat)
-    chat.disabled = chat instanceof HTMLSelectElement ? false : !checked;
   const note = root.querySelector<HTMLElement>("[data-character-disabled]");
   if (note)
     note.hidden = checked;
-  const usual = root.querySelector<HTMLElement>("[data-character-enabled-note]");
-  if (usual)
-    usual.hidden = !checked;
 }
 
 /** Keep custom fields and the inherited-budget hint in sync without rerendering a dirty form. */
@@ -246,21 +257,6 @@ export function syncMemoryBudgetControls(root: ParentNode): void {
     custom.disabled = select.disabled || custom.hidden;
     field.querySelector<HTMLElement>("small")!.hidden = !(Number(select.value === "inherit" ? commonValue : select.value === "custom" ? custom.value : select.value) > 12_000);
   });
-}
-
-/** Update scope state in-place so unsaved edits survive navigation and live status polls. */
-export function syncScopedSettingsControls(root: ParentNode): void {
-  let count = 0;
-  root.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-scoped-setting]").forEach(control => {
-    const own = !control.disabled && control.value !== "" && control.value !== "inherit";
-    if (own) count++;
-    const wrap = control.closest(".scope-control");
-    wrap?.classList.toggle("is-own", own); wrap?.classList.toggle("is-following", !own);
-  });
-  const label = root.querySelector("[data-scope-count]");
-  if (label) label.textContent = `이 채팅만 따로 정한 항목 ${count}개`;
-  const reset = root.querySelector<HTMLButtonElement>('[data-action="reset-scoped-settings"]');
-  if (reset) reset.disabled = count === 0;
 }
 
 /** Browser-owned numeric validity distinguishes an incomplete number from an intentionally empty scope. */

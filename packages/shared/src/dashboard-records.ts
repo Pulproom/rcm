@@ -38,9 +38,6 @@ export const predicateLabel = (value: unknown): string => PREDICATE_LABELS[Strin
 
 const norm = (value: unknown): string => String(value ?? "").normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase();
 const ordinal = (value: unknown): number | null => value === null || value === undefined || value === "" || !Number.isFinite(Number(value)) ? null : Number(value);
-const escapeHtml = (value: unknown): string => String(value ?? "")
-  .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
-  .replaceAll('"', "&quot;").replaceAll("'", "&#039;");
 
 export const assertionChainKey = (item: any): string => `assertion:${norm(item?.subject)}|${norm(item?.predicate)}${item?.socialRelation ? `|${JSON.stringify([item.socialRelation.kind, item.socialRelation.direction, norm(item.socialRelation.target)])}` : ""}`;
 export const beliefChainKey = (item: any): string => `belief:${norm(item?.holder)}|${norm(item?.subject)}|${norm(item?.predicate)}`;

@@ -10,7 +10,9 @@ import { reopenSeedsBySource } from "./story-seeds.js";
 import { syncManualCognition } from "./social-knowledge.js";
 import { invalidateAutomaticTransitions, rebaseCorrectionsAfterTailRollback } from "./user-corrections.js";
 import { UNCORRECTED_SQL } from "./user-correction-sql.js";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
+import { sha256 } from "./source-fingerprint.js";
+export { sha256 } from "./source-fingerprint.js";
 import { canonicalizeSourceText, defaultCanonicalizationPolicy, isImageOnlySourceChange, type ChatMessageSnapshot, type MessageLifecycle, type TurnPrepareRequest } from "@rcm/shared";
 import type { RcmDatabase } from "./db.js";
 import { applyHostVisibilityProjection } from "./host-visibility.js";
@@ -250,8 +252,6 @@ export function hasDerivedState(db: RcmDatabase, chatId: string): boolean {
   ) as { present: number } | undefined;
   return Boolean(row?.present);
 }
-
-export const sha256 = (value: string): string => createHash("sha256").update(value).digest("hex");
 
 function desiredLifecycle(messages: ChatMessageSnapshot[], index: number): MessageLifecycle {
   const message = messages[index];

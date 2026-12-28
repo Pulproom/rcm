@@ -1,6 +1,6 @@
 import { addLog, saveSettings } from "./settings.js";
 import type { ChatLineageStatus, MemoryLanguage } from "@rcm/shared";
-import type { PluginSettings, RuntimeState } from "./types.js";
+import type { RuntimeState } from "./types.js";
 import type { ServerClient } from "./api-client.js";
 import { makePrepareRequest, readCurrentContext } from "./context.js";
 import { isChatUpgrading, runBackgroundChatWrite } from "./activity-state.js";

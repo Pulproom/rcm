@@ -10,12 +10,10 @@ import {
   parseIsoDate,
   storyTimeToIsoDate,
   upcomingCalendarEvents,
-  weekdayOfIsoDate,
   type CalendarEvent,
   type CalendarRecurrence,
 } from "./calendar.js";
-import { birthdayPeople, buildAnniversaries, calculateOccasions, latestStoryTime, occasionOffsetLabel } from "./occasions.js";
-import { isPersonEntityType } from "./entity-identity.js";
+import { birthdayPeople, buildAnniversaries, calculateOccasions, latestStoryTime } from "./occasions.js";
 import type { DashboardModel as DashboardData } from "./dashboard-model.js";
 type CalendarText = (text: string, translated: string | undefined, display: TranslationDisplay) => string;
 const rawText: CalendarText = text => text;
@@ -72,9 +70,6 @@ export interface CalendarViewState {
   busy?: boolean;
 }
 
-const WEEKDAYS_KO = ["일", "월", "화", "수", "목", "금", "토"] as const;
-const RECURRENCE_LABELS: Record<CalendarRecurrence, string> = { once: "한 번만", monthly: "매월", yearly: "매년" };
-
 /** The dashboard's "today": the status-window date read this turn, else the latest recorded scene. */
 export function currentStoryTime(data: Pick<DashboardData, "memories" | "storyNow">): string | null {
   return storyNowTime(data.storyNow) ?? latestStoryTime({ memories: data.memories as any[] });
@@ -101,12 +96,6 @@ export function resolveCalendarAnchor(data: Pick<DashboardData, "memories" | "st
   const month = view?.month ?? baseMonth;
   const selectedDate = parseIsoDate(view?.selectedDate) ? view!.selectedDate! : baseDate;
   return { asOfIso, year, month, selectedDate, hasStoryDate: asOfIso !== null };
-}
-
-function formatOffsetBadge(diff: number | null | undefined): string {
-  if (diff === null || diff === undefined) return "";
-  if (diff === 0) return "기준일";
-  return diff > 0 ? `D-${diff}` : `D+${Math.abs(diff)}`;
 }
 
 function collectDatedSchedules(
@@ -408,4 +397,3 @@ export function buildUpcomingCalendarEntries(
     || a.title.localeCompare(b.title),
   );
 }
-

@@ -1,6 +1,6 @@
 import { renderAlbumForBoard } from "./album/board-render.js";
 import { buildAlbumPhotoList, createAlbumViewController } from "./dashboard/album-editor.js";
-import { dashboardStylesheet, confirmDashboard } from "./dashboard.js";
+import { dashboardStylesheet } from "./dashboard.js";
 import { ALBUM_BLOCK_KINDS, type AlbumMaterials, type AlbumMaterialItem, ALBUM_THEMES, AlbumBondSchema, albumTurningPoints, resolveAlbumTint, AlbumDocumentSchema, type AlbumItem, type AlbumUpdateCandidates, albumTogetherItems, type AlbumTogetherRecords } from "@rcm/shared";
 import { albumClient } from "./album/api.js";
 import { ALBUM_FONT_LINKS } from "./album/themes/index.js";
@@ -323,9 +323,15 @@ export async function showAlbumPreview(params: URLSearchParams): Promise<void> {
     const controller = createAlbumViewController(root, api, { toast: message => { const toast = document.createElement("p"); toast.setAttribute("role","status"); toast.textContent=message; toast.style.cssText="position:fixed;z-index:100;bottom:24px;left:24px;right:24px;background:var(--screen);color:var(--ink);padding:16px"; root.append(toast); setTimeout(()=>toast.remove(),4000); }, host: imageHost,
       render: () => { const markup = controller.render(); if (markup !== previousMarkup) { previousMarkup = markup; root.innerHTML = markup; } },
       closed: () => { const url = new URL(location.href); url.searchParams.set("album", "shelf"); location.href = url.href; },
-      confirm: message => confirmDashboard(message),
     });
-    if (params.get("album") === "update") await controller.openAlbumUpdate(doc.id); else if (params.get("album") === "versions") { await controller.openAlbumVersions(doc.id); for (let n = Number(params.get("step")) || 0; n > 0; n--) { root.querySelector<HTMLButtonElement>(".avh-step")?.click(); await new Promise(r => setTimeout(r, 30)); } if (params.get("list") === "1") root.querySelector<HTMLButtonElement>(".avh-when")?.click(); } else if (params.get("album") === "board") await controller.openAlbumBoard(doc.id); else if (mode === "edit") await controller.openAlbumEdit(doc.id); else await controller.openAlbumView(doc.id);
+    if (params.get("album") === "update") await controller.openAlbumUpdate(doc.id);
+    else if (params.get("album") === "versions") {
+      await controller.openAlbumVersions(doc.id);
+      const step = Number(params.get("step"));
+      if (step > 0) root.querySelectorAll<HTMLButtonElement>('[data-album-action="album-version-pick"]')[step]?.click();
+    } else if (params.get("album") === "board") await controller.openAlbumBoard(doc.id);
+    else if (mode === "edit") await controller.openAlbumEdit(doc.id);
+    else await controller.openAlbumView(doc.id);
     if (params.get("album") === "photos") root.querySelector<HTMLButtonElement>('[data-edit-action="photo"]')?.click();
 
   } catch {

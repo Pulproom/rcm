@@ -8,7 +8,6 @@ import type { RcmDatabase } from "./db.js";
 import { applyExtractionAuditPatch } from "./extraction-audit.js";
 import { completeExtractionJob } from "./extraction-completion.js";
 import { inspectDraftEvidence, rescueDraftDialogues } from "./evidence-review.js";
-import { prepareReconciliation } from "./reconciliation.js";
 import { recordProgressSent, prepareStateExtraction } from "./state-extraction.js";
 import {
   auditExtractionWithServerLlm, reconcileWithServerLlm, repairPassageAccessWithServerLlm,
