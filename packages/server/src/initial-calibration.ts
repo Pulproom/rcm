@@ -17,9 +17,11 @@ import { RELATIONSHIP_AXES } from "./relationship-scale.js";
 import { storeSetupRecognition, updateSetupRecognition } from "./setup-recognition.js";
 import { deletionGuard, rememberUserDeletion } from "./user-deletions.js";
 import { addressTermAliasGuard } from "./social-knowledge.js";
+import { reconcileSetupQueue } from "./setup-storage.js";
 
 export interface InitialCalibrationView {
   status: InitialCalibrationStatus;
+  job?: { id: string; phase: "waiting" | "running" | "retrying" };
   origin?: InitialCalibrationOrigin;
   fingerprint?: string;
   confirmationRequired: boolean;
@@ -34,8 +36,13 @@ export function initialCalibrationView(db: RcmDatabase, chatId: string): Initial
     locked_at AS lockedAt,last_error AS lastError,confirmed_at AS confirmedAt,updated_at AS updatedAt
     FROM initial_calibrations WHERE chat_id=?`).get(chatId) as Record<string, any> | undefined;
   if (!row) return { status: "unseeded", confirmationRequired: false, locked: false };
+  const job = row.status === "queued" ? db.prepare(`SELECT id,
+    CASE WHEN status='leased' AND leased_until>=? THEN 'running' WHEN attempts>0 THEN 'retrying' ELSE 'waiting' END phase
+    FROM jobs WHERE chat_id=? AND type='initial_calibration' AND status IN ('queued','leased') LIMIT 1`)
+    .get(Date.now(), chatId) as InitialCalibrationView["job"] : undefined;
   return {
     status: row.status,
+    ...(job ? { job } : {}),
     origin: row.origin,
     fingerprint: row.fingerprint ?? undefined,
     confirmationRequired: row.confirmationRequired === 1,
@@ -164,6 +171,21 @@ export function materializeInitialRelationshipProjections(db: RcmDatabase, chatI
   }, 0))();
 }
 
+/** Only the job shown in the confirmation dialog can be revoked. */
+export function cancelInitialCalibration(db: RcmDatabase, chatId: string, jobId: string): boolean {
+  return db.transaction(() => {
+    const cancelled = db.prepare(`UPDATE jobs SET status='cancelled',lease_owner=NULL,leased_until=NULL,updated_at=?
+      WHERE id=? AND chat_id=? AND type='initial_calibration' AND status IN ('queued','leased')
+      AND json_extract(payload_json,'$.upgradeRunId') IS NULL
+      AND EXISTS (SELECT 1 FROM initial_calibrations WHERE chat_id=? AND status='queued')
+      RETURNING json_extract(payload_json,'$.previousSetup') AS previousSetup`)
+      .get(Date.now(), jobId, chatId, chatId) as {previousSetup:string|null} | undefined;
+    if (!cancelled) return false;
+    reconcileSetupQueue(db, chatId, cancelled.previousSetup);
+    return true;
+  })();
+}
+
 export function resolveInitialCalibrationConfirmation(db: RcmDatabase, chatId: string, action: "confirm" | "skip"): { forceBackfill: boolean; extractionReview?: boolean; backfillRunId?: string; alreadyResolved?: boolean } {
   assertSetupLineageResolved(db, chatId);
   const row = db.prepare(`SELECT status,pending_force_backfill AS forceBackfill,pending_extraction_review AS extractionReview
@@ -174,6 +196,7 @@ export function resolveInitialCalibrationConfirmation(db: RcmDatabase, chatId: s
     return { forceBackfill: false, alreadyResolved: true };
   }
   if (action === "confirm" && row.status !== "awaiting_confirmation") throw new Error("Initial calibration is not awaiting confirmation");
+  if (row.status === "queued") throw new Error("진행 중인 초기 분석을 먼저 취소해 주세요.");
   db.transaction(() => {
     if (action === "skip") {
       resetProgress(db,chatId,"setup");
@@ -191,6 +214,7 @@ export function resolveInitialCalibrationConfirmation(db: RcmDatabase, chatId: s
     }
     db.prepare("UPDATE initial_calibrations SET status=?,confirmed_at=?,setup_json=NULL,last_error=NULL,updated_at=? WHERE chat_id=?")
       .run(action === "confirm" ? "ready" : "skipped", Date.now(), Date.now(), chatId);
+    if (action === "skip") reconcileSetupQueue(db, chatId);
   })();
   const latestJob = db.prepare("SELECT payload_json FROM jobs WHERE chat_id=? AND type='initial_calibration' ORDER BY created_at DESC,rowid DESC LIMIT 1").get(chatId) as { payload_json: string } | undefined;
   let backfillRunId: string | undefined;

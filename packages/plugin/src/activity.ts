@@ -7,6 +7,7 @@ import { recheckHeldSources, observeCurrentHostGeneration, readCurrentChatPresen
 import { SERVER_STATUS_TIMEOUT_MS, ServerRequestError, type ServerClient } from "./api-client.js";
 import type { RuntimeState } from "./types.js";
 import { drainWorker, heartbeatServerWorker, reconcileAutomaticServerPause } from "./worker.js";
+import { createWorkerWatch } from "./worker-watch.js";
 import { ServerCompatibilityError, isServerApiIncompatible, describeServerConnectionIssue, isServerConfigured, noteServerConnectionFailure, noteServerConnectionSuccess } from "./connection.js";
 import { syncQuizEnabled } from "./quiz-sync.js";
 import { isChatMemoryEnabled } from "./settings.js";
@@ -88,11 +89,13 @@ export function installActivityCoordinator(state: RuntimeState, client: ServerCl
   let prefetchRevision: string | undefined;
   let prefetchPending: TranslationSource[] = [];
   let prefetchNextAt = 0;
+  const pendingTranslations = () => prefetchPending.length > 0 && prefetchPending[0]?.chatId === state.current?.chatId
+    && backgroundTranslationEnabled(state);
+  const prefetchDue = (now: number) => !prefetchBusy && now >= prefetchNextAt && !translationCooldownMs();
   // Skip only the server summary. The host scan and deferred writes still run.
   let idleStatus: { chatId: string; serverUrl: string; token: string; nextAt: number } | undefined;
   let polling = false;
   let refreshRequested = false;
-  let quietSince = Date.now();
   let observation: string | undefined;
   let heartbeatVersion: string | undefined;
   let combinedConnection: string | undefined;
@@ -106,28 +109,32 @@ export function installActivityCoordinator(state: RuntimeState, client: ServerCl
   const quiet = () => !fastStatus() && !state.serverWorker?.globalQueuedJobs && !state.settings.workerPaused
     && !state.statusStale && !state.activityStatusError && !state.serverConnectionIssue
     && !currentLineageOperation(state) && !hasHeldSourceRecheck(state, state.current?.chatId ?? "")
-    && !prefetchPending.length;
+    && !pendingTranslations();
   const resetQuiet = () => {
-    quietSince = Date.now();
     heartbeatVersion = undefined;
     heartbeatAbort?.abort();
   };
   // Keep the host scan independent of the network wait, including same-slot copies.
   const wake = (explicit: boolean) => {
     if (unloaded || state.unloaded) return;
-    if (explicit) { resetQuiet(); combined = undefined; idleStatus = undefined; }
+    if (explicit) {
+      if (stream.active) stream.refresh();
+      else { resetQuiet(); combined = undefined; idleStatus = undefined; }
+    }
     if (polling) { refreshRequested = true; return; }
     clearTimeout(state.activityTimer);
     state.activityTimer = window.setTimeout(() => void run(), 0);
   };
+  const stream = createWorkerWatch(state, client, () => wake(false));
+  // Older servers and hosts that buffer responses use the versioned wait.
   const heartbeat = async () => {
-    if (unloaded || state.unloaded) return;
+    if (unloaded || state.unloaded || stream.active) return;
     const scope = connection(), revision = state.statusSummaryRevision ?? 0;
     const started = Date.now();
-    const age = started - quietSince;
-    const interval = quiet() && heartbeatVersion ? age >= 300_000 ? 60_000 : age >= 240_000 ? 45_000 : age >= 180_000 ? 30_000 : 15_000 : 15_000;
     const controller = new AbortController();
-    const waitMs = watching && heartbeatVersion ? 15_000 : interval - 15_000;
+    // The server wakes on changes every second and renews its lease at both ends.
+    // Start waiting as soon as we have a version, even in a short session.
+    const waitMs = !heartbeatVersion ? 0 : watching ? 40_000 : quiet() ? 45_000 : 0;
     heartbeatAbort = controller;
     try {
       const result = await heartbeatServerWorker(state, client, waitMs
@@ -138,7 +145,6 @@ export function installActivityCoordinator(state: RuntimeState, client: ServerCl
       if (result?.chatStatus && (state.statusSummaryRevision ?? 0) === revision) {
         combinedConnection = scope;
         const next = result.idleWatch?.version;
-        if (result.idleWatch?.busy || !next || next !== heartbeatVersion) quietSince = Date.now();
         heartbeatVersion = result.idleWatch?.busy && !watching ? undefined : next;
         if (canWatch || !fastStatus()) {
           combined = { ...result.chatStatus, worker: state.serverWorker };
@@ -157,7 +163,7 @@ export function installActivityCoordinator(state: RuntimeState, client: ServerCl
       // Re-arm active waits without a 15s gap. Bound rapid replies (e.g. an
       // incident still awaiting acknowledgement) to the old 1s polling rate.
       const delay = watching ? Math.max(0, started + 1_000 - Date.now()) : controller.signal.aborted && waitMs ? 0 : 15_000;
-      if (!unloaded && !state.unloaded) state.serverHeartbeatTimer = window.setTimeout(() => void heartbeat(), delay);
+      if (!unloaded && !state.unloaded && !stream.active) state.serverHeartbeatTimer = window.setTimeout(() => void heartbeat(), delay);
     }
   };
   const readPresence = () => state.dashboardOpen && state.current ? Promise.resolve({chatId:state.current.chatId,chatTitle:state.current.chatTitle,
@@ -247,6 +253,13 @@ export function installActivityCoordinator(state: RuntimeState, client: ServerCl
       }
       if (isServerConfigured(state.settings) && !isServerApiIncompatible(state)) await flushBackgroundChatWrites(state, client);
       if (!sameConnection()) return 1_000;
+      const streaming = stream.sync();
+      if (streaming) {
+        clearTimeout(state.serverHeartbeatTimer);
+        if (heartbeatAbort) resetQuiet();
+        combined = undefined;
+        watching = false;
+      }
       if (!isServerConfigured(state.settings)) {
         idleStatus = undefined;
         state.activityReady = true;
@@ -272,20 +285,25 @@ export function installActivityCoordinator(state: RuntimeState, client: ServerCl
           if (currentLineageOperation(state)?.status === "running") {
             return 1_000;
           }
-          const currentObservation = signature(state);
-          if (!watching && (!quiet() || observation !== currentObservation)) resetQuiet();
-          observation = currentObservation;
-          const needsStatus = combined || refreshRequested || !idleStatus || idleStatus.chatId !== chatId
-            || idleStatus.serverUrl !== pollServerUrl || idleStatus.token !== pollToken || (now >= idleStatus.nextAt && combinedConnection !== connection())
-            || !state.activityReady || state.statusStale || state.activityStatusError || state.serverConnectionIssue
-            || (!watching && fastStatus())
-            || currentLineageOperation(state) || hasHeldSourceRecheck(state, chatId) || prefetchPending.length > 0;
+          let needsStatus = state.statusStale || hasHeldSourceRecheck(state, chatId) || (pendingTranslations() && prefetchDue(now));
+          if (streaming) {
+            needsStatus ||= stream.changed;
+          } else {
+            const currentObservation = signature(state);
+            if (!watching && (!quiet() || observation !== currentObservation)) resetQuiet();
+            observation = currentObservation;
+            needsStatus ||= !!combined || refreshRequested || !idleStatus || idleStatus.chatId !== chatId
+              || idleStatus.serverUrl !== pollServerUrl || idleStatus.token !== pollToken || (now >= idleStatus.nextAt && combinedConnection !== connection())
+              || !state.activityReady || !!state.activityStatusError || !!state.serverConnectionIssue
+              || (!watching && fastStatus()) || !!currentLineageOperation(state);
+          }
           if (needsStatus) {
             idleStatus = undefined;
             refreshRequested = false;
             const startedRevision = state.statusSummaryRevision ?? 0;
             requestCurrent = () => sameConnection() && state.current?.chatId === chatId && (state.statusSummaryRevision ?? 0) === startedRevision;
-            const cached = combinedConnection === connection() ? combined : undefined;
+            const cached = streaming ? stream.read() : combinedConnection === connection() ? combined : undefined;
+            if (streaming && !cached) return 1_000;
             combined = undefined;
             const result = cached ?? await client.request<StatusResponse>(`/v1/chats/${encodeURIComponent(chatId)}/status`, {}, SERVER_STATUS_TIMEOUT_MS);
             if (requestCurrent() && (await readPresence()).chatId !== chatId) {
@@ -293,6 +311,7 @@ export function installActivityCoordinator(state: RuntimeState, client: ServerCl
               return 1_000;
             }
             if (!requestCurrent()) {
+              if (streaming) stream.refresh();
               return 1_000;
             }
             const heldSource = hasHeldSourceRecheck(state, chatId);
@@ -345,10 +364,9 @@ export function installActivityCoordinator(state: RuntimeState, client: ServerCl
             }
             const serverUrl = state.settings.serverUrl;
             const revision = JSON.stringify([serverUrl, result.serverInstanceId, chatId, result.translationRevision, state.settings.translationProvider]);
-            if (backgroundTranslationEnabled(state) && !prefetchBusy && now >= prefetchNextAt
+            if (backgroundTranslationEnabled(state) && prefetchDue(now)
               && result.memoryLanguage !== "ko" && Number(result.progress?.memories ?? 0) > 0 && result.serverInstanceId
-              && (revision !== prefetchRevision || prefetchPending.length > 0)
-              && !translationCooldownMs()) {
+              && (revision !== prefetchRevision || prefetchPending.length > 0)) {
               prefetchBusy = true; prefetchNextAt = now + 30_000;
               const current = () => !unloaded && state.current?.chatId === chatId && state.settings.serverUrl === serverUrl
                 && isChatMemoryEnabled(state.settings, chatId, state.current?.chatId === chatId ? state.current.characterId : undefined);
@@ -374,6 +392,12 @@ export function installActivityCoordinator(state: RuntimeState, client: ServerCl
               chatId, serverUrl: pollServerUrl, token: pollToken, nextAt: Date.now() + IDLE_STATUS_INTERVAL_MS,
             };
             observation = signature(state);
+          }
+        } else if (streaming) {
+          if (stream.changed) {
+            stream.read();
+            state.activityReady = true;
+            noteServerConnectionSuccess(state);
           }
         } else {
           idleStatus = undefined;
@@ -431,7 +455,7 @@ export function installActivityCoordinator(state: RuntimeState, client: ServerCl
       if (!unloaded && !state.unloaded) {
         // Keep the host scan on its own clock. Only the network read moves to
         // the existing heartbeat, after the initial or explicit status read.
-        const watch = canWatch && fastStatus() && !!idleStatus && !state.settings.workerPaused
+        const watch = !stream.active && canWatch && fastStatus() && !!idleStatus && !state.settings.workerPaused
           && !state.statusStale && !state.serverConnectionIssue && !state.activityStatusError;
         if (watch !== watching) {
           watching = watch;
@@ -446,12 +470,22 @@ export function installActivityCoordinator(state: RuntimeState, client: ServerCl
     }
   };
   state.requestActivityRefresh = () => wake(true);
+  // A live wait already watches the queue. Reuse its renewal instead of
+  // starting a second heartbeat from the generation or visibility hooks.
+  if (typeof client.heartbeat === "function") state.requestWorkerHeartbeat = () => {
+    if (unloaded || state.unloaded || stream.active || heartbeatAbort || watching) return;
+    clearTimeout(state.serverHeartbeatTimer);
+    state.serverHeartbeatTimer = window.setTimeout(() => void heartbeat(), 0);
+  };
+  const wakeWorker = () => {
+    if (!stream.active) return drainWorker(state, client);
+  };
   const visible = () => {
     if (document.visibilityState !== "visible") return;
     state.requestActivityRefresh?.();
-    if (!state.mainRequest?.preparing) void observeCurrentHostGeneration(state).then(() => drainWorker(state, client));
+    if (!state.mainRequest?.preparing) void observeCurrentHostGeneration(state).then(wakeWorker);
   };
-  const online = () => { state.requestActivityRefresh?.(); void drainWorker(state, client); };
+  const online = () => { state.requestActivityRefresh?.(); void wakeWorker(); };
   if (typeof document !== "undefined") document.addEventListener("visibilitychange", visible);
   window.addEventListener?.("online", online);
   if (typeof client.heartbeat === "function") {
@@ -461,11 +495,13 @@ export function installActivityCoordinator(state: RuntimeState, client: ServerCl
   void run();
   void risuai.onUnload(() => {
     unloaded = true;
+    stream.stop();
     clearTimeout(state.activityTimer);
     clearTimeout(state.serverHeartbeatTimer);
     heartbeatAbort?.abort();
     if (typeof document !== "undefined") document.removeEventListener("visibilitychange", visible);
     window.removeEventListener?.("online", online);
     state.requestActivityRefresh = undefined;
+    state.requestWorkerHeartbeat = undefined;
   });
 }

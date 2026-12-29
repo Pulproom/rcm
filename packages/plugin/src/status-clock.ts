@@ -1,4 +1,4 @@
-import { parseStatusDate, parseStatusClock, type StatusClockSource, type StatusClockSetting, type StoryNow } from "@rcm/shared";
+import { parseIsoDate, parseStatusDaypart, storyNowTime, parseStatusDate, parseStatusClock, type StatusClockSource, type StatusClockSetting, type StoryNow } from "@rcm/shared";
 import type { RuntimeState } from "./types.js";
 import { saveSettings } from "./settings.js";
 import { cachedSourceReceipt } from "./api-client.js";
@@ -104,7 +104,7 @@ export function detectStatusClock(pool: ClockRegex[], messages: ClockMessage[], 
     if (!best || best[1] < 2) continue;
     const [dateGroup, count] = best;
     const timeGroup = [dateGroup, dateGroup + 1, dateGroup - 1].filter(group => group > 0)
-      .map(group => [group, matches.filter(match => parseStatusClock(match[group])).length] as const)
+      .map(group => [group, matches.filter(match => parseStatusClock(match[group]) || parseStatusDaypart(match[group])).length] as const)
       .sort((a, b) => b[1] - a[1])[0];
     candidates.push({ ...source, dateGroup, ...(timeGroup && timeGroup[1] > 0 ? { timeGroup: timeGroup[0] } : {}),
       matchRatio: matches.length / recent.length, dateRatio: count / matches.length });
@@ -119,8 +119,10 @@ export function readStatusClock(setting: StatusClockSetting | undefined, message
     if (!match) continue;
     const date = parseStatusDate(match[setting.source.dateGroup], clock);
     if (!date) continue;
-    const time = date.time ?? (setting.source.timeGroup ? parseStatusClock(match[setting.source.timeGroup]) : undefined);
-    return { ...date, ...(time ? { time } : {}), messageId: message.id };
+    const adjacent = setting.source.timeGroup ? match[setting.source.timeGroup] : undefined;
+    const time = date.time ?? parseStatusClock(adjacent);
+    const daypart = date.daypart ?? parseStatusDaypart(adjacent);
+    return { date: date.date, ...(time ? { time } : daypart ? { daypart } : {}), messageId: message.id };
   }
 }
 export function currentStatusClock(state: RuntimeState, chatId: string, chat?: any): StoryNow | undefined {
@@ -174,9 +176,10 @@ export function scheduleStatusClock(state: RuntimeState, character: any, chat: a
 
 export function statusClockHint(now: StoryNow | undefined, source?: StatusClockSource): string {
   if (!now || !source) return "상태창 날짜를 찾지 못해서 기억 기준 날짜를 써요.";
+  if (!parseIsoDate(now.date)) return `지금 ${storyNowTime(now)} · ${source.dateGroup}번 칸에서 읽었어요.`;
   const date = new Date(`${now.date}T${now.time ?? "00:00"}:00Z`);
   const day = new Intl.DateTimeFormat("ko-KR", { month: "long", day: "numeric", weekday: "short", timeZone: "UTC" }).format(date);
-  const time = now.time ? ` ${new Intl.DateTimeFormat("ko-KR", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "UTC" }).format(date)}` : "";
+  const time = now.time ? ` ${new Intl.DateTimeFormat("ko-KR", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "UTC" }).format(date)}` : now.daypart ? " " + now.daypart : "";
   return `지금 ${day}${time} · ${source.dateGroup}번 칸에서 읽었어요.`;
 }
 

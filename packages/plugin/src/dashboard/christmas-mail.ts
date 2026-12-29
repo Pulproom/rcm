@@ -2,7 +2,7 @@ import { estimateTokens, LETTER_OCCASIONS, type LetterOccasion, type ChristmasLe
 import type { RuntimeState } from "../types.js";
 import type { ServerClient } from "../api-client.js";
 import { loadSetupPicker, readSetupHost, translatorLore } from "../setup-sources.js";
-import { resolveUserPersonaName } from "../persona.js";
+import { resolveUserPersona } from "../persona.js";
 import { AuxiliaryModelTimeoutError } from "../worker.js";
 import { composeLetter, EmptyLetterError, LetterDuringChatError, LETTER_TIMEOUT_MINUTES, letterLimit, recentLetterTurns, writeChristmasLetter } from "../christmas-letter.js";
 import { triggerBackupDownload } from "./data-actions.js";
@@ -221,9 +221,15 @@ export function openChristmasMail(state: RuntimeState, client: ServerClient, cha
     const settings = () => risuai.getDatabase(["maxContext","maxResponse","personas","selectedPersona"]);
     const [picker,initial,host,db] = await Promise.all([loadSetupPicker(state,chatId),
       authors.length === 1 ? materials(authors[0]!.name) : undefined,readSetupHost(),settings()]);
-    if (picker.fallback || host.chatId !== chatId || resolveUserPersonaName(db,host.chat) !== current?.identityHints.userPersonaName)
+    const personaSource = picker.items.find(item => item.kind === "persona");
+    const samePersona = (database: typeof db, chat: typeof host.chat) => {
+      const active = resolveUserPersona(database, chat);
+      return active.name === current?.identityHints.userPersonaName && active.prompt === (personaSource?.raw ?? "");
+    };
+    if (picker.fallback || host.chatId !== chatId || !samePersona(db,host.chat))
       throw new Error("Card unavailable");
     const description = picker.items.find(item => item.kind === "description")?.parsed.trim() || "";
+    const personaDescription = personaSource?.parsed.trim() || "";
     const botNote = String(host.character?.translatorNote ?? "").trim();
     const lore = picker.items.filter(item => item.kind === "lore" && item.parsed.trim());
     const preferred = state.settings.translationUseLoreNote ? translatorLore(picker.items,state.settings.translationLoreNoteName) : undefined;
@@ -289,15 +295,15 @@ export function openChristmasMail(state: RuntimeState, client: ServerClient, cha
         dialog.querySelector("#post-cost")!.textContent = sender.disabled ? "인물 기억을 불러오고 있어요…" : "보내는 사람을 선택해 주세요.";
         return;
       }
-      const draft = composeLetter({occasion,context,recipient,description,limit,turns:turns.slice(-Number(count.value)),
+      const draft = composeLetter({occasion,context,recipient,description,persona:personaDescription,limit,turns:turns.slice(-Number(count.value)),
         lore:settingsLore,translatorNotes});
       dialog.querySelector("#post-count")!.textContent = [
-        description ? "봇 설명" : "",draft.story && "줄거리", draft.memories && "기억 "+draft.memories+"개",
+        description && "봇 설명",personaDescription && "페르소나",draft.story && "줄거리", draft.memories && "기억 "+draft.memories+"개",
         draft.current && "현재",draft.relationships && "관계", "최근 "+draft.turns+"턴",
         translatorNotes.length && "번역\u00a0노트\u00a0"+translatorNotes.length+"개",
       ].filter(Boolean).join(" · ");
       dialog.querySelector("#post-cost")!.textContent = `입력 약 ${draft.tokens.toLocaleString()} / ${limit.toLocaleString()}토큰` +
-        (draft.tooLarge ? " · 카드, 로어북이나 번역 노트를 줄여 주세요." : "");
+        (draft.tooLarge ? " · 카드, 페르소나, 로어북이나 번역 노트를 줄여 주세요." : "");
       send.disabled = draft.tooLarge;
       return draft;
     }
@@ -348,7 +354,7 @@ export function openChristmasMail(state: RuntimeState, client: ServerClient, cha
       const [fresh,now] = await Promise.all([readSetupHost(),settings()]);
       const latest = fresh.chatId === chatId ? await readTurns(fresh.chat) : [];
       if (!dialog.open || !sameServer() || fresh.chatId !== chatId || state.current?.chatId !== chatId ||
-        resolveUserPersonaName(now,fresh.chat) !== resolveUserPersonaName(db,host.chat) ||
+        !samePersona(now,fresh.chat) ||
         letterLimit(now) !== limit || fresh.character?.chaId !== host.character?.chaId ||
         (useBotNote?.checked && String(fresh.character?.translatorNote ?? "").trim() !== botNote) ||
         JSON.stringify(latest) !== JSON.stringify(turns)) {

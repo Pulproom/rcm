@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { RcmDatabase } from "./db.js";
-import { providerFailureMetadata, settingsFailureCode, projectRisuAuxiliaryCallDiagnostic, processingRunId } from "@rcm/shared";
+import { CONNECTION_FAILURE_LABELS, providerFailureMetadata, settingsFailureCode, projectRisuAuxiliaryCallDiagnostic, processingRunId } from "@rcm/shared";
 
 export const PROCESSING_RETENTION_DAYS = 30;
 export const PROCESSING_CALLS_PER_CHAT = 10_000;
@@ -61,17 +61,49 @@ BEGIN
 END;
 `;
 
+const failureLabels: Record<string,string> = {
+  ...CONNECTION_FAILURE_LABELS,
+  FORBIDDEN: '접근 거부 (403)', UNAUTHORIZED: '서버 인증 실패', AUXILIARY_AUTH_FAILED: '보조 모델 인증 실패',
+  SERVER_SETUP_REQUIRED: '서버 연결 설정 필요', SERVER_LLM_UNAVAILABLE: '서버 보조 모델 연결 필요',
+  AUXILIARY_PROVIDER_REJECTED: '모델 요청 거절', JSON_MODE_UNSUPPORTED: 'JSON 응답 미지원',
+  PROVIDER_OPTION_UNSUPPORTED: '요청 옵션 미지원', AUXILIARY_STREAM_UNREADABLE: '응답 스트림 읽기 실패',
+  ABORTED_OR_TIMEOUT: '중단 또는 시간 초과', AUXILIARY_INPUT_BUDGET_EXCEEDED: '입력 토큰 한도 초과',
+  AUXILIARY_INPUT_TOO_LARGE: '입력 길이 초과', AUXILIARY_REPAIR_TOO_LARGE: '보완 요청 길이 초과',
+  AUXILIARY_STATE_INPUT_TOO_LARGE: '상태 입력 길이 초과', ATOMIC_TURN_TOO_LARGE: '한 턴의 입력 길이 초과',
+  MODEL_OUTPUT_TRUNCATED: '모델 응답 잘림', STORY_SUPPORT_INVALID: '줄거리 근거 번호 오류',
+  VALIDATION_FAILED: '응답 검증 실패', INVALID_REPAIR_SYNTAX: '보완 응답 형식 오류',
+  INVALID_REPAIR_CONTENT: '보완 응답 내용 오류', UNCHANGED_INVALID_REPAIR: '보완 후에도 같은 오류',
+  REPAIR_BUDGET_EXHAUSTED: '보완 횟수 소진', MODEL_CALL_BUDGET_EXHAUSTED: '모델 호출 횟수 소진',
+  SOURCE_PDF_REJECTED: 'PDF 원문 거절 · 텍스트로 다시 보냄',
+  LEASE_EXPIRED: '작업 제어권 만료', WORKER_RELEASED: '작업 중단 · 제어권 반환',
+};
+
+// Old history may retain only a code and a generic label after queue cleanup.
+export function recordedFailure(code: string) {
+  return /^HTTP_[1-5]\d\d$/.test(code) ? { status: Number(code.slice(5)) } : { code };
+}
+
+export function processingFailureReason(code: string | null, previous: string | null = null): string | null {
+  if (!code) return previous;
+  if (Object.hasOwn(failureLabels, code)) return failureLabels[code]!;
+  const failure = recordedFailure(code);
+  const known = settingsFailureCode(failure);
+  if (known && failureLabels[known]) return failureLabels[known];
+  if (failure.status) return `공급자 오류 ${failure.status}`;
+  return previous;
+}
+
 // Product error codes only. Never retain provider output or a job's source text.
 export function processingFailure(error: unknown): { code: string; reason: string } {
   const metadata = providerFailureMetadata(error);
-  const candidate = metadata.code ?? settingsFailureCode(error);
+  // Some validators throw "CODE: details" without a separate code field.
+  const message = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  const marker = /^([A-Z][A-Z0-9_]{0,79}):/.exec(message)?.[1];
+  const candidate = metadata.code ?? (marker && Object.hasOwn(failureLabels,marker) ? marker : settingsFailureCode(error));
   const code = typeof candidate === 'string' && /^[A-Z][A-Z0-9_]{0,79}$/.test(candidate) ? candidate
     : metadata.status ? `HTTP_${metadata.status}` : error instanceof SyntaxError || (error as any)?.name === 'ZodError' ? 'VALIDATION_FAILED' : 'CALL_FAILED';
-  const reason = code === 'SOURCE_PDF_REJECTED' ? 'PDF 원문 거절 · 텍스트로 다시 보냄' : /TIMEOUT/.test(code) ? '시간 초과' : code === 'LEASE_EXPIRED' ? '작업 제어권 만료' : code==='WORKER_RELEASED' ? '작업 중단 · lease 반환'
-    : /VALID|JSON|REPAIR|TRUNCATED/.test(code) ? '응답 검증 실패'
-    : /AUTH|HTTP_40[13]/.test(code) ? '인증 실패' : /429|RATE_LIMIT/.test(code) ? '요청 한도 초과'
-    : /^HTTP_/.test(code) ? `공급자 오류 ${metadata.status ?? code.slice(5)}` : '호출 실패';
-  return { code, reason };
+  const reason = processingFailureReason(code) ?? processingFailureReason(settingsFailureCode(error) ?? null);
+  return { code, reason: reason ?? '호출 실패' };
 }
 
 export function processingTokens(usage: any): { input: number | null; output: number | null } {

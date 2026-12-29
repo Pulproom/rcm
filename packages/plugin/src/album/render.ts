@@ -1,3 +1,4 @@
+import { hasOuterQuotes } from "../dialogue-quotes.js";
 import { ALBUM_THEMES, albumDay, albumDayDots, albumPeriod, albumPeriodDots, albumPromiseDay, albumDateFormat, albumLine, albumLyricLines, albumParticle, albumPromiseStatus, albumStatusLabel, parseStoryTime, resolveAlbumTint, albumCoverQuote, sortAlbumItemsByDate, sortAlbumFirsts, type AlbumBlock, type AlbumBlockKind, type AlbumDocument, type AlbumItem, albumGalleryLayout, albumDefaultFit, albumImageRatio, albumPhotoRatio, albumPhotoGroupLayout, type AlbumPhotoFit, type AlbumPhotoShape, type AlbumImageSize, type AlbumTheme } from "@rcm/shared";
 import { escapeHtml as esc, icon } from "../dashboard/film/ui.js";
 import { albumThemeCss, albumThemeVoice } from "./themes/index.js";
@@ -187,7 +188,8 @@ function readingLine(q: AlbumItem, c: Context): string {
   const f = fields(q, c), key = textKey(q);
   let text = f.get(key, "p");
   if (readingSkin(c).lyricColumn) text = `<p class="alb-field"${editAttr("field", key, c)}>${albumLyricLines(albumLine(q)).map(line => `<span>${esc(line)}</span>`).join("")}</p>`;
-  return wrap(q, "rd-line", `${c.options.mode === "edit" ? '<button type="button" class="quote-x" data-album-action="quote-remove" aria-label="대사 지우기">×</button>' : ""}${text}${q.fields.speaker ? `<cite>${f.get("speaker", "span")}</cite>` : ""}`, c, "blockquote");
+  const className = c.theme === "holiday" && hasOuterQuotes(albumLine(q)) ? "rd-line is-quoted" : "rd-line";
+  return wrap(q, className, `${c.options.mode === "edit" ? '<button type="button" class="quote-x" data-album-action="quote-remove" aria-label="대사 지우기">×</button>' : ""}${text}${q.fields.speaker ? `<cite>${f.get("speaker", "span")}</cite>` : ""}`, c, "blockquote");
 }
 function readingScene(s: AlbumItem, c: Context): string {
   const f = fields(s, c), day = albumDay(s.fields.date), place = s.fields.location ?? "";

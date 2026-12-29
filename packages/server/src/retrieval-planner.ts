@@ -10,15 +10,18 @@ export function querySourceRows(db: RcmDatabase, chatId: string, ids: string[]) 
 }
 
 /** Automatic query text is composed only after the server exclusion check. */
-export function sourceQuerySignals(db: RcmDatabase, request: TurnPrepareRequest, input: SearchQuerySignal[]): SearchQuerySignal[] {
+export function sourceQueryContext(db: RcmDatabase, request: TurnPrepareRequest, input: SearchQuerySignal[]) {
   const hasProvenance = input.some(signal => signal.sourceMessageIds !== undefined);
   // Old clients do not supply provenance. Once this chat has exclusions, rebuild
   // their automatic query from the submitted source IDs instead of trusting text.
-  if (!hasProvenance && !db.prepare('SELECT 1 FROM messages WHERE chat_id=? AND memory_excluded=1 LIMIT 1').get(request.chatId)) return input;
+  if (!hasProvenance && !db.prepare('SELECT 1 FROM messages WHERE chat_id=? AND memory_excluded=1 LIMIT 1').get(request.chatId)) return { signals: input, lastReply: "" };
   const ids = hasProvenance ? input.flatMap(signal => signal.sourceMessageIds ?? [])
     : request.messages.filter(message => !message.disabled).map(message => message.id);
   const rows = querySourceRows(db, request.chatId, [...new Set(ids)]);
-  return rows.length ? composeQuerySignals(rows) : [{kind:'continuation',text:'continue',weight:0,sourceMessageIds:[]}];
+  const signals: SearchQuerySignal[] = rows.length ? composeQuerySignals(rows) : [{kind:'continuation',text:'continue',weight:0,sourceMessageIds:[]}];
+  const sceneIds = signals.find(signal => signal.kind === "scene")?.sourceMessageIds;
+  const lastReply = rows.filter(row => row.role === "assistant" && sceneIds?.includes(row.id)).at(-1)?.content ?? "";
+  return { signals, lastReply };
 }
 
 interface RankedToken {

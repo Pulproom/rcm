@@ -1,3 +1,4 @@
+import { quoteDialogue } from "../dialogue-quotes.js";
 import { albumDefaultFit, albumFitCrop, albumImageRatio, albumDateFormat, albumDateOnly, albumPlaces, albumPromiseStatus, type AlbumDocument, type AlbumItem, type AlbumBlockKind, type AlbumCrop, type AlbumBlock } from "@rcm/shared";
 import type { AlbumPhoto } from "./api.js";
 import { escapeHtml as esc } from "../dashboard/film/ui.js";
@@ -96,9 +97,9 @@ ${[["기간", period()], ["인물", `${esc(D.me)} · ${esc(D.partner)}`], ["수�
 <div style="font-family:${MONO};font-size:12px;color:${P.mut};">${full(s.date)}${s.time ? " " + esc(s.time) : ""}${s.location ? " · " + esc(s.location) : ""}</div>
 <div style="font-family:${SERIF};font-size:18px;font-weight:700;color:${P.ink};margin:4px 0 6px;">${esc(s.title)}</div>
 <div style="font-size:15px;color:${P.ink};">${esc(s.summary)}</div>
-${s.lines.map(l => `<div style="margin:10px 0 0;padding:8px 12px;border-left:2px solid ${P.acc};background:${grad(P.soft, "rgba(0,0,0,0)", 90)};font-size:14px;color:${P.ink};"><strong style="font-size:12px;color:${P.acc};">${esc(l.speaker)}</strong><br>“${esc(l.text)}”</div>`).join("")}
+${s.lines.map(l => `<div style="margin:10px 0 0;padding:8px 12px;border-left:2px solid ${P.acc};background:${grad(P.soft, "rgba(0,0,0,0)", 90)};font-size:14px;color:${P.ink};"><strong style="font-size:12px;color:${P.acc};">${esc(l.speaker)}</strong><br>${esc(quoteDialogue(l.text))}</div>`).join("")}
 ${s.photos.length ? t.slot(s.date, s.title, s.photos) : ""}</div>`;
-  t.quote = (q) => `<div style="padding:16px 0;border-bottom:1px solid ${P.line};"><div style="font-family:${SERIF};font-size:19px;line-height:1.6;color:${P.ink};">“${esc(q.text)}”</div><div style="font-size:12px;color:${P.mut};margin-top:6px;">— ${esc(q.speaker)}${q.date ? " · " + full(q.date) : ""}</div></div>`;
+  t.quote = (q) => `<div style="padding:16px 0;border-bottom:1px solid ${P.line};"><div style="font-family:${SERIF};font-size:19px;line-height:1.6;color:${P.ink};">${esc(quoteDialogue(q.text))}</div><div style="font-size:12px;color:${P.mut};margin-top:6px;">— ${esc(q.speaker)}${q.date ? " · " + full(q.date) : ""}</div></div>`;
   t.divider = () => `<div style="text-align:center;margin:30px 0 0;">${dot8(P.line)}${dot8(P.acc)}${dot8(P.line)}</div>`;
   t.galleryH = 260;
   return t;
@@ -194,8 +195,8 @@ ${s.photos.length ? t.slot(s.date, s.title, s.photos) : ""}
 <div style="margin-top:16px;font-family:${MONO};font-size:12px;color:${P.acc};">${dot(s.date)}${s.time ? " " + esc(s.time) : ""}${s.location ? " · " + esc(s.location) : ""}</div>
 <div style="font-size:18px;font-weight:700;color:${P.ink};margin:2px 0 6px;">${esc(s.title)}</div>
 <div style="font-size:15px;color:${P.ink};">${esc(s.summary)}</div>
-${s.lines.map(l => `<div style="margin:12px 0 0;padding:10px 14px;background:${grad("#f8f2e5", "#efe5d0")};border-left:3px solid ${P.acc};font-size:16px;color:#4a3426;box-shadow:0 2px 6px rgba(60,40,15,0.12);">“${esc(l.text)}” <span style="font-size:12px;color:${P.mut};">— ${esc(l.speaker)}</span></div>`).join("")}</div>`;
-  t.quote = (q, i) => `<div style="width:86%;margin:${i % 2 ? "14px 0 0 auto" : "14px 0 0 0"};padding:16px 18px;background:${grad(P.white, P.white2)};box-shadow:0 6px 14px rgba(60,40,15,0.18);"><div style="font-size:18px;line-height:1.65;color:#3a2a20;">“${esc(q.text)}”</div><div style="font-size:12px;color:${P.mut};margin-top:6px;">— ${esc(q.speaker)}${q.date ? " · " + dot(q.date) : ""}</div></div>`;
+${s.lines.map(l => `<div style="margin:12px 0 0;padding:10px 14px;background:${grad("#f8f2e5", "#efe5d0")};border-left:3px solid ${P.acc};font-size:16px;color:#4a3426;box-shadow:0 2px 6px rgba(60,40,15,0.12);">${esc(quoteDialogue(l.text))} <span style="font-size:12px;color:${P.mut};">— ${esc(l.speaker)}</span></div>`).join("")}</div>`;
+  t.quote = (q, i) => `<div style="width:86%;margin:${i % 2 ? "14px 0 0 auto" : "14px 0 0 0"};padding:16px 18px;background:${grad(P.white, P.white2)};box-shadow:0 6px 14px rgba(60,40,15,0.18);"><div style="font-size:18px;line-height:1.65;color:#3a2a20;">${esc(quoteDialogue(q.text))}</div><div style="font-size:12px;color:${P.mut};margin-top:6px;">— ${esc(q.speaker)}${q.date ? " · " + dot(q.date) : ""}</div></div>`;
   t.divider = () => `<div style="width:50%;margin:34px auto 0;">${strip(8)}</div>`;
   t.galleryH = 260;
   return t;

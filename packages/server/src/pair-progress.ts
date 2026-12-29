@@ -304,11 +304,10 @@ function itemPhrases(pair: PairProgress, item: PairProgressItem): string[] {
   });
 }
 
-export function renderPairProgress(pairs: PairProgress[], activeNames: string[] = [], { budget = 120, initialSetupOnly = false } = {}): string {
+export function renderPairProgress(pairs: PairProgress[], activeNames: string[] = [], { budget = 120 } = {}): string {
   const active = new Set(activeNames.map(normalizeEntityName));
   const lines: string[] = [];
-  const introduction = initialSetupOnly ? "No record yet" : "No record yet. Play these as firsts unless the user establishes otherwise";
-  const wrap = (parts: string[]) => `<not_yet>${introduction}: ${parts.join(". ")}.</not_yet>`;
+  const wrap = (parts: string[]) => `<not_yet>Not yet established between these characters: ${parts.join(". ")}.</not_yet>`;
   const ordered = [...pairs].sort((a, b) => Number(active.has(normalizeEntityName(b.character))) - Number(active.has(normalizeEntityName(a.character))));
   for (const pair of ordered) {
     const prefix = `${xml(pair.persona)} & ${xml(pair.character)} — `;

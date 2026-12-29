@@ -1,3 +1,4 @@
+import { hasOuterQuotes } from "../../dialogue-quotes.js";
 import { avatarColorStyle } from "../person-colors.js";
 export { avatarHue } from "../person-colors.js";
 // Film component helpers. Each returns an HTML string; every label and attribute value is escaped here,
@@ -7,6 +8,12 @@ import { formatStoryTime } from "@rcm/shared";
 export const escapeHtml = (value: unknown): string => String(value ?? "")
   .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
   .replaceAll('"', "&quot;").replaceAll("'", "&#039;");
+
+/** Let the browser supply quotation marks only for bare text. */
+export function inlineQuote(text: string | undefined, className?: string): string {
+  const style = hasOuterQuotes(text ?? "") ? ' style="quotes:none"' : "";
+  return `<q${className ? ` class="${escapeHtml(className)}"` : ""}${style}>${escapeHtml(text)}</q>`;
+}
 
 /** Promise text and its scene fill the row; only the meta line shares space with the menu. */
 export const formatRelativeTime = (value: unknown): string => {

@@ -1,9 +1,9 @@
-import { escapeMemoryText } from "@rcm/shared";
+import { escapeMemoryText, includesPerson, viewpointUnknownTag, type RpProfile } from "@rcm/shared";
 import { automaticPacketBudget } from "./packet-budget.js";
 import { standaloneViewpoint } from "./standalone-lanes.js";
 import { type PacketPricing, chargedSectionTokens } from "./charged-cost.js";
-import { promiseMadeLabel } from "./promise-recency.js";
-import { estimateTokens, standaloneScopeText, storedStoryTimeEnd, storedStoryTimeHasClock } from "@rcm/shared";
+import { promiseDaysAgo, promiseMadeLabel } from "./promise-recency.js";
+import { estimateTokens, standaloneScopeText, isPromiseOverdue, storedStoryTimeEnd } from "@rcm/shared";
 import { emptyPacketManifest } from "./packet-manifest.js";
 import { rankStateEvidence, lastRecordedStateText, stateMcpEvidence, stateEvidenceScope, type StateEvidence } from "./state-evidence.js";
 import type { StateOutcomeCapture } from "./state-outcomes.js";
@@ -22,7 +22,7 @@ export interface AutomaticStateRow {
   active: boolean;
   pinned: boolean;
   alwaysInject?: boolean;
-  /** Both canonical endpoints belong to prepare's resolved sceneCharacters. */
+  /** Both endpoints are participants, not just mentions or retrieval hits. */
   sceneRelationshipPriority?: number;
   relationshipReservation?: "reserved" | "overflow";
   promiseSlot?: "pinned" | "recent";
@@ -31,30 +31,51 @@ export interface AutomaticStateRow {
   continuitySlot?: "state" | "promise";
   relevance: number;
   rank: number;
+  displayPriority?: number;
+  leadPriority?: number;
+  pairKey?: string;
+  personaFirst?: boolean;
 }
 
 /** One author selection; scene identities affect rank and pins, never access. */
 export function automaticStateCandidates(corpus: StateEvidence[], options: {
   perspectives: string[]; activeNames: string[]; query: string; covered: ReadonlySet<string>;
   semantic?: Map<string, number>; latestStoryTime?: number; latestStoryTimeText?: string; trace?: StateOutcomeCapture; memoryOnly?: boolean;
+  recordedThrough?: number | string;
   namesRecognitionIds?: ReadonlySet<string>;
   sceneRecognitionIds?: ReadonlySet<string>;
   sceneCharacters?: readonly string[];
+  persona?: string;
+  mentioned?: readonly string[];
+  profile?: RpProfile;
+  recent?: readonly string[];
   preferredRelationshipNames?: readonly string[];
 }): AutomaticStateRow[] {
   const rows = new Map<string, AutomaticStateRow>();
   const normalize = (name: string) => name.normalize("NFKC").trim().toLocaleLowerCase();
   const active = new Set(options.activeNames.map(normalize));
   const scene = new Set(options.sceneCharacters?.map(normalize));
+  const persona = options.persona && normalize(options.persona);
+  const pairNames = options.sceneCharacters ? new Set([...scene, ...(options.mentioned ?? []).map(normalize)]) : undefined;
+  // Recent cast can connect world-state rows, but never creates a mandatory pair pin.
+  const related = options.profile === "simulation" && pairNames
+    ? new Set([...pairNames, ...(options.recent ?? []).map(normalize)]) : pairNames;
   const preferred = new Set(options.preferredRelationshipNames?.map(normalize));
   const sceneRecognitionIds = options.sceneRecognitionIds ?? new Set<string>();
   const perspective = "narrator";
   const candidates = rankStateEvidence(corpus, options.query, { perspective, archive: true, activeNames: options.activeNames,
-    continuity: true, automaticPromises: true, semantic: options.semantic, trace: options.trace, sceneRecognitionIds });
+    continuity: true, automaticPromises: true, semantic: options.semantic, trace: options.trace, sceneRecognitionIds, pairNames: related });
   for (const [index, { item, score }] of candidates.entries()) {
-    const pinned = item.kind === "basic_relation" && item.subjects.length >= 2 && item.subjects.every(name => active.has(normalize(name)));
+    const subjects = item.subjects.map(normalize);
+    const pair = subjects.length === 2 && ["relationship","basic_relation","recognition"].includes(item.kind);
+    const inScene = pair && subjects.every(name => scene.has(name));
+    const direct = subjects.every(name => (pairNames ?? active).has(name));
+    const pinned = item.kind === "basic_relation" && pair && direct;
+    const leads = subjects.filter(name => preferred.has(name)).length;
+    // Both modes prefer lead pairs. Only Companion breaks ties in favor of the persona.
+    const pairPriority = leads * 2 + Number(options.profile !== "simulation" && !!persona && subjects.includes(persona));
     const sceneRelationship = item.kind === "relationship" && item.current && item.relationship && item.automatic?.summaryReady !== false
-      && [item.relationship.from, item.relationship.to].every(name => scene.has(normalize(name)));
+      && inScene;
     if (options.memoryOnly || !item.alwaysInject && !pinned && !sceneRelationship && !item.promisePinned && !item.promiseRecent && item.sourceIds.length && item.sourceIds.every(id => options.covered.has(id))) {
       options.trace?.record(perspective, item, options.memoryOnly ? "memory_only" : "prompt_covered", { rank: index + 1 });
       continue;
@@ -72,7 +93,11 @@ export function automaticStateCandidates(corpus: StateEvidence[], options: {
       options.trace?.record(perspective, item, "not_rendered", {rank:index + 1,rendered:"omitted_empty"});
       continue;
     }
-    const line = renderAutomaticStateLine(item, options.latestStoryTime, namingInNames, options.latestStoryTimeText);
+    // Relative labels use the packet cutoff, even if the live status clock has advanced.
+    const dated = item.firstMade && options.recordedThrough !== undefined
+      ? { ...item, firstMade: { ...item.firstMade, daysAgo: promiseDaysAgo(storedStoryTimeEnd(item.firstMade.storyTime), options.recordedThrough) } }
+      : item;
+    const line = renderAutomaticStateLine(dated, options.latestStoryTime, namingInNames, options.latestStoryTimeText);
     const change = item.previous;
     const changeNote = change
       ? `\n- ${stateScopePrefix(change.item)}${escapeState(`Previously: ${change.item.dedupeBody && change.item.dedupeBody !== change.item.automatic!.body ? `${change.item.automatic!.subject}: ` : ""}${change.item.automatic!.body}${change.changedAt ? ` until ${change.changedAt}` : ""}`)}` : undefined;
@@ -81,30 +106,35 @@ export function automaticStateCandidates(corpus: StateEvidence[], options: {
     // Canonical scope remains part of the deduplication key.
     // A user pin is a separate delivery slot even when its prose matches an ordinary row.
     const key = `${renderStateLine(item.dedupeText ? { ...item, displayText: item.dedupeText } : item)}\0${dedupeChangeNote ?? ""}\0${item.alwaysInject ? item.id : item.promisePinned ? "pinned" : item.promiseRecent ? "recent" : ""}`;
+    // Half a rank-fusion vote favors connected world threads without admitting unrelated facts.
+    const worldThread = options.profile === "simulation" && item.current && score > 0 && (
+      item.kind === "world_fact" || item.kind === "belief" || (pair && subjects.every(name => related?.has(name))));
+    const relevance = score + (worldThread ? .5 / 61 : 0);
     const previous = rows.get(key);
     if (previous) {
       previous.perspectives.push(perspective);
-      previous.relevance = Math.max(previous.relevance, score);
+      previous.relevance = Math.max(previous.relevance, relevance);
     } else rows.set(key, { item, line, baseLine: line, changeNote, perspectives: [perspective], rank: index + 1,
-      relevance: score,
+      relevance,
       pinned, alwaysInject: item.alwaysInject,
-      ...(item.kind === "recognition" && item.subjects.length === 2 && item.subjects.every(name => scene.has(normalize(name)))
-        ? { sceneRecognitionPriority: item.subjects.filter(name => preferred.has(normalize(name))).length } : {}),
-      ...(sceneRelationship ? { sceneRelationshipPriority: item.subjects.filter(name => preferred.has(normalize(name))).length } : {}),
-      continuitySlot: item.current && item.subjects.some(name => active.has(normalize(name)))
+      ...(item.kind === "recognition" && inScene ? { sceneRecognitionPriority: pairPriority } : {}),
+      ...(sceneRelationship ? { sceneRelationshipPriority: pairPriority } : {}),
+      ...(pair ? { pairKey: JSON.stringify([...subjects].sort()), personaFirst: subjects[0] === persona,
+        displayPriority: inScene ? 2 : direct ? 1 : 0 }
+        : { displayPriority: subjects.some(name => scene.has(name)) ? 2 : subjects.some(name => pairNames?.has(name)) ? 1 : 0 }),
+      leadPriority: pair ? pairPriority : Number(!!persona && subjects.includes(persona)) + Number(leads > 0),
+      continuitySlot: item.current && (pair ? direct : subjects.some(name => active.has(name)))
         ? item.kind === "promise" && item.promiseStatus === "open" ? "promise"
           : ["world_fact", "basic_relation", "relationship", "belief"].includes(item.kind) ? "state" : undefined
         : undefined,
       promiseSlot: item.promisePinned ? "pinned" : item.promiseRecent ? "recent" : undefined,
-      active: item.kind === "recognition" ? sceneRecognitionIds.has(item.id)
+      active: pair && pairNames ? direct : item.kind === "recognition" ? sceneRecognitionIds.has(item.id)
         : [...item.holders, ...item.subjects].some(name => active.has(normalize(name))) });
   }
   const promisePriority = ({ item, active }: AutomaticStateRow): number => {
     if (item.kind !== "promise" || item.promiseStatus !== "open") return 0;
     return overduePromise(item, options.latestStoryTime, options.latestStoryTimeText) ? 2 : Number(active);
   };
-  // The existing lexical/semantic/participant RRF leads; an additional typed
-  // holder/subject link is one channel, never a kind-first ordering.
   return [...rows.values()].sort((a, b) => Number(b.pinned) - Number(a.pinned)
     || (b.relevance + Number(b.active) / 61) - (a.relevance + Number(a.active) / 61)
     || promisePriority(b) - promisePriority(a)
@@ -165,12 +195,11 @@ export function selectAutomaticState(rows: AutomaticStateRow[], budget: number, 
     || (b.item.updatedOrdinal ?? -1) - (a.item.updatedOrdinal ?? -1)
     || (b.item.updatedRevision ?? -1) - (a.item.updatedRevision ?? -1)
     || a.rank - b.rank);
-  const pair = (row: AutomaticStateRow) => JSON.stringify([...row.item.subjects].sort());
-  const topPair = relationships[0] ? pair(relationships[0]) : undefined;
+  const topPair = relationships[0]?.pairKey;
   for (const row of relationships) {
     // Until stored summaries shorten naturally, the leading pair may use the
     // former 480 allowance. Other scene pairs share the new bounded allowance.
-    const relationshipBudget = Math.min(budget * .6, pair(row) === topPair ? Math.max(480, sceneRelationshipAllowance) : sceneRelationshipAllowance);
+    const relationshipBudget = Math.min(budget * .6, row.pairKey === topPair ? Math.max(480, sceneRelationshipAllowance) : sceneRelationshipAllowance);
     row.relationshipReservation = "overflow";
     if (layoutAutomaticState([...reserved, row], pricing).chargedTokens > relationshipBudget
       || layoutAutomaticState([...selected, row], pricing).chargedTokens > budget) continue;
@@ -205,11 +234,17 @@ const rowScopes = (row: AutomaticStateRow) =>
   row.item.kind === "relationship" ? [] : [row.item, ...(row.line !== row.baseLine && row.item.previous ? [row.item.previous.item] : [])]
     .map(stateEvidenceScope);
 
+function holderOnlyRecognition(item: StateEvidence) {
+  if (item.kind !== "recognition") return false;
+  const scope = stateEvidenceScope(item);
+  return scope?.kind === "set" && scope.names.length === 1 && includesPerson(scope, item.subjects[0] ?? "");
+}
+
 function renderAutomaticStateLine(item: StateEvidence, latestStoryTime?: number, namingInNames = false, latestStoryTimeText?: string): string {
   // A basic relation is mutual; an arrow would read as one-sided.
   const subject = item.automatic?.subject ?? item.subjects.join(" → ");
   if (item.kind === "relationship") return `- ${escapeState(subject)}: ${escapeState(item.automatic!.body)}`;
-  const scope = stateScopePrefix(item);
+  const scope = holderOnlyRecognition(item) ? "" : stateScopePrefix(item);
   return `- ${escapeState(item.kind === "basic_relation" ? subject.replaceAll(" → ", " & ") : subject)}${scope ? ` ${scope.trimEnd()}` : ""}: ${escapeState(automaticStateBody(item, latestStoryTime, namingInNames, latestStoryTimeText))}`;
 }
 
@@ -230,10 +265,7 @@ function automaticStateBody(item: StateEvidence, latestStoryTime?: number, namin
 }
 
 function overduePromise(item: StateEvidence, latestStoryTime?: number, latestStoryTimeText?: string): boolean {
-  const due = item.due ? storedStoryTimeEnd(item.due) : undefined;
-  if (item.promiseStatus !== 'open' || due===undefined || latestStoryTime===undefined) return false;
-  return storedStoryTimeHasClock(item.due) && storedStoryTimeHasClock(latestStoryTimeText) ? due<latestStoryTime
-    : Math.floor(due/86400000)<Math.floor(latestStoryTime/86400000);
+  return item.promiseStatus === "open" && isPromiseOverdue(item.due ?? null, latestStoryTimeText ?? null, latestStoryTime);
 }
 
 function stateGroup(item: StateEvidence): number {
@@ -247,19 +279,31 @@ function stateGroup(item: StateEvidence): number {
 
 // Budget probes and final rendering must charge exactly the same grouped text.
 function layoutAutomaticState(rows: AutomaticStateRow[], pricing?: PacketPricing) {
-  const headings = ["Relationships", "Facts of the world", "Goals and beliefs", "Promises (characters may keep, delay or break them)", "Pinned promises", "Recently ended promises", "Who knows whom", "World and secrets"];
+  const headings = ["Relationships", "Facts of the world", "Goals and beliefs", "Promises (characters may keep, delay or break them)", "Pinned promises", "Recently ended promises", "Who knows whom (A → B shows what A knows about B)", "World and secrets"];
   const openPromise = (row: AutomaticStateRow) => Number(row.item.promiseStatus === "open");
+  // Keep both directions adjacent at the best selected rank of the pair within this section.
+  const pairRanks = new Map<string,number>();
+  for (const row of rows) if (row.pairKey) {
+    const key = stateGroup(row.item) + row.pairKey;
+    pairRanks.set(key,Math.min(row.rank,pairRanks.get(key) ?? Infinity));
+  }
+  const position = (row: AutomaticStateRow) => row.pairKey ? pairRanks.get(stateGroup(row.item) + row.pairKey)! : row.rank;
   const ordered = [...rows].sort((a, b) => stateGroup(a.item) - stateGroup(b.item)
-    || (a.item.kind === "promise" && b.item.kind === "promise" ? openPromise(b) - openPromise(a) : 0) || a.rank - b.rank);
+    || (a.item.kind === "promise" && b.item.kind === "promise" ? openPromise(b) - openPromise(a) : 0)
+    || (b.displayPriority ?? 0) - (a.displayPriority ?? 0) || (b.leadPriority ?? 0) - (a.leadPriority ?? 0)
+    || position(a) - position(b)
+    || Number(!!b.personaFirst) - Number(!!a.personaFirst) || a.rank - b.rank);
   const groups = headings.flatMap((heading, index) => {
     const group = ordered.filter(row => stateGroup(row.item) === index);
     if (index === 1 && group.every(row => rowScopes(row).every(scope => !scope))) heading += " (who knows them is not recorded)";
-    return group.length ? [escapeState(heading), ...group.map(row => row.line)] : [];
+    return group.length ? [escapeState(heading), ...group] : [];
   });
   // The final packet consolidator also shares identical lines. Measure that
   // exact form when distinct canonical rows have the same compact presentation.
-  const lines = rows.length ? [...new Set(groups)].join("\n") : "";
-  return { ordered, lines, chargedTokens: chargedSectionTokens(lines ? `<recorded_state>\n${lines}\n</recorded_state>` : "", pricing) };
+  const format = (text: (row: AutomaticStateRow) => string) =>
+    [...new Set(groups.map(entry => typeof entry === "string" ? entry : text(entry)))].join("\n");
+  const lines = format(row => row.line);
+  return { ordered, lines, format, chargedTokens: chargedSectionTokens(lines ? `<recorded_state>\n${lines}\n</recorded_state>` : "", pricing) };
 }
 
 export function renderAutomaticState(rows: AutomaticStateRow[], viewpoint?: string, pricing?: PacketPricing): {
@@ -276,11 +320,17 @@ export function renderAutomaticState(rows: AutomaticStateRow[], viewpoint?: stri
     if (item.kind === "promise") manifest.promiseIds.push(id);
     if (item.relationship) manifest.relationshipPairs.push(item.relationship);
   }
-  const { ordered, lines, chargedTokens } = layoutAutomaticState(rows, pricing);
-  const rendered = standaloneViewpoint(lines, rows.flatMap(rowScopes), viewpoint);
+  const { ordered, lines, format, chargedTokens } = layoutAutomaticState(rows, pricing);
+  const display = (row: AutomaticStateRow) => {
+    if (viewpoint && holderOnlyRecognition(row.item) && !includesPerson(stateEvidenceScope(row.item)!,viewpoint)) {
+      return `- [${escapeState(viewpointUnknownTag(viewpoint))}] ${row.line.slice(2)}`;
+    }
+    return standaloneViewpoint(row.line, rowScopes(row), viewpoint);
+  };
+  const rendered = viewpoint ? format(display) : lines;
   return { xml: rendered ? `<recorded_state>\n${rendered}\n</recorded_state>` : "", manifest,
     tokens: rendered ? estimateTokens(rendered) : 0, chargedTokens,
     lineCount: lines ? lines.split("\n").length : 0,
     linkedDetailIds: rows.flatMap(row => [row.item,...(row.line !== row.baseLine && row.item.previous ? [row.item.previous.item] : [])].flatMap(item=>item.linkedDetailIds ?? [])),
-    snapshots: ordered.map(row => ({ id: row.item.id, text: standaloneViewpoint(row.line, rowScopes(row), viewpoint) })) };
+    snapshots: ordered.map(row => ({ id: row.item.id, text: display(row) })) };
 }

@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { buildMaskToolSources } from "./build-mask-tools.mjs";
-import { pluginBanner, PLUGIN_VERSION } from "./build-banner.mjs";
+import { pluginBanner, pluginNotesDefine, PLUGIN_VERSION } from "./build-banner.mjs";
 import { assertHtmlScriptSafe, makeHtmlScriptSafe } from "./html-script-safe.mjs";
 
 async function finishPluginBundle(file) {
@@ -33,6 +33,7 @@ await build({
   target: "es2022",
   banner: { js: banner },
   define: {
+    ...pluginNotesDefine,
     __RCM_EARLY_NEW_YEAR__: String(Boolean(process.env.RCM_DEV_UPDATE_URL) && process.env.RCM_EARLY_NEW_YEAR === "1"),
   },
   minify: false,
@@ -50,6 +51,7 @@ if (testArtifact) {
     format: "iife",
     target: "es2022",
     banner: { js: banner },
+    define: pluginNotesDefine,
     minify: true,
     sourcemap: false,
   });

@@ -4,7 +4,7 @@ const memoryLocationTranslationRecords = (memory:any):Array<{kind:string;itemId:
 };
 import { memoryIdOf, memoryStoryTime, arrayMatchesPair, itemMatchesPair, memoryMatchesPair, mergePromiseHistory } from "./dashboard-pair-records.js";
 export { itemMatchesPair } from "./dashboard-pair-records.js";
-import { formatStoryTime, parseStoryTime } from "./story-time.js";
+import { formatStoryTime, parseStoryTime, storyDayKey } from "./story-time.js";
 import { storyScenes, sceneNumbers } from "./scene-order.js";
 import type { DashboardModel as DashboardData } from "./dashboard-model.js";
 import { buildAnniversaries, landmarkLabel } from "./occasions.js";
@@ -67,6 +67,7 @@ const ordinalOf = (item: any): number | null => {
 const sceneDate = (storyTime: string | null): { date: string | null; dateKey: string | null; weekday: string | null } => {
   if (!storyTime) return { date: null, dateKey: null, weekday: null };
   const parsed = parseStoryTime(storyTime);
+  if (parsed.dateLabel) return { date: parsed.dateLabel, dateKey: storyDayKey(parsed)!, weekday: null };
   if (parsed.month === undefined || parsed.day === undefined) return { date: storyTime, dateKey: `raw:${storyTime}`, weekday: null };
   const date = formatStoryTime(storyTime, true);
   if (parsed.calendar !== "numeric" || parsed.year === undefined) {
@@ -84,6 +85,7 @@ const sceneTime = (memory: any, storyTime: string | null): string | null => {
   const raw = String(memory?.story_time ?? memory?.storyTime ?? storyTime ?? "").trim();
   const text = formatStoryTime(raw);
   const date = formatStoryTime(raw, true);
+  if (text === date && parseStoryTime(raw).dateLabel) return null;
   if (!text || date === raw) return text || null;
   if (text === date) return null;
   return text.startsWith(`${date} `) ? text.slice(date.length + 1) : text;
@@ -254,22 +256,22 @@ export function buildSceneLog(data: DashboardData, pair: PairSummary, filter: "a
     key: scene.key,
   });
   const filtered = [...usedScenes].filter(matchesFilter);
-  const groups = new Map<string, { date: string | null; dateKey: string | null; weekday: string | null; storyTime: string | null; ordinal: number | null; scenes: Scene[] }>();
+  const groups = new Map<string, Scene[]>();
   for (const scene of filtered) {
     const key = scene.dateKey ?? "__undated__";
-    const group = groups.get(key) ?? { date: scene.date, dateKey: scene.dateKey, weekday: scene.weekday, storyTime: scene.storyTime, ordinal: scene.ordinal, scenes: [] };
-    group.scenes.push(scene);
+    const group = groups.get(key) ?? [];
+    group.push(scene);
     groups.set(key, group);
   }
   const orderedGroups = [...groups.values()].sort((left, right) => {
-    if (left.dateKey === null || right.dateKey === null) return left.dateKey === right.dateKey ? 0 : left.dateKey === null ? 1 : -1;
-    return direction * (Math.min(...left.scenes.map(scene => scene.no)) - Math.min(...right.scenes.map(scene => scene.no)));
+    const a = left[0]!.dateKey, b = right[0]!.dateKey;
+    if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
+    return direction * (Math.min(...left.map(scene => scene.no)) - Math.min(...right.map(scene => scene.no)));
   });
-  return orderedGroups.map((group) => ({
-    date: group.date,
-    weekday: group.weekday,
-    scenes: group.scenes
-      .sort((left, right) => direction * (left.no - right.no || (left.ordinal ?? Number.MAX_SAFE_INTEGER) - (right.ordinal ?? Number.MAX_SAFE_INTEGER)))
-      .map(cardOf),
-  }));
+  return orderedGroups.map(group => {
+    group.sort((left, right) => direction * (left.no - right.no || (left.ordinal ?? Number.MAX_SAFE_INTEGER) - (right.ordinal ?? Number.MAX_SAFE_INTEGER)));
+    // Equivalent date spellings share a day. Use the first visible scene's wording.
+    const { date, weekday } = group[0]!;
+    return { date, weekday, scenes: group.map(cardOf) };
+  });
 }

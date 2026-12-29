@@ -1,3 +1,4 @@
+import { memoryStoryTime } from "./story-time.js";
 import {
   addDaysToIsoDate,
   daysInCalendarMonth,
@@ -108,7 +109,7 @@ function collectDatedSchedules(
   const memoryIsoById = new Map<string, string>();
   for (const memory of data.memories ?? []) {
     if (memory.active === false) continue;
-    const iso = storyTimeToIsoDate(memory.story_time_normalized ?? memory.storyTime ?? memory.story_time);
+    const iso = storyTimeToIsoDate(memoryStoryTime(memory));
     if (iso) memoryIsoById.set(String(memory.id), iso);
   }
   const out: CalendarEntry[] = [];
@@ -318,7 +319,7 @@ export function buildMonthCalendarModel(
   for (const memory of data.memories ?? []) {
     if (memory.active === false || memory.capsule_parent_id || memory.recognitionOnly) continue;
     const rawTime = String(memory.story_time ?? memory.storyTime ?? "").trim();
-    const iso = storyTimeToIsoDate(memory.story_time_normalized ?? rawTime);
+    const iso = storyTimeToIsoDate(memoryStoryTime(memory));
     if (!iso || !iso.startsWith(monthPrefix)) continue;
     const clockMatch = /\b(\d{2}:\d{2}(?:\s*~\s*\d{2}:\d{2})?)\b/.exec(rawTime);
     const list = scenesByDate.get(iso) ?? [];

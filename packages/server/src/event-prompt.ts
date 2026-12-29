@@ -1,4 +1,4 @@
-import { ROLEPLAY_ARCHIVE_FRAMING, MEMORY_DETAIL_KIND_VALUES, KEY_DIALOGUE_KIND_VALUES, ITEM_ACCESS_BASIS_VALUES, type MemoryLanguage, type RpProfile } from "@rcm/shared";
+import { STORY_DAYPART_GUIDANCE, WORLD_DATE_GUIDANCE, ROLEPLAY_ARCHIVE_FRAMING, MEMORY_DETAIL_KIND_VALUES, KEY_DIALOGUE_KIND_VALUES, ITEM_ACCESS_BASIS_VALUES, type MemoryLanguage, type RpProfile } from "@rcm/shared";
 // Base: owner-approved E1d revision 3; entity policy amended for all contracts.
 // Original source SHA-256:
 // 73173ac26113ad59ef815eebc33386f958f14d2931d7aac76ac549c81c20f91e
@@ -519,9 +519,10 @@ For each event, combine time cues from the narration and status fields of the sa
 
 Convert the event's time to one of these storyTime formats. Omit storyTime if the event has no time cues.
 - Date and clock time: YYYY-MM-DD HH:mm (24-hour). Prefer the event's exact time over a broad description. If the narration says "evening" and the status for that moment shows "2026-06-16 (Tue) 06:27 PM", write "2026-06-16 18:27".
-- Date with only a part of day: YYYY-MM-DD, followed by a comma and the source's words. "June 7, 2026, in the afternoon" becomes "2026-06-07, afternoon".
+- ${STORY_DAYPART_GUIDANCE}
 - Date only: YYYY-MM-DD.
 - Span: start ~ end. Write the start in full, including a time if the end has one. Use HH:mm for a same-day end time or a full date and time if the day changes.
+- ${WORLD_DATE_GUIDANCE}
 - No calendar date for this event: keep the source's own wording (such as "late evening", "Year 123", an era or seasonal name).
 
 `;

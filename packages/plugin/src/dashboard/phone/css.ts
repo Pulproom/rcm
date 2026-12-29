@@ -145,7 +145,7 @@ export const PHONE_SKIN_CSS = `
  * --cell-inset moves a row's hairline to where its text starts.
  */
 .cells, .fold:where(:not(.fold--more, .fold--section, .fold--hidden-lines)) { margin: 0; padding: 0; list-style: none; border: 0; border-radius: var(--r-card); background: var(--screen); overflow: clip; }
-:is(.cells, .fold) :is(.cells, .fold):not(.fold--more, .fold--hidden-lines, .fold--section > .fold__body > *) { border-radius: 0; background-color: transparent; }
+:is(.cells, .fold) :is(.cells, .fold):not(.fold--more, .fold--hidden-lines, .fold--section > .fold__body > *, .scenelog > .cells) { border-radius: 0; background-color: transparent; }
 .cells:not(:has(> :not([hidden], [type="hidden"]))) { display: none; }
 :is(.cells, .cells > ul, .cells > .fold--more > .fold__body, .cells > .fold--more > .fold__body > ul) > :not([hidden], [type="hidden"]) ~ :not(ul),
 .cells > .fold--more > .fold__body > :not(ul), .cells > .fold--more > .fold__body > ul > *,
@@ -1605,6 +1605,9 @@ button.say:hover .say__bub { filter: brightness(.97); }
 
 .pair-list { margin: 0; }
 .pair-list > .entry { display: block; }
+.pair-list > .entry--intimacy { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0; padding: 0; }
+.pair-list > .entry--intimacy > .menu { margin-right: 16px; }
+.pair-list > .entry--intimacy > .detail-know { grid-column: 1 / -1; }
 .appsheet .pair-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 58px; padding: 11px 16px; text-align: left; }
 .pair-row__ic { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 9px; }
 .pair-row__ic .i { width: 17px; height: 17px; }
@@ -2333,6 +2336,8 @@ ${CELL} > .field > select {
 .kindpick__sub { display: inline-flex; align-items: center; gap: 5px; font-size: var(--t-meta); font-weight: 600; color: var(--ink-2); }
 .kindpick__sub .i { width: 13px; height: 13px; color: var(--ink-3); }
 .kindpick__group:first-of-type .kindpick__sub .i { color: var(--pink-text); }
+.kindpick__group:has([data-action$="-intimacy"]) .kindpick__sub .i { color: var(--pink-text); }
+.kindpick__chips > [data-action="edit-intimacy"] { min-width: 0; max-width: 100%; overflow-wrap: anywhere; white-space: normal; text-align: start; }
 .kindpick__sub small { font-size: var(--t-cap); font-weight: 400; color: var(--ink-3); }
 .kindpick__chip--anniversary input:checked + span {
   background: color-mix(in srgb, var(--k-pink) 16%, transparent);

@@ -4,7 +4,7 @@ import { validItemAccessScope, EVERYONE_HOLDER, itemAccessKnowledge, type ItemAc
 import { createItemAccessReadContext, loadKnownByLabels, type ItemAccessReadContext, linkedDetailKnowledge, promiseLinkedSupport, correctedPromiseDetailIds, projectPromiseRow } from "./item-access.js";
 import { createHash } from "node:crypto";
 import { stateCandidateValue } from './now-delivery.js';
-import { normalizeSearchTokens, scopeOf, storedStoryTimeEnd, type KnowledgeScope, type McpEvidence, type StateKind } from "@rcm/shared";
+import { normalizeSearchTokens, scopeOf, memoryStoryTime, storedStoryTimeEnd, type KnowledgeScope, type McpEvidence, type StateKind } from "@rcm/shared";
 import { publicKnowledgeScope } from "./item-access.js";
 import type { RcmDatabase } from "./db.js";
 import { listSocialKnowledge, hasRecognitionContent, joinSentences, recognitionNaming, socialKnowledgeLevelLabel, type SocialKnowledgeLevel } from "./social-knowledge.js";
@@ -128,7 +128,7 @@ function readStateEvidence(db: RcmDatabase, chatId: string, trace?: StateOutcome
   const memories = new Map((db.prepare("SELECT id,active,user_managed,evidence_json,story_time,story_time_normalized FROM memories WHERE chat_id=?").all(chatId) as any[]).map(row => [row.id, row]));
   const supportTimes = new Map<string, Set<string>>();
   for (const memory of memories.values()) {
-    const time = storedStoryTimeEnd(memory.story_time) !== undefined ? memory.story_time : memory.story_time_normalized;
+    const time = storedStoryTimeEnd(memory.story_time) !== undefined ? memory.story_time : memoryStoryTime(memory) ?? undefined;
     if (!memory.active || storedStoryTimeEnd(time) === undefined) continue;
     for (const entry of parse(memory.evidence_json)) if (typeof entry.messageId === "string") {
       const times = supportTimes.get(entry.messageId) ?? new Set<string>();
@@ -328,7 +328,7 @@ function readStateEvidence(db: RcmDatabase, chatId: string, trace?: StateOutcome
     // Author rendering gives the predecessor its own scope; it never inherits
     // the current row's holders. Character-facing evidence does not emit notes.
     const memory = item.memoryId ? memories.get(item.memoryId) : undefined;
-    const time = memory?.active ? memory.story_time_normalized || memory.story_time : undefined;
+    const time = memory?.active ? memoryStoryTime(memory) : undefined;
     item.previous = { item: prior, ...(typeof time === "string" && storedStoryTimeEnd(time) !== undefined ? { changedAt: time } : {}) };
   }
   return result;
@@ -350,6 +350,8 @@ export function rankStateEvidence(items: StateEvidence[], query: string, options
   automaticPromises?: boolean; trace?: StateOutcomeCapture; perspective: string; archive?: boolean; history?: boolean; continuity?: boolean; activeNames?: string[]; semantic?: Map<string, number>;
   /** Automatic packets only: resolved subject scope from the scene-names renderer. */
   sceneRecognitionIds?: ReadonlySet<string>;
+  /** Only automatic state: a shared endpoint alone does not establish relevance. */
+  pairNames?: ReadonlySet<string>;
 }): Array<{ item: StateEvidence; score: number }> {
   const eligiblePromise = (item: StateEvidence) => options.automaticPromises && item.kind === "promise" && (item.promisePinned || item.promiseRecent);
   const visible = items.filter(item => {
@@ -368,11 +370,18 @@ export function rankStateEvidence(items: StateEvidence[], query: string, options
   // evidence that a ledger answers an arbitrary question about those people.
   const entityTokens = new Set(items.flatMap(item => item.holders.flatMap(holder => normalizeSearchTokens(holder))));
   const tokens = new Set(normalizeSearchTokens(query).filter(token => !entityTokens.has(token)));
-  const lexical = visible.map(item => ({ item, score: [...new Set(normalizeSearchTokens(item.text))].reduce((sum, token) => sum + Number(tokens.has(token)), 0) / Math.max(1,tokens.size) }))
-    .filter(entry => entry.score > 0 && (options.continuity || entry.score >= .2)).sort((a, b) => b.score - a.score);
+  const peripheral = new Set(options.pairNames ? visible.filter(item =>
+    ["relationship", "recognition", "basic_relation"].includes(item.kind) && item.subjects.length === 2
+    && !item.subjects.every(name => options.pairNames!.has(norm(name)))) : []);
+  const lexical = visible.map(item => {
+    const names = peripheral.has(item) ? new Set(item.subjects.flatMap(name => normalizeSearchTokens(name))) : undefined;
+    const matches = normalizeSearchTokens(item.text).filter(token => tokens.has(token) && !names?.has(token));
+    return { item, score: matches.length / Math.max(1,tokens.size) };
+  }).filter(entry => entry.score > 0 && (options.continuity && !peripheral.has(entry.item) || entry.score >= .2))
+    .sort((a, b) => b.score - a.score);
   const semantic = visible.filter(item => (options.semantic?.get(item.id) ?? 0) >= .35).sort((a, b) => options.semantic!.get(b.id)! - options.semantic!.get(a.id)!);
   const names = new Set([options.perspective, ...(options.activeNames ?? [])].map(norm));
-  const associated = (options.continuity ?? !options.history) ? visible.filter(item => (item.current || eligiblePromise(item) || options.history)
+  const associated = (options.continuity ?? !options.history) ? visible.filter(item => !peripheral.has(item) && (item.current || eligiblePromise(item) || options.history)
     && (item.kind === "recognition" && options.sceneRecognitionIds !== undefined ? options.sceneRecognitionIds.has(item.id)
       : (item.kind === "relationship" && (options.activeNames?.length ?? 0) > 1 ? item.subjects.slice(1) : item.subjects).some(subject => names.has(norm(subject))))) : [];
   const scores = new Map<string, number>();

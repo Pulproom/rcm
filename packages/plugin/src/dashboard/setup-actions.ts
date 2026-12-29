@@ -25,9 +25,9 @@ export const createSetupView = (): SetupViewState => ({ loading: false, openChec
 /** The empty placeholder starts as "unseeded"; trust setup only after the server answered. */
 export const setupPendingIn = (data: DashboardData, probe?: RuntimeState["lineageProbe"]): boolean => Boolean(data.loadedDatasets?.includes("initialCalibration")) && setupPickerNeeded(data.initialCalibration?.status, data.lineage, probe);
 
-type InitialSetupAction = "initial-confirm" | "initial-skip" | "save-initial-entity" | "add-initial-entity" | "delete-initial-entity" | "save-initial-relationship";
+type InitialSetupAction = "initial-cancel" | "initial-confirm" | "initial-skip" | "save-initial-entity" | "add-initial-entity" | "delete-initial-entity" | "save-initial-relationship";
 export function isInitialSetupAction(action: string | undefined): action is InitialSetupAction {
-  return ["initial-confirm", "initial-skip", "save-initial-entity", "add-initial-entity", "delete-initial-entity", "save-initial-relationship"].includes(action ?? "");
+  return ["initial-cancel", "initial-confirm", "initial-skip", "save-initial-entity", "add-initial-entity", "delete-initial-entity", "save-initial-relationship"].includes(action ?? "");
 }
 
 export interface SetupActionHost {
@@ -190,6 +190,17 @@ export function createSetupController(setupView: SetupViewState, root: HTMLEleme
       }
     },
     async mutateInitial(action, target, chat, people) {
+      if (action === "initial-cancel") {
+        const jobId = target.dataset.jobId;
+        const chatId = decodeURIComponent(chat);
+        if (!jobId || currentLineageOperation(state) || setupView.confirming) return;
+        if (!await host.confirm("대화와 기존 기억은 그대로 두고 이번 분석만 멈춰요. 이미 보낸 모델 요청에는 비용이 들 수 있어요.", false,
+          { title: "초기 분석을 취소할까요?", confirm: "분석 취소", cancel: "계속 분석" })) return;
+        if (state.current?.chatId !== chatId) return;
+        await client.request(`/v1/chats/${chat}/initial-calibration/cancel`, { method: "POST", body: JSON.stringify({ jobId }) });
+        state.requestActivityRefresh?.();
+        return { clearEditor: false };
+      }
       if (action === "initial-confirm" || action === "initial-skip") {
         if (currentLineageOperation(state) || setupView.confirming) return;
         setupView.confirming = action;

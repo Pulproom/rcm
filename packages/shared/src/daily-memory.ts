@@ -1,5 +1,5 @@
 import { holidayForStoryDate } from "./dashboard-holidays.js";
-import { parseStoryTime } from "./story-time.js";
+import { memoryStoryTime, parseStoryTime } from "./story-time.js";
 import { buildAnniversaries, daysSinceFirstMet, birthdayPeople, type BirthdayPerson } from "./occasions.js";
 import type { DashboardModel as DashboardData } from "./dashboard-model.js";
 import { buildPairs, normalizeName } from "./dashboard-pairs.js";
@@ -89,14 +89,14 @@ export function dailyMemoryCandidates(data: DashboardData, times: readonly Messa
     || hash(`${chatId}:${a.id}`) - hash(`${chatId}:${b.id}`) || String(a.id).localeCompare(String(b.id)));
   const result: DailyMemory[] = [];
   const people = birthdayPeople(data);
-  const sceneBirthdays = (memory: any) => birthdaysForStoryDate(parseStoryTime(memory.story_time_normalized ?? memory.story_time ?? memory.storyTime), people);
+  const sceneBirthdays = (memory: any) => birthdaysForStoryDate(parseStoryTime(memoryStoryTime(memory)), people);
   // The story clock for a scene: days since the first meeting of the pair that appears in it (else the first pair that has one).
   const pairItems = buildPairs(data, data.personaEntity).map(pair => ({ pair, items: buildAnniversaries(data, pair, data.viewPreferences?.hiddenAnniversaries ?? []) }))
     .filter(entry => entry.items.some(item => item.kind === "first_met"));
   const storyDayOf = (memory: any): number | null => {
     const names = new Set((memory.participants ?? []).map((name: unknown) => String(name).toLocaleLowerCase()));
     const entry = pairItems.find(({ pair }) => names.has(pair.a.toLocaleLowerCase()) && names.has(pair.b.toLocaleLowerCase())) ?? pairItems[0];
-    return entry ? daysSinceFirstMet(entry.items, memory.story_time_normalized ?? memory.story_time ?? memory.storyTime ?? null) : null;
+    return entry ? daysSinceFirstMet(entry.items, memoryStoryTime(memory)) : null;
   };
   const append = (memory: any, reason: DailyMemory["reason"], label: string, playedAt?: number, anniversary?: DailyMemory["anniversary"], birthday?: DailyMemory["birthday"]) => {
     if (result.some(item => item.memory.id === memory.id)) return;
@@ -122,7 +122,7 @@ export function dailyMemoryCandidates(data: DashboardData, times: readonly Messa
       if (playedAt !== undefined) append(memory, target.reason, target.label, playedAt);
     }
   }
-  const currentStoryTime = storyNowTime(data.storyNow) ?? scenes.at(-1)?.story_time_normalized ?? scenes.at(-1)?.story_time ?? null;
+  const currentStoryTime = storyNowTime(data.storyNow) ?? memoryStoryTime(scenes.at(-1));
   const current = parseStoryTime(currentStoryTime);
   const anniversaries = buildPairs(data, data.personaEntity).flatMap(pair => {
     const items = buildAnniversaries(data, pair, data.viewPreferences?.hiddenAnniversaries ?? []);
@@ -149,7 +149,7 @@ export function dailyMemoryCandidates(data: DashboardData, times: readonly Messa
   }
   const holiday = holidayForStoryDate({ month: now.getMonth() + 1, day: now.getDate() });
   if (holiday) for (const memory of ranked) {
-    const date = parseStoryTime(memory.story_time_normalized ?? memory.story_time ?? memory.storyTime);
+    const date = parseStoryTime(memoryStoryTime(memory));
     if (holidayForStoryDate(date)?.id === holiday.id) append(memory, "holiday", `그해 ${holiday.label}`);
   }
   const recentIds = new Set(scenes.slice(-10).map(memory => memory.id));

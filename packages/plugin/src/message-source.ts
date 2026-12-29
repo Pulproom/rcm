@@ -13,6 +13,11 @@ export function messageDisplay(message: any): string {
   return String(message?.data ?? message?.content ?? "");
 }
 
+/** Display copies can contain literal or HTML-escaped Yumi boundaries. Never decode the prose or change the source used to look up a record. */
+export function stripYumiDisplayMarkers(text: string): string {
+  return text.replace(/(?:<|&lt;)!--\s*yumi-tr:v1:[A-Za-z0-9_-]+:(?:start|end)\s*--(?:>|&gt;)/gi, "");
+}
+
 export function yumiSourceRecordId(message: any, display: string): string {
   // The display marker owns the record even if the message still carries an older ID.
   return display.match(/<!--\s*yumi-tr:v1:([A-Za-z0-9_-]+):start\s*-->/)?.[1]

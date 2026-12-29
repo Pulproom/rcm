@@ -1,5 +1,6 @@
-import { storyNowTime } from './calendar.js';
-import { compareParsedStoryTimes, parseStoryTime } from './story-time.js';
+import { currentStoryTime } from './dashboard-calendar.js';
+import { isPromiseOverdue } from './story-time.js';
+export { isPromiseOverdue } from './story-time.js';
 import type { PromiseFirstMade } from './promise-time.js';
 import type { DashboardModel as DashboardData } from './dashboard-model.js';
 import { entityProminence, normalizeName } from './dashboard-pairs.js';
@@ -52,27 +53,6 @@ const lastMention = (item: any): NowRow["lastMention"] => ({
     : null,
   storyTime: String(item?.lastMention?.storyTime ?? "").trim() || null,
 });
-
-const currentStoryTime = (data: DashboardData): string | null => {
-  const now = storyNowTime(data.storyNow);
-  if (now) return now;
-  let current: string | null = null;
-  for (const memory of data.memories ?? []) {
-    if (memory?.active === false) continue;
-    const candidate = String(memory?.story_time_normalized ?? "").trim();
-    if (!candidate) continue;
-    const parsed = parseStoryTime(candidate);
-    if (parsed.calendar === "unknown") continue;
-    if (current === null || (compareParsedStoryTimes(parseStoryTime(current), parsed) ?? 0) < 0) current = candidate;
-  }
-  return current;
-};
-
-export function isPromiseOverdue(scheduledFor: string | null, storyTime: string | null): boolean {
-  if (!scheduledFor || !storyTime) return false;
-  const compared = compareParsedStoryTimes(parseStoryTime(scheduledFor), parseStoryTime(storyTime));
-  return compared !== null && compared < 0;
-}
 
 export function pendingAttentionCount(data: Partial<Pick<DashboardData, "pendingReviews" | "extractionAudits" | "reconciliationReviews" | "conflicts">>): number {
   const reported = Number(data.pendingReviews);

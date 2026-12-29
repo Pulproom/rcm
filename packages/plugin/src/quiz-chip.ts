@@ -1,3 +1,4 @@
+import { quoteDialogue } from "./dialogue-quotes.js";
 import { quizDateLabel, type QuizAnswerResponse, type QuizNextResponse, type QuizQuestion, type QuizStats } from "@rcm/shared";
 import type { ChipSkin } from "./chip-skin.js";
 
@@ -15,8 +16,9 @@ const tint = (color: string, amount: number): string => `color-mix(in srgb, ${co
 
 export { quizDateLabel } from "@rcm/shared";
 
+const entrySize = "box-sizing:border-box;width:100%;min-height:36px;margin:6px 0 0";
 const buttonBase = (skin: ChipSkin): string =>
-  `box-sizing:border-box;width:100%;min-height:36px;margin-top:6px;padding:8px 12px;border:0;border-radius:${skin.buttonRadius};font-family:inherit;font-size:13px;font-weight:600;line-height:1.4;cursor:pointer;text-align:${skin.buttonAlign}`;
+  `${entrySize};padding:8px 12px;border:0;border-radius:${skin.buttonRadius};font-family:inherit;font-size:13px;font-weight:600;line-height:1.4;cursor:pointer;text-align:${skin.buttonAlign}`;
 const primaryButton = (skin: ChipSkin): string => `${buttonBase(skin)};background:${skin.accent};color:${skin.accentInk}`;
 const quietButton = (skin: ChipSkin): string => `${buttonBase(skin)};background:${skin.button};color:${skin.ink}`;
 const waitingCopy = {
@@ -26,16 +28,17 @@ const waitingCopy = {
 };
 
 /** Quiz action or preparation guidance above 대시보드 열기; hidden when unavailable or off. */
-export function quizEntryButton(next: QuizNextResponse | undefined, skin: ChipSkin, waiting: boolean): string {
+export function quizEntryButton(next: QuizNextResponse | undefined, skin: ChipSkin, waiting: boolean, loading = false): string {
+  if (loading && !next?.enabled) return `<div role="status" style="${quietButton(skin)};display:grid;place-items:center;color:${skin.ink3};cursor:default">퀴즈 확인 중…</div>`;
   if (!next?.enabled) return "";
-  if (!next.available || !next.question) return `<p role="status" style="margin:8px 0 0;font-size:12px;line-height:1.5;color:${skin.ink3};overflow-wrap:anywhere">${next.waitingReason ? waitingCopy[next.waitingReason] : next.generating ? "새 퀴즈를 만들고 있어요." : "퀴즈가 순서를 기다리고 있어요."}</p>`;
+  if (!next.available || !next.question) return `<p role="status" style="${entrySize};display:flex;align-items:center;font-size:12px;line-height:1.5;color:${skin.ink3};overflow-wrap:anywhere">${next.waitingReason ? waitingCopy[next.waitingReason] : next.generating ? "새 퀴즈를 만들고 있어요." : "퀴즈가 순서를 기다리고 있어요."}</p>`;
   const count = next.remaining > 0 ? next.remaining : 1;
   return `<button type="button" data-rcm-quiz-start="true" data-waiting="${waiting}" style="${primaryButton(skin)};display:block">퀴즈 풀기<span style="font-weight:500;opacity:.82"> · ${count}문제</span></button>`;
 }
 
 /** Shown in place of the entry button when the quiz could not be loaded. */
 export function quizReloadRow(skin: ChipSkin): string {
-  return `<div style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12px;color:${skin.ink3}"><span style="flex:1">퀴즈를 불러오지 못했어요.</span><button type="button" data-rcm-quiz-reload="true" style="min-height:28px;padding:4px 10px;border:0;border-radius:${skin.buttonRadius};background:${skin.button};color:${skin.ink};font-family:inherit;font-size:12px;font-weight:600;cursor:pointer">다시 시도</button></div>`;
+  return `<div style="${entrySize};display:flex;align-items:center;gap:8px;font-size:12px;line-height:1.5;color:${skin.ink3}"><span style="flex:1">퀴즈를 불러오지 못했어요.</span><button type="button" data-rcm-quiz-reload="true" style="min-height:28px;padding:4px 10px;border:0;border-radius:${skin.buttonRadius};background:${skin.button};color:${skin.ink};font-family:inherit;font-size:12px;font-weight:600;cursor:pointer">다시 시도</button></div>`;
 }
 
 const header = (skin: ChipSkin, title: string, streak?: number): string =>
@@ -100,7 +103,7 @@ export function quizViewHtml(view: QuizView, skin: ChipSkin): string {
     ? `<p role="status" style="margin:0 0 2px;font-size:16px;font-weight:700;color:${skin.ok}">⭕ 정답!</p>`
     : `<p role="status" style="margin:0 0 2px;font-size:16px;font-weight:700;color:${skin.cut}">❌ 아쉬워요</p>`;
   const explanation = answer.explanation ? `<p style="margin:10px 0 0;font-size:13px;line-height:1.5;color:${skin.ink2}">${escapeHtml(answer.explanation)}</p>` : "";
-  const quote = answer.quote ? `<p style="margin:6px 0 0;padding-left:8px;border-left:2px solid ${skin.rule};font-size:12px;line-height:1.5;color:${skin.ink3}">“${escapeHtml(answer.quote)}”</p>` : "";
+  const quote = answer.quote ? `<p style="margin:6px 0 0;padding-left:8px;border-left:2px solid ${skin.rule};font-size:12px;line-height:1.5;color:${skin.ink3}">${escapeHtml(quoteDialogue(answer.quote))}</p>` : "";
   const nextLabel = view.index < view.total && answer.remaining > 0 ? "다음 문제" : "결과 보기";
   return `${header(skin, title, answer.stats.streak)}<div aria-live="polite">${verdict}${questionText(skin, question)}</div>${optionList(skin, question, states, false)}${explanation}${quote}${sceneLine(skin, answer)}${statsRow(skin, answer.stats)}<div data-rcm-quiz-next-bar="true" style="margin:8px -10px -10px;padding:8px 10px 10px;background:transparent;border-top:1px solid ${skin.rule}"><button type="button" data-rcm-quiz-next="true" style="${primaryButton(skin)}">${nextLabel}</button></div>`;
 }

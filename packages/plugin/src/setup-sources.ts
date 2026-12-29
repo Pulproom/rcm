@@ -1,7 +1,21 @@
 import { estimateTokens, type ChatLineageStatus, type ResolvedSetupProjection } from "@rcm/shared";
 import { sha256 } from "./sha256.js";
+import { resolveUserPersona } from "./persona.js";
 import { addLog, isChatMemoryEnabled } from "./settings.js";
-import type { RuntimeState } from "./types.js";
+import type { InitialCalibrationActivity, RuntimeState } from "./types.js";
+
+export function initialSetupProgress(calibration: InitialCalibrationActivity, state?: RuntimeState) {
+  const current = state?.current;
+  if (current && !isChatMemoryEnabled(state.settings, current.chatId, current.characterId))
+    return { label: "초기 분석 일시정지", detail: "이 채팅에서 RCM을 켜면 이어서 처리해요." };
+  if (state?.settings.workerPaused || state?.settings.extractionEngine === "server" && state.serverWorker?.state === "paused")
+    return { label: "초기 분석 일시정지", detail: "처리 상태에서 처리를 재개하면 이어서 분석해요." };
+  if (calibration.job?.phase === "retrying")
+    return { label: "초기 분석 재시도 대기 중", detail: "이전 시도를 마치지 못했어요. 잠시 후 자동으로 다시 시도해요." };
+  if (calibration.job?.phase === "waiting")
+    return { label: "초기 분석 대기 중", detail: "설정 원문을 읽을 순서를 기다리고 있어요." };
+  return { label: "초기 장부를 만들고 있어요", detail: "설정 원문에서 인물과 초기 관계를 정리하고 있어요. 완료되면 확인을 요청할게요." };
+}
 
 export interface SetupSource {
   id: string;
@@ -205,15 +219,13 @@ async function readSetupSources(chatId: string, unparsed: boolean): Promise<Setu
   const host = await readSetupHost();
   if (host.chatId !== chatId) throw new Error("setup chat changed");
   const [entries, database] = await Promise.all([unparsed ? localEntries(host) : risuai.getCurrentLorebookEntries!(), risuai.getDatabase(["personas", "selectedPersona"])]);
-  const personas = Array.isArray(database?.personas) ? database.personas : [];
-  const persona = personas.find((item: any) => item.id === host.chat.bindedPersona)
-    ?? (typeof database?.selectedPersona === "number" ? personas[database.selectedPersona] : personas.find((item: any) => item.id === database?.selectedPersona));
+  const persona = resolveUserPersona(database, host.chat);
   const source = (id: string, name: string, group: string, kind: SetupSource["kind"], raw: string): SetupSource =>
     ({ id, name, group, kind, raw, parsed: "", keys: "", tokens: 0, used: false, always: false, cbs: raw.includes("{{"), defaultSelected: false });
   const items = [
     source("description", "설명", "캐릭터 카드", "description", String(host.character?.desc ?? "")),
     ...firstMessageSources(host.character, host.chat, source),
-    source("persona", `페르소나${persona?.name ? ` · ${persona.name}` : ""}`, "나와 노트", "persona", String(persona?.personaPrompt ?? "")),
+    source("persona", `페르소나${persona.name ? ` · ${persona.name}` : ""}`, "나와 노트", "persona", persona.prompt),
     source("note", "작가의 노트", "나와 노트", "note", String(host.chat?.note ?? "")),
     ...setupLoreSources(entries, host.character?.globalLore?.length ?? 0, host.chat?.localLore?.length ?? 0),
   ];

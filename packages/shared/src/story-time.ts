@@ -1,7 +1,9 @@
 export type ParsedStoryTime = {
   raw: string;
-  calendar: "numeric" | "era" | "partial" | "unknown";
+  calendar: "numeric" | "era" | "season" | "partial" | "unknown";
   calendarKey?: string;
+  dateLabel?: string;
+  season?: number;
   year?: number;
   month?: number;
   day?: number;
@@ -14,12 +16,20 @@ export type ParsedStoryTime = {
 const DAYPARTS: Array<[RegExp, string, number]> = [
   [/이른\s*새벽|凌晨|\bearly\s+dawn\b/iu, "이른 새벽", 0.5], [/새벽|深夜|\bdawn\b/iu, "새벽", 1],
   [/이른\s*오전|早朝|早上|清晨|\bearly\s+morning\b/iu, "이른 오전", 1.5], [/늦은\s*오전|\blate\s+morning\b/iu, "늦은 오전", 2.5],
+  [/아침/u, "아침", 1.5],
   [/오전|午前|上午|朝|\bmorning\b/iu, "오전", 2], [/정오|正午|中午|\bnoon\b/iu, "정오", 3],
   [/이른\s*오후|\bearly\s+afternoon\b/iu, "이른 오후", 3.5], [/늦은\s*오후|\blate\s+afternoon\b/iu, "늦은 오후", 4.5],
   [/오후|午後|下午|\bafternoon\b/iu, "오후", 4], [/해질녘|황혼|夕方|傍晚|\bdusk\b/iu, "해질녘", 5],
   [/이른\s*저녁|\bearly\s+evening\b/iu, "이른 저녁", 5.5], [/늦은\s*저녁|\blate\s+evening\b/iu, "늦은 저녁", 6.5],
   [/저녁|\bevening\b/iu, "저녁", 6], [/늦은\s*밤|\blate\s+night\b/iu, "늦은 밤", 7.5], [/밤|夜|晚上|\bnight\b/iu, "밤", 7], [/자정|午夜|\bmidnight\b/iu, "자정", 8],
 ];
+
+/** A separate status field must consist solely of the time label. */
+export function parseStatusDaypart(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const text = value.trim();
+  return DAYPARTS.find(([pattern]) => pattern.exec(text)?.[0] === text)?.[1];
+}
 
 const MONTHS = new Map<string, number>([
   ["january", 1], ["jan", 1], ["february", 2], ["feb", 2], ["march", 3], ["mar", 3],
@@ -74,12 +84,39 @@ function parsedNumeric(raw: string, year: number, month: number, day: number, ti
   return { raw, calendar: "numeric", calendarKey: "numeric", year, month, day, ...time, normalized: normalizedValue(year, month, day, time.minute) };
 }
 
+const eraKey = (name: string) => `era:${name.normalize("NFKC").trim().toLocaleLowerCase()}`;
+
+/** A world date is a comparison key, never an input to Gregorian arithmetic. */
+export function parseWorldDate(searchable: string): Omit<ParsedStoryTime, "raw"> | undefined {
+  const season = searchable.match(/^(?:(\d{1,4})년\s*)?(봄|여름|가을|겨울)(?:의)?\s*(\d{1,3})\s*(?:일|번째\s*날)(?=$|[\s,|(])/u);
+  if (season && Number(season[3]) > 0) return {
+    calendar: "season", calendarKey: season[1] ? "season" : "season:partial", dateLabel: season[0],
+    year: season[1] ? Number(season[1]) : undefined, season: ["봄", "여름", "가을", "겨울"].indexOf(season[2]!) + 1,
+    day: Number(season[3]),
+  };
+  const named = searchable.match(/^(\p{L}{1,20})\s+(\d{1,3})(?:년|年)\s*(\d{1,2})\s*(?:[-/.]|월|月)\s*(\d{1,2})(?:일|日)?(?=$|[\s,|(])/u);
+  if (named && validMonthDay(Number(named[3]), Number(named[4]))) return {
+    calendar: "era", calendarKey: eraKey(named[1]!), dateLabel: named[0],
+    year: Number(named[2]), month: Number(named[3]), day: Number(named[4]),
+  };
+}
+
+/** Only expand a complete date field. A bare four-digit number may be a year. */
+export function expandCompactStoryTime(value: string): string {
+  const match = /^(\d{4})(\d{2})(\d{2})(?:\s+([01]\d|2[0-3])([0-5]\d))?$/u.exec(value);
+  if (!match || !validDate(Number(match[1]), Number(match[2]), Number(match[3]))) return value;
+  return `${match[1]}-${match[2]}-${match[3]}${match[4] ? ` ${match[4]}:${match[5]}` : ""}`;
+}
+
 /** Parses structural status-panel forms owned by RCM, never relative prose. */
 export function parseStoryTime(value: unknown): ParsedStoryTime {
   const raw = typeof value === "string" ? value.trim() : "";
   if (!raw) return { raw, calendar: "unknown" };
-  const time = parseClock(raw);
-  const searchable = raw.replace(/\([^)]{1,20}\)/gu, " ").replace(/\s+/gu, " ").trim();
+  const expanded = expandCompactStoryTime(raw);
+  const time = parseClock(expanded);
+  const world = parseWorldDate(raw.replace(/\s+/gu, " "));
+  if (world) return { raw, ...world, ...time };
+  const searchable = expanded.replace(/\([^)]{1,20}\)/gu, " ").replace(/\s+/gu, " ").trim();
   const unitDate = searchable.match(/(?:^|\s)(\d{1,4})\s*(?:년|年)\s*(\d{1,2})\s*(?:월|月)\s*(\d{1,2})\s*(?:일|日)?/u);
   if (unitDate) return parsedNumeric(raw, Number(unitDate[1]), Number(unitDate[2]), Number(unitDate[3]), time);
   const localizedMonthDay = searchable.match(/(?:^|\s)(\d{1,2})\s*(?:월|月)\s*(\d{1,2})\s*(?:일|日)?(?=\D|$)/u);
@@ -114,7 +151,7 @@ export function parseStoryTime(value: unknown): ParsedStoryTime {
   const monthDay = searchable.match(/(?:^|\s)(\d{1,2})\s*[-/.]\s*(\d{1,2})(?=\D|$)/u);
   const era = searchable.match(/^(.{1,40}?)\s+(\d{1,4})(?:년|年)(?:\s|$)/u);
   if (era && !/^\d+$/u.test(era[1]!.trim())) return {
-    raw, calendar: "era", calendarKey: `era:${era[1]!.normalize("NFKC").trim().toLocaleLowerCase()}`, year: Number(era[2]),
+    raw, calendar: "era", calendarKey: eraKey(era[1]!), year: Number(era[2]),
     ...(validMonthDay(Number(monthDay?.[1]), Number(monthDay?.[2])) ? { month: Number(monthDay![1]), day: Number(monthDay![2]) } : {}), ...time,
   };
   const numericYear = searchable.match(/^(\d{1,4})(?:년|年)(?:\s|$)/u);
@@ -194,11 +231,12 @@ export function coarseStoryTime(value: string): string {
 export function compareParsedStoryTimes(left: ParsedStoryTime, right: ParsedStoryTime): number | null {
   if (left.calendar === "unknown" || right.calendar === "unknown") return null;
   if (left.calendar !== right.calendar || left.calendarKey !== right.calendarKey) return null;
-  for (const field of ["year", "month", "day"] as const) {
+  for (const field of ["year", "season", "month", "day"] as const) {
     const a = left[field]; const b = right[field];
     if (a === undefined || b === undefined) { if (a !== b) return a === undefined ? 1 : -1; continue; }
     if (a !== b) return a - b;
   }
+  if (left.day === undefined) return 0;
   const aTime = left.minute ?? (left.daypartRank === undefined ? undefined : left.daypartRank * 180);
   const bTime = right.minute ?? (right.daypartRank === undefined ? undefined : right.daypartRank * 180);
   if (aTime === undefined || bTime === undefined) return aTime === bTime ? 0 : aTime === undefined ? 1 : -1;
@@ -207,13 +245,45 @@ export function compareParsedStoryTimes(left: ParsedStoryTime, right: ParsedStor
 
 export const compareStoryTimes = (left: unknown, right: unknown): number | null => compareParsedStoryTimes(parseStoryTime(left), parseStoryTime(right));
 
+/** Dayparts are approximate. Only two precise clocks establish a same-day deadline. */
+export function isPromiseOverdue(due: string | null, now: string | null, nowEnd = storedStoryTimeEnd(now ?? undefined)): boolean {
+  if (!due) return false;
+  const end = storedStoryTimeEnd(due);
+  if (end !== undefined && nowEnd !== undefined) {
+    return storedStoryTimeHasClock(due) && storedStoryTimeHasClock(now ?? undefined)
+      ? end < nowEnd : Math.floor(end / 86400000) < Math.floor(nowEnd / 86400000);
+  }
+  if (!now || due.includes("~") || now.includes("~")) return false;
+  const a = parseStoryTime(due), b = parseStoryTime(now);
+  if (!a.dateLabel || !b.dateLabel || a.calendarKey !== b.calendarKey) return false;
+  return (compareParsedStoryTimes(a, b) ?? 0) < 0 &&
+    (storyDayKey(a) !== storyDayKey(b) || (a.minute !== undefined && b.minute !== undefined));
+}
+
+/** Keep stored civil dates, except where a legacy normalizer dropped an explicit world calendar. */
+export function memoryStoryTime(memory: any): string | null {
+  const raw = String(memory?.story_time ?? memory?.storyTime ?? "").trim();
+  const normalized = memory?.story_time_normalized ?? memory?.storyTimeNormalized;
+  if (!normalized || (raw && raw !== normalized && parseWorldDate(raw))) return raw || null;
+  return normalized;
+}
+
+export function storyDayKey(time: ParsedStoryTime): string | undefined {
+  if (time.day === undefined) return undefined;
+  return time.normalized?.split(" ")[0] ?? `${time.calendarKey}:${time.year ?? ""}:${time.season ?? time.month}:${time.day}`;
+}
+
+export const STORY_DAYPART_GUIDANCE = `Date with only a part of day: YYYY-MM-DD, followed by a comma and the source's words. To preserve the source's precision, keep a part of day such as "noon" in words unless the source gives a clock time. "June 7, 2026, in the afternoon" becomes "2026-06-07, afternoon".`;
+export const WORLD_DATE_GUIDANCE = "Keep an explicit era or season date in its original form, including its year and day when given. Never convert it to a civil year or month. Keep the date with the event's clock or part of day, even when they come from separate fields.";
+
 /** Shared model guidance, not a schema restriction or stored-value rewrite. */
 export const STORY_TIME_GUIDANCE = `STORY TIME
-storyTime, scheduledFor and other story date/time fields use exactly one of these forms. Convert the source's format; do not copy it.
+storyTime, scheduledFor and other story date/time fields use exactly one of these forms. Convert ordinary calendar dates to the formats below.
 - Date and clock time: YYYY-MM-DD HH:mm, 24-hour. "2026-06-16 (Tue) 06:27 PM" becomes "2026-06-16 18:27".
-- Date with only a part of day: YYYY-MM-DD, followed by a comma and the source's words. "June 7, 2026, in the afternoon" becomes "2026-06-07, afternoon".
+- ${STORY_DAYPART_GUIDANCE}
 - Date only: YYYY-MM-DD.
 - A span: start ~ end, where the start is a full form above and the end is HH:mm on the same day, or a full date and time if the day changes. Never leave the start time out when the end has one.
+- ${WORLD_DATE_GUIDANCE}
 - No calendar date in the source: keep the source's own wording (such as "late evening", "Year 123", an era or seasonal name).
 Never invent a date.`;
 
@@ -222,9 +292,15 @@ Never invent a date.`;
 export function formatStoryTime(value: unknown, dateOnly = false): string {
   const raw = typeof value === "string" ? value : "";
   const start = parseStoryTime(raw);
+  if (start.dateLabel) {
+    if (dateOnly) return start.dateLabel;
+    const suffix = raw.trim().replace(/\s+/gu, " ").slice(start.dateLabel.length)
+      .replace(/^\s*(?:\([^)]{1,20}\))?[\s,|]*/u, "");
+    return suffix ? `${start.dateLabel} ${suffix}` : start.dateLabel;
+  }
   if (!["numeric", "partial"].includes(start.calendar) || start.month === undefined || start.day === undefined) return raw;
   const date = (time: ParsedStoryTime): string => `${pad(time.month!)}.${pad(time.day!)}`;
-  const clock = (time: ParsedStoryTime): string => time.minute === undefined ? "" : `${pad(Math.floor(time.minute / 60))}:${pad(time.minute % 60)}`;
+  const clock = (time: ParsedStoryTime): string => time.minute === undefined ? time.daypart ?? "" : `${pad(Math.floor(time.minute / 60))}:${pad(time.minute % 60)}`;
   const point = (time: ParsedStoryTime): string => `${date(time)}${clock(time) ? ` ${clock(time)}` : ""}`;
   if (dateOnly) return date(start);
   // An ISO point's negative timezone offset is not a clock range.

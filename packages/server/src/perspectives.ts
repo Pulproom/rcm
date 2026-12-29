@@ -1,4 +1,6 @@
 import { isMainCharacterEntity, isPersonEntityType, type TurnPrepareRequest } from "@rcm/shared";
+import { recognitionOnlyMemorySql } from "./memory-group-search.js";
+import { mentionedCharacters } from "./social-knowledge.js";
 import type { RcmDatabase } from "./db.js";
 import { buildEntityIdentityResolver, modelEntityContext, normalizeEntityName } from "./entities.js";
 
@@ -14,7 +16,7 @@ function parseNames(value: string | null | undefined): string[] {
   } catch { return []; }
 }
 
-function candidateLedger(db: RcmDatabase, chatId: string): Map<string, Candidate> {
+function candidateLedger(db: RcmDatabase, chatId: string) {
   const candidates = new Map<string, Candidate>();
   const {entities,allowsName} = modelEntityContext(db, chatId);
   const nonPeople = new Set(entities.filter(entity => !isPersonEntityType(entity.type)).map(entity => normalizeEntityName(entity.name)));
@@ -38,6 +40,11 @@ function candidateLedger(db: RcmDatabase, chatId: string): Map<string, Candidate
     candidate.aliases.add(normalizeEntityName(entity.name));
     for (const alias of entity.aliases) candidate.aliases.add(normalizeEntityName(alias));
   }
+  // Older chats can have person-to-person projections without an entity ledger.
+  for (const row of db.prepare("SELECT from_entity,to_entity FROM relationship_projections WHERE chat_id=?").all(chatId) as Array<{ from_entity: string; to_entity: string }>) {
+    add(row.from_entity); add(row.to_entity);
+  }
+  const people = new Set(candidates.keys());
   for (const row of db.prepare(`SELECT DISTINCT json_extract(a.value,'$.holder') holder FROM source_passages p
     JOIN messages m ON m.chat_id=p.chat_id AND m.message_id=p.message_id AND m.canonical_hash=p.canonical_hash,
     json_each(p.access_json) a WHERE p.chat_id=? AND p.active=1 AND m.lifecycle IN ('committed','client_pruned')
@@ -51,13 +58,10 @@ function candidateLedger(db: RcmDatabase, chatId: string): Map<string, Candidate
   for (const row of db.prepare("SELECT holder,subject FROM beliefs WHERE chat_id=? AND active=1").all(chatId) as Array<{ holder: string; subject: string }>) {
     add(row.holder); add(row.subject);
   }
-  for (const row of db.prepare("SELECT from_entity,to_entity FROM relationship_projections WHERE chat_id=?").all(chatId) as Array<{ from_entity: string; to_entity: string }>) {
-    add(row.from_entity); add(row.to_entity);
-  }
   for (const row of db.prepare("SELECT promisor,promisee FROM promises WHERE chat_id=? AND status<>'invalidated'").all(chatId) as Array<{promisor:string;promisee:string}>) {
     add(row.promisor); add(row.promisee);
   }
-  return candidates;
+  return { candidates, people };
 }
 
 function canonical(candidates: Map<string, Candidate>, value: unknown): string | undefined {
@@ -83,23 +87,40 @@ function unique(values: Array<string | undefined>, limit: number): string[] {
   return result;
 }
 
-/** Scene identity is a ranking hint, never a knowledge-access boundary. */
-export function resolveSceneCharacters(db: RcmDatabase, request: TurnPrepareRequest, queryText: string, sceneHitParticipants: string[]): string[] {
-  const candidates = candidateLedger(db, request.chatId);
-  const text = normalizeEntityName([queryText, ...(request.querySignals ?? []).map(signal => signal.text)].join("\n"));
+/** Resolve people independently of the user's choice of memory focus. */
+export function resolveSceneCharacters(db: RcmDatabase, request: TurnPrepareRequest, queryText: string, sceneHitParticipants: string[], lastReply = "") {
+  const { candidates, people } = candidateLedger(db, request.chatId);
+  const text = normalizeEntityName(queryText);
   const latest = db.prepare(`SELECT participants_json FROM memories m WHERE chat_id=? AND active=1
+    AND NOT ${recognitionOnlyMemorySql("m")}
     AND (capsule_parent_id IS NULL OR capsule_parent_id IN (SELECT memory_id FROM episodes WHERE resolution='group' AND status='capsuled'))
     ORDER BY COALESCE((SELECT MAX(msg.ordinal) FROM json_each(m.evidence_json) ev
       CROSS JOIN messages msg ON msg.chat_id=m.chat_id AND msg.message_id=json_extract(ev.value,'$.messageId')),m.created_revision) DESC,m.id LIMIT 2`)
     .all(request.chatId) as Array<{ participants_json: string }>;
-  return unique([
-    canonical(candidates, request.identityHints?.userPersonaName),
-    canonical(candidates, request.identityHints?.hostCharacterName),
-    ...(request.identityHints?.recentSpeakerNames ?? []).map(name => canonical(candidates, name)),
+  const persona = canonical(candidates, request.identityHints?.userPersonaName);
+  // The card title can name a setting. A reference in a belief or promise alone is not a person record.
+  const person = (name?: string) => name && people.has(normalizeEntityName(name)) ? name : undefined;
+  const hostHint = canonical(candidates, request.identityHints?.hostCharacterName);
+  const host = person(hostHint);
+  const speakers = unique([persona, host, ...(request.identityHints?.recentSpeakerNames ?? [])
+    .map(name => person(canonical(candidates, name)))], 8);
+  const casts = latest.map(row => parseNames(row.participants_json).map(name => canonical(candidates, name)));
+  const recent = unique(casts.flat(), 8);
+  // Without a named counterpart, corroborate the last reply with the latest event.
+  // Neither a user question nor a retrieved scene can supply this signal.
+  const lastCast = new Set(casts[0]);
+  const inferred = lastReply && lastCast.size && !speakers.some(name => name !== persona)
+    ? mentionedCharacters(db, request.chatId, lastReply).filter(name => name !== persona && lastCast.has(name))
+    : [];
+  const participants = unique([...speakers, ...inferred], 8);
+  const physicalParticipants = persona && lastCast.has(persona) && inferred.length === 1 ? participants : speakers;
+  const sceneCharacters = unique([
+    ...participants,
     ...[...candidates.values()].filter(person => [normalizeEntityName(person.name), ...person.aliases].some(name => name && text.includes(name))).map(person => person.name),
     ...sceneHitParticipants.map(name => canonical(candidates, name)),
-    ...latest.flatMap(row => parseNames(row.participants_json)).map(name => canonical(candidates, name)),
+    ...recent,
   ], 8);
+  return { persona, host, hostHint, participants, physicalParticipants, recent, sceneCharacters };
 }
 
 /** A stale viewpoint falls back to omniscient; it never contributes scene people. */

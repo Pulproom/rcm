@@ -1,10 +1,17 @@
 import type { RcmDatabase } from "./db.js";
-import { structuredStoryTimeEnd, storedStoryTimeEnd, parseStoryTime, formatPromiseTime, storedTimeOccasion, type PromiseFirstMade, type StoredLandmarkKind } from '@rcm/shared';
+import { memoryStoryTime, structuredStoryTimeEnd, storedStoryTimeEnd, parseStoryTime, formatPromiseTime, storedTimeOccasion, type PromiseFirstMade, type StoredLandmarkKind } from '@rcm/shared';
 import { buildEntityIdentityResolver, normalizeEntityName } from './entities.js';
 import { parseLandmarkKinds } from './memory-search-document.js';
 import { loadPlotKnowers } from './item-access.js';
 
 export type { PromiseFirstMade } from '@rcm/shared';
+
+/** Count story midnights, even when the two clocks are minutes apart. */
+export function promiseDaysAgo(firstTime: number | undefined, cutoff: number | string | undefined): number | undefined {
+  if (firstTime === undefined || typeof cutoff !== "number") return undefined;
+  const days = Math.floor(cutoff / 86_400_000) - Math.floor(firstTime / 86_400_000);
+  return days >= 0 ? days : undefined;
+}
 
 /** Source order chooses the origin, never ingestion time or the latest repeat.
  * Unknown time on the first valid evidence stays unknown. Only explicit numeric
@@ -22,7 +29,7 @@ export function promiseFirstMade(db: RcmDatabase, chatId: string): Map<string, P
     .map(item=>({...item,first:Math.min(...item.refs.map(e=>sources.get(e.messageId).ordinal)),last:Math.max(...item.refs.map(e=>sources.get(e.messageId).ordinal))}))
     .sort((a,b)=>b.last-a.last);
   const current=dated[0]?.memory;
-  const currentTime=storedStoryTimeEnd(current?.story_time) ?? storedStoryTimeEnd(current?.story_time_normalized);
+  const currentTime=storedStoryTimeEnd(current?.story_time) ?? storedStoryTimeEnd(memoryStoryTime(current) ?? undefined);
   const resolve=buildEntityIdentityResolver(db,chatId);
   const identities=new Map<string,string|undefined>();
   const identity=(name:string)=>{
@@ -52,7 +59,7 @@ export function promiseFirstMade(db: RcmDatabase, chatId: string): Map<string, P
       if (!key || !mark.pair!.every(name=>known.includes(identity(name))) || mark.evidence?.length && !mark.evidence.every(valid)) continue;
       const index=landmarks.get(key) ?? {byMemory:new Map<string,StoredLandmarkKind>(),byDay:new Map<string,StoredLandmarkKind>()};
       if (!index.byMemory.has(memory.id)) index.byMemory.set(memory.id,mark);
-      const day=dayKey(mark.storyTime || memory.story_time_normalized || memory.story_time);
+      const day=dayKey(mark.storyTime || memoryStoryTime(memory));
       if (day!==undefined && !index.byDay.has(day)) index.byDay.set(day,mark);
       landmarks.set(key,index);
     }
@@ -75,9 +82,9 @@ export function promiseFirstMade(db: RcmDatabase, chatId: string): Map<string, P
     const day=dayKey(storyTime);
     const landmark=index?.byMemory.get(memory?.id) ?? (day===undefined ? undefined : index?.byDay.get(day));
     if(!storyTime && !landmark)continue;
-    const firstTime=storedStoryTimeEnd(memory?.story_time) ?? storedStoryTimeEnd(memory?.story_time_normalized);
-    const daysAgo=firstTime!==undefined && currentTime!==undefined && currentTime>=firstTime ? Math.floor((currentTime-firstTime)/86400000) : undefined;
-    const occasion=storyTime?storedTimeOccasion(storyTime,current?.story_time_normalized || current?.story_time):undefined;
+    const firstTime=storedStoryTimeEnd(memory?.story_time) ?? storedStoryTimeEnd(memoryStoryTime(memory) ?? undefined);
+    const daysAgo=promiseDaysAgo(firstTime,currentTime);
+    const occasion=storyTime?storedTimeOccasion(storyTime,memoryStoryTime(current) ?? undefined):undefined;
     result.set(event.promise_id,{...(storyTime?{storyTime}:{}),...(daysAgo!==undefined?{daysAgo}:{}),
       ...(landmark?{landmark:{kind:landmark.kind,...(landmark.label?{label:landmark.label}:{}),...(landmark.userDefined?{userDefined:true}:{})}}:{}),...(occasion?{occasion}:{})});
   }

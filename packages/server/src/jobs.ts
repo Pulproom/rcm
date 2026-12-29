@@ -44,6 +44,7 @@ import { ROLEPLAY_ARCHIVE_FRAMING, JOB_TRIGGER_VALUES, type JobTrigger, type Sou
 import { isPermanentProviderError, isProviderContextLimitError } from "@rcm/shared";
 import { normalizeLlmCallStats, repairBudgetSpent, stateRepairBudgetSpent, type LlmCallDiagnostic } from "./job-progress.js";
 import { buildQuizJob } from "./quiz.js";
+import { reconcileSetupQueue } from "./setup-storage.js";
 import { buildAdditionJob, validatePendingAddition } from './memory-addition.js';
 import { STORY_TIME_GUIDANCE, SOCIAL_MEMORY_GUIDANCE, PHYSICAL_CONTACT_GUIDANCE, OBSERVATION_CAUSE_GUIDANCE, ACCESS_BASIS_GUIDANCE } from "@rcm/shared";
 
@@ -497,16 +498,19 @@ export function enqueueInitialCalibration(
 ): boolean {
   assertChatUnlocked(db,chatId);
   if (db.prepare("SELECT 1 FROM jobs WHERE chat_id=? AND type='initial_calibration' AND status IN ('queued','leased') LIMIT 1").get(chatId)) return false;
+  const previous = db.prepare(`SELECT status,setup_fingerprint AS fingerprint FROM initial_calibrations
+    WHERE chat_id=? AND status IN ('ready','inherited','skipped')`).get(chatId);
   writePersonaHint(db, chatId, identityHints.userPersonaName);
   const timestamp = Date.now();
   const memoryLanguage = (db.prepare("SELECT memory_language FROM chats WHERE id=?").get(chatId) as { memory_language: MemoryLanguage }).memory_language;
   db.prepare(`INSERT INTO jobs(id,chat_id,type,status,payload_json,attempts,created_at,updated_at)
     VALUES(?,?,'initial_calibration','queued',?,0,?,?)`).run(
-    randomUUID(), chatId, JSON.stringify({ sourceMessageIds: [], resolvedSetup: projection, identityHints, memoryLanguage,
+    randomUUID(), chatId, JSON.stringify({ sourceMessageIds: [], resolvedSetup: projection, identityHints, memoryLanguage, previousSetup: previous,
       ...(backfillRunId ? { backfillRunId, operationStage: "initial_calibration", operationStageOrdinal: 1, operationStageTotal: 1 } : {}) }), timestamp, timestamp,
   );
   db.prepare("UPDATE initial_calibrations SET status='queued',setup_fingerprint=?,setup_json=?,last_error=NULL,updated_at=? WHERE chat_id=?")
     .run(projection.fingerprint, JSON.stringify(projection), timestamp, chatId);
+  reconcileSetupQueue(db, chatId);
   return true;
 }
 
@@ -773,6 +777,7 @@ export function leaseJob(db: RcmDatabase, workerId: string, leaseSeconds: number
         AND (NOT ${upgradeLockSql('jobs.chat_id')} OR json_extract(payload_json,'$.upgradePhase2RunId') IS NOT NULL)
         AND id NOT IN (SELECT value FROM json_each(?))
     `).run(timestamp, timestamp,JSON.stringify(options.excludeJobIds ?? []));
+    for (const job of expired) if (job.type === "initial_calibration") reconcileSetupQueue(db, job.chat_id);
     for (const row of db.prepare(`SELECT DISTINCT json_extract(payload_json,'$.upgradePhase2RunId') id FROM jobs
       WHERE status='failed' AND json_extract(payload_json,'$.upgradePhase2RunId') IS NOT NULL`).all() as {id:string}[]) refreshUpgradeRun(db,row.id);
     const selectNext = db.prepare(`
@@ -1138,6 +1143,7 @@ export function leaseJob(db: RcmDatabase, workerId: string, leaseSeconds: number
     if(payloadRow) recordAuxiliaryFailure(db,payloadRow);
     db.prepare("UPDATE jobs SET status='failed',payload_json=?,lease_owner=NULL,leased_until=NULL,last_error=?,updated_at=? WHERE id=?")
       .run(JSON.stringify(payload), message, Date.now(), planningJobId);
+    if (payloadRow?.type === "initial_calibration") reconcileSetupQueue(db, payloadRow.chat_id);
   }
   }
   return null;

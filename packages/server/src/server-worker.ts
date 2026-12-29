@@ -186,6 +186,10 @@ export class ServerExtractionWorker {
     return this.status;
   }
 
+  abortCancelledJob(jobId: string): void {
+    this.#active.get(jobId)?.controller.abort(new Error("Job cancelled"));
+  }
+
   pause(reason = "Paused by user"): ServerWorkerStatus {
     this.#manualPaused = true;
     this.#lastError = reason;

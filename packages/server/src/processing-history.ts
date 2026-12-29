@@ -1,10 +1,10 @@
 import {readSourceTransport} from '@rcm/shared';
 import {jobListMetadata} from './job-list-metadata.js';
 import type { ProcessingCall, ProcessingHistory, ProcessingJob, ProcessingModel, ProcessingStage, ProcessingTotals, ProcessingUnit } from '@rcm/shared';
-import { operationLabel, settingsFailureMessage, processingStageOrder, sumProcessingTotals, PROCESSING_BATCH_TYPES } from '@rcm/shared';
+import { operationLabel, settingsFailureCode, settingsFailureMessage, processingStageOrder, sumProcessingTotals, PROCESSING_BATCH_TYPES } from '@rcm/shared';
 import type { RcmDatabase } from './db.js';
 import { projectJobListPayload } from './jobs.js';
-import { processingTokens, processingFailure, pruneProcessingHistoryPeriodically } from './processing-records.js';
+import { processingTokens, processingFailure, processingFailureReason, recordedFailure, pruneProcessingHistoryPeriodically } from './processing-records.js';
 
 export const PROCESSING_PAGE_SIZE = 12;
 export const PROCESSING_JOB_PAGE_SIZE = 8;
@@ -65,8 +65,8 @@ const modelRows=(db:RcmDatabase,where:string,args:unknown[]):ProcessingModel[]=>
 function projectCall(row:Row):ProcessingCall {
  const stopped=row.outcome==='running'&&(row.attempt_outcome&&row.attempt_outcome!=='running'||row.job_status&&row.job_status!=='leased');
  return {...model(row),id:row.id,jobId:row.job_id,purpose:row.purpose,at:row.started_at,input:row.input_tokens,output:row.output_tokens,duration:row.duration_ms,
-  outcome:stopped?'interrupted':row.outcome,code:row.failure_code,reason:row.reason,repairOf:row.repair_of,repairReason:row.repair_reason??null,sourceTransport:readSourceTransport(row.source_transport_json),
-  attempt:row.ordinal??null,attemptCount:row.attempt_count??0,attemptOutcome:row.attempt_outcome??null,attemptReason:row.attempt_reason??null};
+  outcome:stopped?'interrupted':row.outcome,code:row.failure_code,reason:processingFailureReason(row.failure_code,row.reason),repairOf:row.repair_of,repairReason:row.repair_reason??null,sourceTransport:readSourceTransport(row.source_transport_json),
+  attempt:row.ordinal??null,attemptCount:row.attempt_count??0,attemptOutcome:row.attempt_outcome??null,attemptReason:processingFailureReason(row.attempt_code,row.attempt_reason)};
 }
 
 // Preserve only what was observed in old diagnostics. Missing starts, tokens,
@@ -92,7 +92,7 @@ function legacyCalls(payload: Row): ProcessingCall[] {
 }
 
 export function readProcessingCalls(db:RcmDatabase,jobId:string,offset=0):{items:ProcessingCall[];nextOffset:number|null} {
- const rows=db.prepare(`SELECT pc.*,pa.ordinal,pa.outcome attempt_outcome,pa.reason attempt_reason,COALESCE(j.status,pj.status) job_status,
+ const rows=db.prepare(`SELECT pc.*,pa.ordinal,pa.outcome attempt_outcome,pa.failure_code attempt_code,pa.reason attempt_reason,COALESCE(j.status,pj.status) job_status,
   (SELECT COUNT(DISTINCT other.attempt_id) FROM processing_calls other WHERE other.job_id=pc.job_id AND other.purpose=pc.purpose) attempt_count
   FROM processing_calls pc LEFT JOIN processing_attempts pa ON pa.id=pc.attempt_id LEFT JOIN jobs j ON j.id=pc.job_id LEFT JOIN processing_jobs pj ON pj.id=pc.job_id
   WHERE pc.job_id=? ORDER BY pc.started_at,pc.rowid LIMIT ? OFFSET ?`).all(jobId,PROCESSING_CALL_PAGE_SIZE+1,offset) as Row[];
@@ -111,10 +111,11 @@ function projectJob(db: RcmDatabase, job: Row): ProcessingJob {
   else if(Number(payload.llmCallStats?.total)>Number(totals.calls)) totals={...totals,calls:payload.llmCallStats.total,missingTokens:(totals.missingTokens??0)+payload.llmCallStats.total-Number(totals.calls)};
   if(!result.nextOffset) for(const attempt of db.prepare(`SELECT pa.* FROM processing_attempts pa WHERE job_id=?
     AND NOT EXISTS(SELECT 1 FROM processing_calls pc WHERE pc.attempt_id=pa.id) ORDER BY started_at,rowid LIMIT 40`).all(job.id) as Row[]) {
+    const reason=processingFailureReason(attempt.failure_code,attempt.reason);
     calls.push({id:attempt.id,jobId:job.id,purpose:'job_attempt',at:attempt.started_at,site:null,provider:null,slot:null,model:null,
       input:null,output:null,duration:attempt.ended_at===null?null:attempt.ended_at-attempt.started_at,
-      outcome:attempt.outcome,code:attempt.failure_code,reason:attempt.reason,repairOf:null,
-      attempt:attempt.ordinal,attemptOutcome:attempt.outcome,attemptReason:attempt.reason,attemptOnly:true});
+      outcome:attempt.outcome,code:attempt.failure_code,reason,repairOf:null,
+      attempt:attempt.ordinal,attemptOutcome:attempt.outcome,attemptReason:reason,attemptOnly:true});
   }
   for(const call of calls)call.attemptCount=Math.max(call.attemptCount??0,new Set(calls.filter(c=>c.purpose===call.purpose).map(c=>c.attempt).filter(a=>a!==null)).size);
   // A projection recorded on this extraction job has explicit provenance.
@@ -127,7 +128,17 @@ function projectJob(db: RcmDatabase, job: Row): ProcessingJob {
     notes.push(String(payload.cursor ?? 0) + '/' + String(payload.chunks?.length ?? 0) + '묶음 · ' + String(payload.applied ?? 0) + '문장 반영');
     if (payload.diagnostics?.length) notes.push(String(payload.diagnostics.length) + '개는 누락되거나 바뀌어 그대로 두었어요.');
   }
-  if (job.status==='failed') notes.push(settingsFailureMessage(job.last_error ?? payload.providerFailure));
+  if (job.status==='failed') {
+    let failure = settingsFailureCode(job.last_error) ? job.last_error : payload.providerFailure;
+    // Never attribute an earlier, recovered error to the final failure.
+    if (!settingsFailureCode(failure)) {
+      const last = result.nextOffset === null ? calls.at(-1) : db.prepare(
+        'SELECT outcome,failure_code AS code FROM processing_calls WHERE job_id=? ORDER BY started_at DESC,rowid DESC LIMIT 1'
+      ).get(job.id) as Row | undefined;
+      if (last?.outcome === 'failed' && last.code) failure = recordedFailure(last.code);
+    }
+    notes.push(settingsFailureMessage(failure,job.type==='canonical_translation'?'translation':'auxiliary'));
+  }
   if (payload.sourceCoverage?.needsReview) notes.push(`원문 ${payload.sourceCoverage.needsReview}개 확인 필요`);
   else if (payload.sourceCoverage?.retried) notes.push(`원문 ${payload.sourceCoverage.total}개 중 ${payload.sourceCoverage.retried}개 다시 정리 요청`);
   if (payload.smallReviewCount) notes.push('후보 보류 · 추가 호출 없음');

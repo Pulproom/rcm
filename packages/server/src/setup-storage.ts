@@ -16,6 +16,37 @@ export function staticMetadata(value: unknown): string {
 }
 
 const activeJob = (status: unknown): boolean => status === "queued" || status === "leased";
+
+/** The queue owns pending work. Never recreate a cancelled model call on startup. */
+export function reconcileSetupQueue(db: RcmDatabase, chatId?: string, previousSetup?: string|null): void {
+  const rows = db.prepare(`SELECT i.chat_id, i.status, i.origin, i.locked_at, i.confirmed_at
+    FROM initial_calibrations i JOIN chats c ON c.id=i.chat_id
+    WHERE c.is_internal=0 AND c.id NOT GLOB '__rcm_regen__*' ${chatId ? "AND i.chat_id=?" : ""}
+      AND (i.status='queued' OR i.status IN ('skipped','ready','inherited','awaiting_confirmation','awaiting_setup')
+        AND EXISTS (SELECT 1 FROM jobs WHERE chat_id=i.chat_id AND type='initial_calibration' AND status='failed'))`)
+    .all(...(chatId ? [chatId] : [])) as Array<{chat_id:string; status:string; origin:string; locked_at:number|null; confirmed_at:number|null}>;
+  for (const row of rows) {
+    const id = row.chat_id;
+    if (row.status === "queued" && !db.prepare(`SELECT 1 FROM jobs WHERE chat_id=? AND type='initial_calibration'
+      AND status IN ('queued','leased')`).get(id)) {
+      const failure = db.prepare("SELECT last_error FROM jobs WHERE chat_id=? AND type='initial_calibration' AND status='failed' ORDER BY rowid DESC LIMIT 1")
+        .get(id) as {last_error:string|null} | undefined;
+      // Keep the approved source range and confirmation policy for the next submission.
+      const previous = object(previousSetup);
+      const fallback = row.origin === "inherited" ? "inherited"
+        : row.locked_at != null || row.confirmed_at != null ? "ready" : "awaiting_setup";
+      const status = failure ? "failed" : ["ready","inherited","skipped"].includes(previous.status) ? previous.status : fallback;
+      db.prepare(`UPDATE initial_calibrations SET status=?,setup_json=NULL,setup_fingerprint=?,last_error=?,updated_at=? WHERE chat_id=?`)
+        .run(status, typeof previous.fingerprint === "string" ? previous.fingerprint : null, failure?.last_error ?? null, Date.now(), id);
+      continue;
+    }
+    // An accepted replacement (or skip) resolves the old failure before the
+    // scheduler checks the failed-work barrier. Keep its processing history.
+    db.prepare(`UPDATE jobs SET status='superseded',updated_at=?
+      WHERE chat_id=? AND type='initial_calibration' AND status='failed'`).run(Date.now(), id);
+  }
+}
+
 export function cleanSetupJobPayload(type: unknown, status: unknown, value: unknown): string {
   const payload = object(value);
   if (activeJob(status)) return JSON.stringify(payload);

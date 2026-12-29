@@ -2,7 +2,7 @@ import { StateItemValidationError, stateDecisionIssues, isolateInvalidStateItems
 import { appendJobStateDrops } from "./job-progress.js";
 import { ModelContentValidationError } from "@rcm/shared";
 import { prepareProgress, validateProgressPatches, type ProgressDrop } from "./pair-progress.js";
-import { ROLEPLAY_ARCHIVE_FRAMING, MEMORY_ADDITION_GUIDANCE, memoryAdditionUserNote } from "@rcm/shared";
+import { STORY_TIME_GUIDANCE, ROLEPLAY_ARCHIVE_FRAMING, MEMORY_ADDITION_GUIDANCE, memoryAdditionUserNote } from "@rcm/shared";
 import { canAutomaticallyChange } from "./user-corrections.js";
 import { stateCandidateValue } from './now-delivery.js';
 import { createHash } from "node:crypto";
@@ -1003,14 +1003,7 @@ seedResolutions items:
 - epistemic: observed is shown directly; stated is said by someone; inferred is deduced rather than shown or said; unresolved is left uncertain by the source.
 - salience: how much the detail will matter later, with 0.5 for ordinary. retention: scene matters only within this scene, arc for the current storyline, durable is likely to remain useful across later story arcs.
 
-9. STORY TIME
-storyTime, scheduledFor and other story date/time fields use exactly one of these forms. Convert the source's format; do not copy it.
-- Date and clock time: YYYY-MM-DD HH:mm, 24-hour. "2026-06-16 (Tue) 06:27 PM" becomes "2026-06-16 18:27".
-- Date with only a part of day: YYYY-MM-DD, followed by a comma and the source's words. "June 7, 2026, in the afternoon" becomes "2026-06-07, afternoon".
-- Date only: YYYY-MM-DD.
-- A span: start ~ end, where the start is a full form above and the end is HH:mm on the same day, or a full date and time if the day changes. Never leave the start time out when the end has one.
-- No calendar date in the source: keep the source's own wording (such as "late evening", "Year 123", an era or seasonal name).
-Never invent a date.
+9. ${STORY_TIME_GUIDANCE}
 
 
 `;

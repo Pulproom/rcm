@@ -28,8 +28,6 @@ import { storeAtomRelations, type AtomRelationContext } from "./atom-relations.j
 import { deletionGuard, userDeletionsKey, deletionSuppressesEvidence } from "./user-deletions.js";
 import { linkedDetailKnowledge, snapshotKnowledgeGrants, loadPlotKnowers, promiseLinkedSupport, promiseContributionChain, PROMISE_REWRITE_EVENT, projectPromiseRow, rebuildPromiseContent, PENDING_ACCESS_HOLDER, readDialogueAccessIdentities, writeDialogueAccessIdentities, readDetailAccessEdits, pruneDetailAccessEdits, syncDetailKnownBy } from "./item-access.js";
 
-const storyHeader = /\[🌐\|([^|\]\r\n]+)\|/g;
-
 /** Reinforcement retains saved source metadata and deduplicates by the ledger's citation identity. */
 function mergeStateEvidence(saved: string, incoming: ExtractionResult["assertions"][number]["evidence"]) {
   return [...JSON.parse(saved), ...incoming].filter((item, index, all) => all.findIndex(candidate =>
@@ -195,24 +193,6 @@ export function rebuildCharacterRecallTraces(db: RcmDatabase, chatId: string): v
       0.5 + (event.action === "reexperienced" ? 0.04 : recalled ? 0.025 : 0.005), recalled ? 1 : 0,
       recalled ? event.created_revision : null, recalled ? event.completed_turn_seq : null, event.action === "reexperienced" ? "clear" : "gist");
   }
-}
-
-export function backfillExplicitStoryTimes(db: RcmDatabase, chatId: string, source: ExtractionResult): ExtractionResult {
-  const result = structuredClone(source);
-  const ids = [...new Set(result.memories.flatMap((memory) => memory.evidence.map((item) => item.messageId)))];
-  if (ids.length === 0) return result;
-  const rows = db.prepare(`SELECT message_id,content FROM messages WHERE chat_id=? AND memory_excluded=0 AND message_id IN (${ids.map(() => "?").join(",")})`)
-    .all(chatId, ...ids) as Array<{ message_id: string; content: string | null }>;
-  const contents = new Map(rows.map((row) => [row.message_id, row.content ?? ""]));
-  for (const memory of result.memories) {
-    if (memory.storyTime) continue;
-    for (const evidence of [...memory.evidence].reverse()) {
-      const matches = [...(contents.get(evidence.messageId) ?? "").matchAll(storyHeader)];
-      const candidate = matches.reverse().find((match) => /\b\d{4}\D+\d{1,2}\D+\d{1,2}/.test(match[1] ?? "") && /\d{1,2}:\d{2}/.test(match[1] ?? ""))?.[1]?.trim();
-      if (candidate) { memory.storyTime = candidate; break; }
-    }
-  }
-  return result;
 }
 
 export function dedupeKeyDialogues(source: ExtractionResult): ExtractionResult {
@@ -482,7 +462,6 @@ export function ingestExtraction(db: RcmDatabase, chatId: string, result: Extrac
   const batchFor = (evidence: Array<{ messageId: string }>) => additionsOnly ? evidenceBatchId(db, chatId, evidence) : sourceBatchId;
   userInitiated = userInitiated === true;
   const relationWarnings: string[] = [];
-  result = backfillExplicitStoryTimes(db, chatId, result);
   const source = db.prepare("SELECT value FROM server_meta WHERE key=?").get(userDeletionsKey(chatId))
     ? db.prepare(`SELECT json_extract(payload_json,'$.sourceMessageIds') ids FROM jobs WHERE id=? AND chat_id=?
       UNION ALL SELECT source_message_ids_json ids FROM extraction_batches WHERE id=? AND chat_id=? LIMIT 1`)

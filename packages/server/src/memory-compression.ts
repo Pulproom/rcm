@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  clipDisplayText, includesPerson, scopeOf, escapeMemoryText, estimateTokens, memoryCompressionSystemPrompt, orderStoryMemories, parseStoryTime, storedStoryTimeEnd, storedStoryTimeHasClock,
+  clipDisplayText, includesPerson, scopeOf, escapeMemoryText, estimateTokens, memoryCompressionSystemPrompt, memoryStoryTime, orderStoryMemories, parseStoryTime, storedStoryTimeEnd, storedStoryTimeHasClock,
   type CompressedMemoryChild, type CompressedMemoryItem, type MemoryCompressionPreview,
   type MemoryCompressionPreviewItem, type MemoryCompressionPreviewRequest, type MemoryCompressionVividReason,
   type MemoryLanguage
@@ -59,10 +59,10 @@ function bucket(unit: MemoryCompressionPreviewRequest["unit"], date: number) {
 export function previewMemoryCompression(db: RcmDatabase, chatId: string, settings: MemoryCompressionPreviewRequest): MemoryCompressionPreview {
   const rows = compressionStoryScenes(db, chatId);
   const access = loadDashboardItemAccess(db, chatId);
-  const dates = rows.map(m => dateOf(m.story_time_normalized ?? m.story_time));
+  const dates = rows.map(m => dateOf(memoryStoryTime(m)));
   function endDay(m: Pick<Scene, "story_time" | "story_time_normalized">) {
-    const end = storedStoryTimeEnd(m.story_time ?? undefined) ?? storedStoryTimeEnd(m.story_time_normalized ?? undefined);
-    return end === undefined ? dateOf(m.story_time_normalized ?? m.story_time) : Math.floor(end / 86400000) * 86400000;
+    const end = storedStoryTimeEnd(m.story_time ?? undefined) ?? storedStoryTimeEnd(memoryStoryTime(m) ?? undefined);
+    return end === undefined ? dateOf(memoryStoryTime(m)) : Math.floor(end / 86400000) * 86400000;
   }
   // The story clock includes dated records outside the selectable episode lane.
   const latest = settings.cutoffMode === "story_days"

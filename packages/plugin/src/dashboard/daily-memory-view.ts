@@ -1,22 +1,23 @@
+import { quoteDialogue } from "../dialogue-quotes.js";
 import { memoryLocationTranslationRecords } from "../translation.js";
 import { holidayForStoryDate } from "./holidays.js";
 import { birthdayMark, holidayMark } from "./holiday-view.js";
-import { parseStoryTime, formatStoryTime } from "@rcm/shared";
+import { memoryStoryTime, parseStoryTime, formatStoryTime } from "@rcm/shared";
 import { escapeHtml, btn, icon } from "./film/ui.js";
 import { relativePlayTime, type DailyMemory } from "./daily-memory.js";
 
 /** The copy callback shares the timeline's title/dialogue/landmark translation keys. */
 export function renderDailyMemory(pick: DailyMemory | null, sceneNo: number,
-  copy: (text: string, key: string) => string, now: Date): string {
+  copy: (text: string, key: string, format?: (text: string) => string) => string, now: Date): string {
   if (!pick) return "";
   const memory = pick.memory;
   const index = (memory.keyDialogues ?? []).findIndex((line: any) => String(line.text ?? "").trim());
   const dialogue = index < 0 ? null : memory.keyDialogues[index];
   const speaker = String(dialogue?.speaker ?? "");
-  const line = dialogue ? copy(String(dialogue.text), `${memory.id}:dialogue:${index}`) : copy(String(memory.title), `${memory.id}:title`);
+  const line = dialogue ? copy(String(dialogue.text), `${memory.id}:dialogue:${index}`, quoteDialogue) : copy(String(memory.title), `${memory.id}:title`);
   const location = memoryLocationTranslationRecords(memory)[0];
   const place = location ? copy(location.text, location.itemId) : "";
-  const storyTime = memory.story_time_normalized ?? memory.story_time ?? memory.storyTime ?? null;
+  const storyTime = memoryStoryTime(memory);
   // Real play time only when the reason is a real-date anniversary; otherwise speak in the story's own clock,
   // so "63일 전" never sits next to a smaller story D+ and reads like a contradiction.
   const realDate = pick.reason === "year" || pick.reason === "month" || pick.reason === "week";
@@ -42,7 +43,7 @@ export function renderDailyMemory(pick: DailyMemory | null, sceneNo: number,
     <div class="daily-memory__heading"><h2>오늘의 추억</h2>${btn("다른 추억 ›", { kind: "quiet", action: "next-daily-memory", hit: true })}</div>
     <article class="daily-memory__card"${style}>
       <div class="daily-memory__top">${reason}${icon("chevron")}</div>
-      <div class="daily-memory__body"><blockquote>${dialogue ? `“${line}”` : line}</blockquote>${speaker ? `<p class="daily-memory__speaker">— ${escapeHtml(speaker)}</p>` : ""}${scene}</div>
+      <div class="daily-memory__body"><blockquote>${line}</blockquote>${speaker ? `<p class="daily-memory__speaker">— ${escapeHtml(speaker)}</p>` : ""}${scene}</div>
       <div class="daily-memory__foot"><span class="daily-memory__meta">${[`S#${sceneNo}`, place].filter(Boolean).join(" · ")}</span><span>${escapeHtml(time)}</span></div>
       ${open}
     </article>

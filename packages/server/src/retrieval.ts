@@ -1,11 +1,11 @@
 import { isSupportedEntityType } from "./entity-cleanup.js";
 import { assertChatUnlocked } from './upgrade-lock.js';
-import { escapeMemoryText, escapeMemoryAttribute as escapeXml } from "@rcm/shared";
+import { memoryStoryTime, escapeMemoryText, escapeMemoryAttribute as escapeXml } from "@rcm/shared";
 import { backfillLegacyParticipantAccess } from "./access-migration.js";
 import { standaloneViewpoint } from "./standalone-lanes.js";
 import { chatPacketPricing, type PacketPricing, chargedCardTokens, chargedMemorySectionTokens, chargedPacketTokens, chargedSectionTokens } from "./charged-cost.js";
 import { fitAutomaticCard, plotBundleDetailIds } from "./automatic-packet.js";
-import { foldMemoryCard, isFoldedMemory, buildEmissionPlan, buildManifest, emittedMemoryItems, emittedMemoryRecords, memoryCardHasContent, memoryFactReasons, selectFactReasons, prependAlwaysCards, renderEmissionCards, type EmissionPlan, type FactReason } from "./emission-plan.js";
+import { foldMemoryCard, isFoldedMemory, buildEmissionPlan, buildManifest, emittedMemoryItems, emittedMemoryRecords, memoryCardHasContent, memoryFactReasons, selectFactReasons, prependAlwaysCards, renderEmissionCards, orderForEmission, type EmissionPlan, type FactReason } from "./emission-plan.js";
 import { clipLandmarkDisplayText } from "@rcm/shared";
 import { signatureSimilarity, type SimilaritySignature } from "./similarity.js";
 import { StateOutcomeCapture } from "./state-outcomes.js";
@@ -800,6 +800,11 @@ interface StructuredRender { xml: string; atomKeys: string[]; ids: string[]; hit
 function renderPhysicalIntimacy(db: RcmDatabase, chatId: string, perspective: string, peers: string[], tokenBudget: number, detailed = false, archiveView = false, excluded = new Set<string>(), signals: SearchQuerySignal[] = [], relevance: LedgerRelevance = createRetrievalTextScoring().weightedOverlap.bind(null,signals), author = false, pricing: PacketPricing = chatPacketPricing(db,chatId)): StructuredRender {
   if (tokenBudget <= 0) return { xml: "", atomKeys: [], ids: [] };
   type PhysicalRow = { id: string; participant_a: string; participant_b: string; milestone_key: string; act: string; custom_label: string | null; initiator: string | null; interaction_context: string; circumstance: string | null; source_memory_id: string | null; source_start_ordinal: number | null; auto_inject: number; created_at: number; access: ItemAccessScope };
+  const peerNames = new Set(peers.map(normalizeEntityName));
+  const present = (row: Pick<PhysicalRow,'participant_a'|'participant_b'>) =>
+    peerNames.has(normalizeEntityName(row.participant_a)) && peerNames.has(normalizeEntityName(row.participant_b));
+  const sceneOnly = author && !detailed;
+  if (sceneOnly && peerNames.size < 2) return { xml: "", atomKeys: [], ids: [] };
   const candidates = db.prepare(`SELECT id,participant_a,participant_b,milestone_key,act,custom_label,initiator,interaction_context,circumstance,source_memory_id,source_start_ordinal,auto_inject,created_at
     FROM physical_intimacy_milestones WHERE chat_id=? AND active=1 AND deleted_by_user=0
     ORDER BY (participant_a COLLATE NOCASE IN (SELECT value FROM json_each(?)) AND participant_b COLLATE NOCASE IN (SELECT value FROM json_each(?))) DESC,
@@ -808,6 +813,7 @@ function renderPhysicalIntimacy(db: RcmDatabase, chatId: string, perspective: st
   const access = loadItemAccess(db, chatId, candidates.map((row) => ({ kind: "physical_milestone", id: row.id })));
   const hits: StateEvidenceHit[] = [];
   const eligible: PhysicalRow[] = candidates.flatMap((row) => {
+    if (sceneOnly && !present(row)) return [];
     const scope = resolveItemAccess(access, "physical_milestone", row.id, author ? [] : [row.participant_a, row.participant_b]);
     if (author && (!scope.explicit || !validItemAccessScope(scope))) return [];
     if (!visibleTo(scope, perspective, archiveView || perspective === "narrator")) return [];
@@ -831,11 +837,11 @@ function renderPhysicalIntimacy(db: RcmDatabase, chatId: string, perspective: st
       ...(row.source_memory_id ? { sourceId: row.source_memory_id } : {})});
   }
   if (rows.length === 0) return { xml: "", atomKeys: [], ids: [], hits };
-  const peerNames = new Set(peers.map(normalizeEntityName));
-  const preferredRows = peerNames.size >= 2
-    ? rows.filter((row) => peerNames.has(normalizeEntityName(row.participant_a)) && peerNames.has(normalizeEntityName(row.participant_b)))
-    : [];
-  const visibleRows = author ? [...preferredRows, ...rows.filter(row => !preferredRows.includes(row))] : preferredRows.length > 0 ? preferredRows : rows;
+  let visibleRows = rows;
+  if (!sceneOnly && peerNames.size >= 2) {
+    const preferred = rows.filter(present);
+    if (preferred.length) visibleRows = author ? [...preferred, ...rows.filter(row => !present(row))] : preferred;
+  }
   const pairKey = (row: PhysicalRow) => [normalizeEntityName(row.participant_a), normalizeEntityName(row.participant_b)].sort();
   const allowedPairs = new Set([...new Set(visibleRows.map(row => JSON.stringify(pairKey(row))))].slice(0, author ? undefined : 2));
   const groups = new Map<string, typeof visibleRows>();
@@ -1191,6 +1197,8 @@ export function mcpRetrievalAudience(sceneCharacters: string[] = []): RetrievalA
 }
 
 export interface RetrieveOptions {
+  /** Speakers or a corroborated pair. A recall hit or name mention alone is insufficient. */
+  sceneParticipants?: string[];
   pricing?: PacketPricing;
   audience?: RetrievalAudience;
   lexicalSearch?: LexicalSearchResult;
@@ -1331,7 +1339,7 @@ export function consolidateMemoryPacket(
   activePerspectives: string[] = [],
   storySpine = "",
   manifest?: PacketManifest,
-  latestStoryTime?: number,
+  recordedThrough?: number | string,
   sceneNames = "",
   stateTrace?: StateOutcomeCapture,
   emissionPlan?: EmissionPlan,
@@ -1346,10 +1354,7 @@ export function consolidateMemoryPacket(
   }
   const requestedIds = new Set(memories.map(item => item.id));
   const historyPlan = emissionPlan ? {...emissionPlan,cards:emissionPlan.cards.filter(card=>!card.alwaysInject)} : undefined;
-  const allRecalled = (historyPlan ? emittedMemoryItems(historyPlan).filter(item => requestedIds.has(item.id)) : [...recalledMap.values()])
-    .sort((left, right) => (left.sourceOrdinal ?? Number.MAX_SAFE_INTEGER) - (right.sourceOrdinal ?? Number.MAX_SAFE_INTEGER)
-      || String(left.storyTime ?? "").localeCompare(String(right.storyTime ?? "")) || right.score - left.score);
-  const plan = historyPlan ?? buildEmissionPlan(allRecalled);
+  const plan = historyPlan ?? buildEmissionPlan(orderForEmission([...recalledMap.values()].map(item => ({item}))).map(row => row.item));
   if (mode === "deep_recall") {
     const nameHints = renderRelevantNameHints(db, chatId, emittedMemoryItems(emissionPlan ?? plan));
     const recalled = emittedMemoryItems(plan).filter(item => requestedIds.has(item.id)).map((item) => renderMemoryItem(item, intent)).filter(Boolean).join("\n");
@@ -1366,7 +1371,6 @@ export function consolidateMemoryPacket(
   const inferredPerspectives = activePerspectives.length ? activePerspectives : perspectives.map((item) => item.name);
 
   if (manifest) Object.assign(manifest, mergePacketManifests([manifest,buildManifest(plan)]));
-  const historyIds = new Set(allRecalled.map(item => item.id));
   const nameHints = renderRelevantNameHints(db, chatId, emittedMemoryItems(emissionPlan ?? plan));
   const perspectiveData = new Map<string, string[]>();
   const appendPerspective = (name: string, data: string): void => {
@@ -1406,15 +1410,18 @@ export function consolidateMemoryPacket(
   const sections = [...combinedPerspectives.values()].filter(Boolean);
   const sharedAnchors = anchors.size ? `<recorded_state>\n${[...anchors].join("\n")}\n</recorded_state>` : "";
   const state = [sharedAnchors, sharedPhysical, sharedLandmarks, ...sections].filter(Boolean).join("\n");
-  const history = [storySpine, renderEmissionCards(plan,historyIds,latestStoryTime,narrationViewpoint)].filter(Boolean).join("\n");
+  const latestStoryTime = typeof recordedThrough === "number" ? recordedThrough : undefined;
+  const cutoff = typeof recordedThrough === "string" ? escapeMemoryText(recordedThrough)
+    : recordedThrough === undefined ? undefined : new Intl.DateTimeFormat("en-GB",{day:"numeric",month:"long",year:"numeric",timeZone:"UTC"}).format(recordedThrough);
+  const history = [storySpine, renderEmissionCards(plan,requestedIds,latestStoryTime,narrationViewpoint)].filter(Boolean).join("\n");
   const payload = [sceneNames, nameHints,
     history ? `<past_records>\n${history}\n</past_records>` : "",
-    state ? `<current_state>\n${latestStoryTime === undefined ? "Last recorded state; newer chat events win.\n" : ""}${state}\n</current_state>` : "",
+    state ? `<current_state>\n${cutoff ? "" : "Last recorded state; newer chat events win.\n"}${state}\n</current_state>` : "",
   ].filter(Boolean);
   if (payload.length === 0) return "";
   const body = [
     memoryGuidanceBlock,
-    latestStoryTime !== undefined ? `Recorded up to ${new Intl.DateTimeFormat("en-GB",{day:"numeric",month:"long",year:"numeric",timeZone:"UTC"}).format(latestStoryTime)}; newer chat events win.` : "",
+    cutoff ? `Recorded up to ${cutoff}; newer chat events win.` : "",
     ...payload,
   ].filter(Boolean).join("\n");
   return body ? `<rp_memory_context>\n${body}\n</rp_memory_context>` : "";
@@ -1624,7 +1631,11 @@ export function retrieve(db: RcmDatabase, options: RetrieveOptions): {
   `).all(options.chatId, ...candidates) as MemoryRow[] : [];
   const preservedParents = preservedLegacyParentIds(db,options.chatId);
   // Project only protected lines; stored summaries and sibling rows stay intact.
-  for (const row of rows) if (preservedParents.has(row.id)) row.content = "";
+  for (const row of rows) {
+    if (preservedParents.has(row.id)) row.content = "";
+    // A legacy civil date derived from an era must not affect time-based ranking.
+    if (row.story_time_normalized && memoryStoryTime(row) !== row.story_time_normalized) row.story_time_normalized = null;
+  }
   const plotHolders = loadPlotKnowers(db, options.chatId, rows);
   const groupParents = new Set((db.prepare("SELECT memory_id FROM episodes WHERE chat_id=? AND resolution='group' AND status='capsuled'").all(options.chatId) as Array<{ memory_id: string }>).map((row) => row.memory_id));
   const representedParents = new Set(rows.filter((row) => groupParents.has((row as MemoryRow & { capsule_parent_id?: string }).capsule_parent_id ?? '')
@@ -2297,7 +2308,8 @@ export function retrieve(db: RcmDatabase, options: RetrieveOptions): {
   // charged once by the shared compiler when automatic budgeting is deferred.
   const historyBudget = options.deferAutomaticBudget ? Math.floor(options.tokenBudget * .05 * structuredScale)
     : Math.max(0, Math.floor(options.tokenBudget * .15 * structuredScale) - chargedSectionTokens(anchors, pricing));
-  const physical: StructuredRender = options.memoryOnlyInjection ? { xml: "", atomKeys: [], ids: [] } : renderPhysicalIntimacy(db, options.chatId, perspective, options.activePerspectives ?? [],
+  const physicalPeers = physicalMcpAnswer ? options.activePerspectives ?? [] : options.sceneParticipants ?? options.activePerspectives ?? sceneCharacters;
+  const physical: StructuredRender = options.memoryOnlyInjection ? { xml: "", atomKeys: [], ids: [] } : renderPhysicalIntimacy(db, options.chatId, perspective, physicalPeers,
     Math.min(mcpAnswerMode ? 700 : automaticHistoryLimit(options.tokenBudget, 520), mcpAnswerMode ? Math.floor(options.tokenBudget * .45) : historyBudget), physicalMcpAnswer, archiveView, mcpAnswerMode ? excludedAtomKeys : undefined, signals, mcpAnswerMode ? ledgerRelevance : undefined, author, pricing);
   const relationshipLandmarks: StructuredRender = options.memoryOnlyInjection ? { xml: "", atomKeys: [], ids: [] } : renderRelationshipLandmarks(db, options.chatId, perspective, options.activePerspectives ?? [], chat.profile,
     Math.min(mcpAnswerMode ? 520 : automaticHistoryLimit(options.tokenBudget, 360), mcpAnswerMode ? Math.floor(options.tokenBudget * .3) : Math.max(0, historyBudget - chargedSectionTokens(physical.xml, pricing))), coverage, mcpAnswerMode, mcpAnswerMode ? excludedAtomKeys : undefined, signals, mcpAnswerMode ? ledgerRelevance : undefined, author, pricing);

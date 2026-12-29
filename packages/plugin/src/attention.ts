@@ -1,7 +1,7 @@
 import { chipSkin, type ChipSkin } from "./chip-skin.js";
 import { syncCurrentSourceLedger } from './context.js';
 import { cachedSourceReceipt } from './api-client.js';
-import { setupPickerNeeded } from "./setup-sources.js";
+import { initialSetupProgress, setupPickerNeeded } from "./setup-sources.js";
 import { currentLineageOperation, hasFreshChatStatus } from "./lineage-settings.js";
 import { sourceRecoverySummary, operationLabel } from "@rcm/shared";
 import { modelResponseFailureDetail } from "./support-diagnostics.js";
@@ -24,9 +24,12 @@ const WIDGET_SELECTOR = '[x-rcm-status-widget="true"]';
 const WIDGET_STYLE_SELECTOR = '[x-rcm-status-style="true"]';
 
 const chipSkinKey = (settings: Pick<RuntimeState["settings"], "dashboardTheme">): string => settings.dashboardTheme;
-const STATUS_ICON_PATHS: Record<"ok" | "wait" | "bad" | "off", string> = {
+const CLOCK_ICON_PATH = '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>';
+const STATUS_ICON_PATHS = {
   ok: '<path d="M5 12.5 9.5 17 19 7.5"/>',
-  wait: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  background: CLOCK_ICON_PATH,
+  wait: CLOCK_ICON_PATH,
+  notice: '<circle cx="12" cy="12" r="9" fill="currentColor"/><path stroke="#1E1E20" stroke-width="2.4" d="M12 6.5v6m0 4.5h.01"/>',
   bad: '<path d="M12 3 2.8 19h18.4L12 3Z"/><path d="M12 9v4m0 3h.01"/>',
   off: '<circle cx="12" cy="12" r="8"/><path d="M6.3 6.3 17.7 17.7"/>',
 };
@@ -222,7 +225,7 @@ export function widgetState(state: RuntimeState): FloatingWidgetState {
     detail: connectionIssue.detail,
   };
   if (state.activityStatusError === SERVER_RESPONSE_DELAYED) return {
-    kind: "connection",
+    kind: "checking",
     label: "서버 응답 확인 중",
     detail: SERVER_RESPONSE_DELAYED,
   };
@@ -294,7 +297,10 @@ export function widgetState(state: RuntimeState): FloatingWidgetState {
   const historicalBackfillPending = summary.ingestionState === "historical_pending" || Number(summary.historicalBackfillMessages ?? 0) > 0;
   if (setupPickerNeeded(calibration?.status, lineage, probe)) return { kind: "review", label: "설정 재료를 골라 주세요", detail: "기억 홈에서 읽을 설정 재료를 골라 주세요. 채팅은 계속할 수 있어요." };
   if (calibration?.status === "awaiting_confirmation") return { kind: "review", label: "초기 장부 확인 필요", detail: "분석된 인물과 초기 관계를 확인하면 과거 기억 생성을 이어서 시작해요." };
+  if (calibration?.status === "failed") return { kind: "error", label: "초기 분석 실패", detail: "초기 장부에서 설정 재료를 다시 고르거나 분석을 건너뛸 수 있어요." };
   if (calibration?.status === "queued") {
+    if (calibration.job) return { kind: state.settings.workerPaused ? "paused" : "initial", ...initialSetupProgress(calibration, state),
+      startedAt: calibration.job.phase === "running" ? activeStartedAt(state) : undefined };
     const startedAt = activeStartedAt(state);
     return {
       kind: "initial",
@@ -397,13 +403,13 @@ export function auxiliaryModelMissing(state: RuntimeState): boolean {
 
 const escapeHtml = (value: unknown): string => String(value ?? "").replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]!);
 
-function statusWidgetVisual(current: FloatingWidgetState, skin: ChipSkin) {
-  const tone: keyof typeof STATUS_ICON_PATHS = current.kind === "disabled" ? "off"
-    : current.kind === "model-setup" ? "wait"
-    : current.kind === "error" || ["paused", "review", "queued", "holding", "checking", "setup", "connection"].includes(current.kind) ? "bad"
-      : ["running", "initial", "capsule", "storing", "indexing", "timing", "quiz", "prepare-choice", "upgrade"].includes(current.kind) ? "wait" : "ok";
-  const color = current.kind === "quiz" ? skin.ink3 : tone === "bad" ? skin.cut : tone === "wait" ? skin.wait : tone === "off" ? skin.ink3 : skin.ok;
-  return { color, tone };
+function statusWidgetVisual({ kind }: FloatingWidgetState, skin: ChipSkin): { tone: keyof typeof STATUS_ICON_PATHS; color: string } {
+  if (kind === "disabled") return { tone: "off", color: skin.ink3 };
+  if (kind === "quiz") return { tone: "background", color: skin.ink3 };
+  if (kind === "error" || kind === "connection") return { tone: "bad", color: skin.cut };
+  if (["paused", "review", "setup", "model-setup"].includes(kind)) return { tone: "notice", color: skin.notice };
+  if (["idle", "completed", "inherited"].includes(kind)) return { tone: "ok", color: skin.ok };
+  return { tone: "wait", color: skin.wait };
 }
 
 const COMPACT = '[x-rcm-status-widget][x-rcm-expanded="false"]';
@@ -416,7 +422,7 @@ export const statusWidgetStyleText = (skin: ChipSkin) => `
 ${PANEL} button:not([aria-disabled="true"]):not([data-rcm-quiz-scene]):hover{background:${skin.hover}!important}
 ${PANEL} button:is([data-rcm-open]:not([data-quiet]),[data-rcm-quiz-start],[data-rcm-quiz-next]):hover{background:${skin.accentHover}!important;color:${skin.accentInk}!important}
 ${COMPACT}{height:32px;overflow:visible!important}
-${COMPACT} button{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);box-sizing:border-box;width:32px;height:32px;padding:0;border:0;border-radius:${skin.radius};background:transparent;display:grid;place-items:center;cursor:grab;touch-action:none}
+${COMPACT} button{position:absolute;z-index:1;top:50%;left:50%;transform:translate(-50%,-50%);box-sizing:border-box;width:32px;height:32px;padding:0;border:0;border-radius:${skin.radius};background:transparent;display:grid;place-items:center;cursor:grab;touch-action:none}
 ${COMPACT} button:focus-visible{outline:2px solid ${skin.accent};outline-offset:2px}
 ${COMPACT}:has([data-rcm-tone="bad"]){background:${skin.cut}!important;border-color:transparent!important}
 ${COMPACT}:has([data-rcm-tone="off"]){opacity:.6}
@@ -435,7 +441,8 @@ function statusButtonLabel(current: FloatingWidgetState, observedAt: number): st
   return `RCM ${current.label}${current.startedAt ? ` · ${statusElapsedLabel(current.startedAt, observedAt)}` : ""}`;
 }
 
-const cutNotice = "✂️ 다음 턴에 채팅 자르기가 예상돼요.";
+const cutNotice = "다음 턴에 채팅 자르기가 예상돼요.";
+const cutIcon = '<svg data-rcm-cut-hint aria-hidden="true" width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="5" cy="5" r="3"/><circle cx="5" cy="15" r="3"/><path d="m7.2 7.2 10.2 10.2M7.2 12.8 17.4 2.6"/></svg>';
 
 function showCutHint(state: RuntimeState): boolean {
   const hint = state.historyCutHint;
@@ -446,7 +453,7 @@ function showCutHint(state: RuntimeState): boolean {
 function statusButton(current: FloatingWidgetState, skin: ChipSkin, label: string, cutting: boolean): string {
   const { tone, color } = statusWidgetVisual(current, skin);
   const name = escapeHtml(cutting ? `${label} · ${cutNotice}` : label);
-  const badge = cutting ? `<span aria-hidden="true" style="position:absolute;right:-5px;top:-5px;width:16px;height:16px;border-radius:50%;font-size:11px;line-height:16px;background:${skin.screen};pointer-events:none">✂️</span>` : "";
+  const badge = cutting ? `<span aria-hidden="true" style="position:absolute;right:-5px;top:-5px;display:grid;place-items:center;width:16px;height:16px;border-radius:50%;background:${skin.screen};color:${skin.ink3};outline:${skin.border};pointer-events:none">${cutIcon}</span>` : "";
   return `<button type="button" data-rcm-toggle="true" aria-expanded="false" aria-label="${name}" title="${name}" style="color:${tone === "bad" ? "#fff" : color}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${tone === "bad" ? 2 : 1.9}" stroke-linecap="round" stroke-linejoin="round">${STATUS_ICON_PATHS[tone]}</svg>${badge}</button>`;
 }
 
@@ -461,6 +468,7 @@ export function renderStatusWidget(state: RuntimeState, options: {
   expanded: boolean;
   connectionReady: boolean;
   quizEnabled: boolean;
+  quizLoading?: boolean;
   quizNext?: QuizNextResponse;
   quizLoadFailed?: boolean;
   quizView?: QuizView;
@@ -477,13 +485,14 @@ export function renderStatusWidget(state: RuntimeState, options: {
   if (!expanded) {
     const progress = upgrade?.phase === 1 ? Math.min(1, Math.max(0, upgrade.done / Math.max(1, upgrade.total))) : undefined;
     const ring = progress === undefined ? "" : `<span aria-hidden="true" data-rcm-ring style="background:conic-gradient(${skin.accent} ${progress * 360}deg,${skin.rule} 0)"></span>`;
-    return `<span data-rcm-status-elapsed="true" data-rcm-tone="${tone}"${tone === "wait" && !ring ? " data-rcm-breath" : ""}>${statusButton(current, skin, statusButtonLabel(current, observedAt), showCutHint(state))}</span>${ring}`;
+    const breathe = tone === "wait" && !ring && !["checking", "queued", "holding"].includes(current.kind);
+    return `<span data-rcm-status-elapsed="true" data-rcm-tone="${tone}"${breathe ? " data-rcm-breath" : ""}>${statusButton(current, skin, statusButtonLabel(current, observedAt), showCutHint(state))}</span>${ring}`;
   }
   const compactButtonStyle = `min-width:0;min-height:32px;border:0;border-radius:${skin.buttonRadius};background:${skin.button};color:${skin.ink};cursor:pointer;text-align:${skin.buttonAlign};font-family:inherit;font-size:12px;font-weight:600;line-height:1.5;white-space:normal;word-break:keep-all;overflow-wrap:anywhere;padding:6px 10px`;
   const activeRows = activeStatusTimingRows(state);
   const showDetail = !activeRows.some(event => event.label === current.detail);
   let body = showDetail ? `<div data-rcm-status-detail="true" style="color:${skin.ink2}">${escapeHtml(current.detail)}</div>` : "";
-  if (showCutHint(state)) body += `<div>${cutNotice}</div>`;
+  if (showCutHint(state)) body += `<div style="display:flex;align-items:center;gap:5px;margin-top:4px;color:${skin.ink2}">${cutIcon}${cutNotice}</div>`;
   if (current.kind === 'upgrade' && upgrade) {
     if (upgrade.phase === 1) body += `<div style="display:flex;align-items:center;gap:8px"><progress aria-label="다시 만들기 진행" max="${Math.max(1,upgrade.total)}" value="${upgrade.done}" style="flex:1;min-width:0;accent-color:${skin.accent}"></progress><span style="font-variant-numeric:tabular-nums">${upgrade.done}/${upgrade.total}</span></div><button type="button" data-rcm-upgrade-cancel="true" style="${compactButtonStyle};width:100%">취소하고 이전 기억으로 계속</button>`;
   }
@@ -499,7 +508,7 @@ export function renderStatusWidget(state: RuntimeState, options: {
   if (timingRows) body += `<div${showDetail ? ` style="border-top:1px solid ${skin.rule};margin-top:8px;padding-top:4px"` : ""}><div style="font-size:11px;color:${skin.ink3}">진행 중인 작업</div>${timingRows}</div>`;
   const dashboardLabel = state.statusSummary?.initialCalibration?.status === "awaiting_confirmation" ? "초기 장부 확인" : "대시보드";
   const waitingSince = state.activeModelRequest?.chatId === state.current?.chatId ? state.activeModelRequest?.startedAt : undefined;
-  const quizStart = quizEntryButton(showQuiz ? quizNext : undefined, skin, Boolean(waitingSince));
+  const quizStart = showQuiz ? quizEntryButton(quizNext, skin, Boolean(waitingSince), options.quizLoading) : "";
   const quizEntry = quizStart || (showQuiz && quizLoadFailed ? quizReloadRow(skin) : "");
   const dashboardTone = quizReady ? `background:${skin.button};color:${skin.ink}` : `background:${skin.accent};color:${skin.accentInk}`;
   // While the user decides how to send, the decision is the only action; the dashboard can wait.
@@ -771,7 +780,7 @@ export async function installStatusWidget(state: RuntimeState, client: ServerCli
       buttonLabel = statusButtonLabel(current, observedAt);
       await widget.setInnerHTML(renderStatusWidget(state, {
         current, expanded, observedAt, connectionReady: quizConnectionReady(), quizEnabled: quizOn(),
-        quizNext: quiz.next, quizLoadFailed: quiz.loadFailed, quizView: quiz.view, actionError,
+        quizNext: quiz.next, quizLoading: quiz.loading, quizLoadFailed: quiz.loadFailed, quizView: quiz.view, actionError,
       }));
       await keepInViewport();
       if (transition) await widget.setStyle("visibility", "visible");
@@ -784,12 +793,16 @@ export async function installStatusWidget(state: RuntimeState, client: ServerCli
     });
 
     const toggleExpanded = async (): Promise<void> => {
-      if (widgetState(state).kind === "prepare-choice") return;
+      const { kind } = widgetState(state);
+      if (kind === "prepare-choice") return;
+      syncChat();
       userExpanded = !expanded;
+      // Start the request before the first paint, outside the serialized layout work.
+      const refresh = userExpanded && kind !== "upgrade" && !quiz.view && quizOn() ? quiz.refresh() : undefined;
       await render();
-      if (expanded && !quiz.view && quizOn()) {
-        await quiz.refresh();
-        if (expanded) await render();
+      if (refresh) {
+        await refresh;
+        if (expanded && !dashboardHidden && !quiz.view) await render();
       }
     };
 
@@ -859,7 +872,7 @@ export async function installStatusWidget(state: RuntimeState, client: ServerCli
     const refreshWaitingQuiz = async (): Promise<void> => {
       // Status observation is read-only. Fetch a question only after the server
       // has one, regardless of the notice occupying the status header.
-      if (quizStatusPending || !quizOn() || quiz.view) return;
+      if (quizStatusPending || !quizOn() || quiz.view || quiz.loading) return;
       if (!inheritedQuizPending && (dashboardHidden || !expanded || !quiz.next || quiz.next.available)) return;
       const chatId = state.current!.chatId;
       const lineageKey = lineageQuizKey();

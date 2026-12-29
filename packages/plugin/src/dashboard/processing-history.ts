@@ -38,6 +38,9 @@ function table(head:string,last:string,rows:string,totals?:ProcessingTotals,miss
   const body=rows+(totals?sumRow(totals):'');
   return `<div class="ph-table-wrap"><table class="ph-table"><colgroup><col class="ph-col-name"><col><col><col></colgroup><thead><tr><th scope="col">${head}</th><th scope="col">입력</th><th scope="col">출력</th><th scope="col">${last}</th></tr></thead><tbody>${body}</tbody></table>${missingNote(missing)}</div>`;
 }
+const callReason = (call:ProcessingCall) => call.outcome==='failed' && call.code!=='CALL_FAILED'
+  ? call.reason ?? call.attemptReason : call.attemptReason ?? call.reason;
+
 function callRows(calls:ProcessingCall[],baseline?:ProcessingModel,rerun=false):string {
   return calls.map(call=>{
     const repair=call.purpose.endsWith('_repair');
@@ -50,9 +53,9 @@ function callRows(calls:ProcessingCall[],baseline?:ProcessingModel,rerun=false):
     const ownModel=!call.attemptOnly && baseline && modelKey(baseline)!==modelKey(call);
     const status=call.outcome==='running'?'진행 중':call.outcome==='failed'?'실패':call.outcome==='interrupted'?'중단됨':call.outcome==='succeeded'?'성공':'결과 기록 없음';
     const repeated=(call.attemptCount??(call.attemptOnly?rerun?2:0:0))>1;
-    const attemptReason=call.outcome==='succeeded'?'성공':call.attemptReason??call.reason??status;
+    const attemptReason=call.outcome==='succeeded'?'성공':callReason(call)??status;
     const attempt=repeated?`<small class="ph-attempt is-${call.outcome==='succeeded'?'ok':'warn'}">${esc(`${call.attempt??'기록 없음'}번째 · ${attemptReason}`)}</small>`:'';
-    const statusLine=!repeated&&['running','failed','interrupted'].includes(call.outcome)?`<small class="ph-attempt is-warn">${esc(call.reason??status)}</small>`:'';
+    const statusLine=!repeated&&['running','failed','interrupted'].includes(call.outcome)?`<small class="ph-attempt is-warn">${esc(attemptReason)}</small>`:'';
     return `<tr${repair || call.outcome==='failed'?' class="ph-call-alert"':''}><th scope="row">${esc(label)}${pdfTag}${repair?tag(repairReasons[call.repairReason??''] ?? (call.purpose==='state_field_repair'?'상태 값 빠짐':'응답 보완'),'repair'):''}${call.after?tag('정리 뒤 자동','after'):''}${attempt}${statusLine}${sourceTransport?`<small>${esc(sourceTransport.kind==='pdf'?`${sourceTransport.pages}쪽 · ${sourceTransport.fontPt}pt`:'텍스트')}</small>`:''}${ownModel?`<small>${esc(modelName(call).join(' · '))}</small>`:''}</th><td>${number(call.input)}</td><td>${number(call.output)}</td><td>${duration(call.duration)}</td></tr>`;
   }).join('');
 }
@@ -84,7 +87,7 @@ function technicalLines(job:ProcessingJob,calls:ProcessingCall[]):{lines:string[
   if(progress?.count)lines.push(`관계 진도 ${progress.count}칸을 확인해 ${count(t.progressApplied)}칸 체크${count(t.progressDrops)?` · ${count(t.progressDrops)}칸 제외`:''}`);
   if(count(t.progressDrops))alert=true;
   if(count(t.auditAdditionDrops)){lines.push(`재검수 추가 항목 ${count(t.auditAdditionDrops)}개 제외`);alert=true;}
-  for(const call of calls.filter(failedCall)){lines.push(`${call.purpose.endsWith('_repair')?'다시 요청':operationLabel(call.purpose)}${call.attempt?` ${call.attempt}번째`:''} · ${call.attemptReason ?? call.reason ?? call.code ?? (call.outcome==='failed'?'실패':'중단됨')}`);alert=true;}
+  for(const call of calls.filter(failedCall)){lines.push(`${call.purpose.endsWith('_repair')?'다시 요청':operationLabel(call.purpose)}${call.attempt?` ${call.attempt}번째`:''} · ${callReason(call) ?? call.code ?? (call.outcome==='failed'?'실패':'중단됨')}`);alert=true;}
   return {lines,alert};
 }
 

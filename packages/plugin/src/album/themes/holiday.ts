@@ -146,8 +146,8 @@ ${H} .rd-scene+.rd-scene::before,${H} .rd-divider{content:"";display:block;heigh
 ${H} .rd-line{display:flex;flex-direction:column;align-items:flex-start;background:#fffdf9;border:4px solid var(--ink);margin:32px 4px 18px 0;box-shadow:6px 6px var(--hp-color);padding:16px;font:800 18px/1.6 var(--sans)}
 ${H} .rd-line cite{order:-1;margin:-34px 0 8px;padding:5px 10px;background:var(--hp-color);border:var(--hp-border);color:var(--hp-text);font:850 14px/1.1 var(--sans);max-width:100%}
 ${H} .rd-line+.rd-line{margin-left:18px}
-${H} .rd-line:not(:has([contenteditable])) p::before{content:"“"}
-${H} .rd-line:not(:has([contenteditable])) p::after{content:"”"}
+${H} .rd-line:not(.is-quoted):not(:has([contenteditable])) p::before{content:"“"}
+${H} .rd-line:not(.is-quoted):not(:has([contenteditable])) p::after{content:"”"}
 ${H} .hp-dialogue{display:flex;flex-direction:column;gap:58px;padding:58px 0 56px}
 ${H} .hp-dialogue blockquote{
  position:relative;align-self:flex-start;display:flex;flex-direction:column;gap:10px;

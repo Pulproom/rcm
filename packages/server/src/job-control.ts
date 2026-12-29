@@ -1,6 +1,7 @@
 import type { SourceRecoveryMetadata } from "@rcm/shared";
 import type { RcmDatabase } from "./db.js";
 import { endProcessingAttempt } from "./processing-records.js";
+import { reconcileSetupQueue } from "./setup-storage.js";
 import { coverageRetryFamilies } from "./source-coverage.js";
 import { isSourceSnapshotHeld } from "./source-snapshot.js";
 import { sourceTurnMembership } from "./turn-clock.js";
@@ -87,9 +88,9 @@ export function cancelExtractionJobs(db: RcmDatabase, chatId: string): { deleted
   return db.transaction(() => {
     const timestamp = Date.now();
     const rows = db.prepare(`
-      SELECT id,payload_json FROM jobs
+      SELECT id,payload_json,CASE WHEN type='initial_calibration' AND status<>'failed' THEN json_extract(payload_json,'$.previousSetup') END previousSetup FROM jobs
       WHERE chat_id=? AND (status IN ('queued','failed') OR (status='leased' AND leased_until < ?))
-    `).all(chatId, timestamp) as Array<{ id: string; payload_json: string }>;
+    `).all(chatId, timestamp) as Array<{ id: string; payload_json: string; previousSetup: string|null }>;
     invalidateCancelledRegenerations(db,chatId,rows.map(row=>row.id));
     const messageIds = [...new Set(rows.flatMap((row) => {
       try { return (JSON.parse(row.payload_json) as { sourceMessageIds?: string[] }).sourceMessageIds ?? []; }
@@ -111,6 +112,7 @@ export function cancelExtractionJobs(db: RcmDatabase, chatId: string): { deleted
       db.prepare("UPDATE extraction_batches SET status='superseded',updated_at=? WHERE chat_id=? AND job_id=? AND status NOT IN ('applied','superseded')").run(timestamp,chatId,row.id);
       remove.run(row.id);
     }
+    reconcileSetupQueue(db, chatId, rows.find(row => row.previousSetup)?.previousSetup);
     return { deletedJobs: rows.length, cancelledMessages };
   })();
 }

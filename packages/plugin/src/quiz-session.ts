@@ -29,27 +29,35 @@ export class QuizSession {
   loadFailed = false;
   private busy = false;
   private epoch = 0;
+  private pending?: Promise<boolean>;
   private retry: (() => Promise<void>) | undefined;
 
   constructor(private readonly deps: QuizSessionDeps) {}
 
-  /** A chat switch or a closed chip: forget everything and ignore replies still in flight. */
+  get loading(): boolean { return this.pending !== undefined; }
+
+  /** Forget the old chat's question and any outstanding requests. */
   reset(): void {
-    this.epoch += 1;
+    this.close();
     this.next = undefined;
-    this.view = undefined;
     this.answered = 0;
     this.total = undefined;
     this.loadFailed = false;
-    this.busy = false;
-    this.retry = undefined;
   }
 
   /** Loads the next question. Returns false when the request failed (not when the quiz is simply off). */
-  async refresh(): Promise<boolean> {
+  refresh(): Promise<boolean> {
     const chatId = this.deps.chatId();
-    if (!this.deps.enabled() || !this.deps.connectionReady() || !chatId) { this.reset(); return true; }
+    if (!this.deps.enabled() || !this.deps.connectionReady() || !chatId) { this.reset(); return Promise.resolve(true); }
+    if (this.pending) return this.pending;
     const epoch = this.epoch;
+    this.pending = this.loadNext(chatId, epoch).finally(() => {
+      if (epoch === this.epoch) this.pending = undefined;
+    });
+    return this.pending;
+  }
+
+  private async loadNext(chatId: string, epoch: number): Promise<boolean> {
     try {
       const next = await this.deps.client.quizNext(chatId);
       if (epoch !== this.epoch || chatId !== this.deps.chatId()) return true;
@@ -71,6 +79,8 @@ export class QuizSession {
 
   /** Opens the quiz on the question already loaded for the entry button. */
   start(): void {
+    // A cached question can be opened while the entry is revalidating.
+    if (this.pending) this.close();
     this.answered = 0;
     this.total = undefined;
     this.showQuestion();
@@ -118,6 +128,7 @@ export class QuizSession {
 
   close(): void {
     this.epoch += 1;
+    this.pending = undefined;
     this.busy = false;
     this.view = undefined;
     this.retry = undefined;

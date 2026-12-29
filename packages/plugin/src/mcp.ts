@@ -228,7 +228,7 @@ export async function executeMemoryTool(
     const automaticGuidance = injection?.packet ?? "";
     const fullGuidanceDelivered = automaticGuidance.includes(memoryGuidanceBlock)
       || (injection?.guidanceInjected === true && !automaticGuidance.includes(initialMemoryGuidanceBlock));
-    const common = bound?.embeddedGuidance || fullGuidanceDelivered || state.mcpGuidanceDelivered
+    const common = fullGuidanceDelivered || state.mcpGuidanceDelivered
       ? "" : memoryGuidanceBlock;
     const responseReserve = 24;
     if (responseReserve >= callBudget) {

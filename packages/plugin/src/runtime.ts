@@ -4,7 +4,6 @@ import { recordReplyTiming, replyTiming, supportFailure, type ReplayCheck, type 
 import { loadPrepareFailures, recordPrepareFailure } from "./prepare-diagnostics.js";
 import { captureSetupRequest, discardSetupCapture, observeSetupAttention, completeSetupAttentionTurn } from "./setup-sources.js";
 declare const __RCM_DISTRIBUTION__: boolean;
-import { sharedPastPacket, withMemoryGuidance } from "@rcm/shared";
 import { estimateTokens, type TurnPrepareResponse } from "@rcm/shared";
 import { cachedSourceReceipt, ServerClient, UpgradeBlockedError, type UpgradeLock, type PrepareClientTimings } from "./api-client.js";
 import { hasRecentPocketSlot, confirmPocketSlotSource, requestPocketSlot, hasUnroutedPocketSlot, maintainPocketSlot, missingPocketSlotReason, pocketSlotEnabled, resolvePocketSlot, stripDisabledPocketSlot } from "./pocket-memory-slot.js";
@@ -300,7 +299,7 @@ function reuseExistingContext(state: RuntimeState, client: ServerClient, message
     referenceTurnKey: automatic?.referenceTurnKey, promptSourceMessageIds: automatic?.promptSourceMessageIds,
     mcpRequestTimeoutMs: automatic?.response.mcpRequestTimeoutMs,
     latestMessageId: automatic?.latestMessageId ?? state.current?.snapshot?.at(-1)?.id,
-    startedAt: Date.now(), packet: injected.packet, embeddedGuidance: injected.embeddedGuidance,
+    startedAt: Date.now(), packet: injected.packet,
   };
   state.activeModelRequest.plannedTools = currentTurnMemoryToolNames(state, chatId);
   state.lastInjection = {
@@ -1002,11 +1001,6 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
         // Recheck synchronous ownership in this continuation before publishing
         // anything. A newer request can cancel while the host RPC settles.
         assertDeliveryOwner();
-        const preparedPacket = packet;
-        const evidenceAvailable = hasMemoryEvidence(packet);
-        // Shared-history guidance is standing context, including the first story turn.
-        if (evidenceAvailable || packet.includes("<not_yet>")) packet = withMemoryGuidance(packet);
-        else packet = fallback ? "" : sharedPastPacket;
         const packetStartedAt = performance.now();
         const injected = injectMemory(messages, packet, effectiveAutoBudget, packetCeiling(effectiveAutoBudget));
         packetApplyMs = performance.now() - packetStartedAt;
@@ -1065,7 +1059,7 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
             requestedBudget: effectiveAutoBudget, promptSourceMessageIds,
             historyCutBridges: cutPlan?.bridges,
             latestMessageId: context.snapshot.at(-1)?.id,
-            response: { ...response, packet: preparedPacket },
+            response: { ...response, packet },
           };
         }
         state.lastInjection = {
@@ -1073,7 +1067,7 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
           chatId: context.chatId,
           packet: blocked ? "" : injected.packet,
           requestedBudget: effectiveAutoBudget,
-          preparedTokens: injected.embeddedGuidance ? injected.injectedTokens : packet ? estimateTokens(packet) : 0,
+          preparedTokens: packet ? estimateTokens(packet) : 0,
           injectedTokens: blocked ? 0 : injected.injectedTokens,
           removedTokens: injected.removedTokens,
           historyCut: historyCut && { thresholdTokens: historyCutTokens ?? 0, estimatedTokens: historyCut.estimatedTokens, removedMessages: historyCut.removedMessages, moved: historyCut.moved, roomTurns: historyCut.roomTurns },
@@ -1147,7 +1141,7 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
         state.activeModelRequest = {
           chatId: context.chatId, characterId: context.characterId, requestId: generationId, turnKey, referenceTurnKey,
           latestMessageId: context.snapshot.at(-1)?.id, promptSourceMessageIds, mcpRequestTimeoutMs: response?.mcpRequestTimeoutMs,
-          startedAt: Date.now(), packet: injected.packet, embeddedGuidance: injected.embeddedGuidance,
+          startedAt: Date.now(), packet: injected.packet,
         };
         state.activeModelRequest.plannedTools = sentWithoutMemory ? [] : currentTurnMemoryToolNames(state, context.chatId);
         observeSetupAttention(state, context.chatId, response?.initialCalibration?.status, response?.lineage);

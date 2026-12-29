@@ -8,6 +8,7 @@ import {
   isPersonEntityType,
   isoDateDiffDays,
   latestStoryTime,
+  memoryStoryTime,
   storyNowTime,
   type StoryNow,
   occasionPacketLabel,
@@ -50,12 +51,12 @@ export function prepareOccasions(db: RcmDatabase, chatId: string, profile: RpPro
   }>;
   const plotHolders = loadPlotKnowers(db, chatId, rows);
   const memories = rows.map(row => ({ ...row, landmarkKinds: parseLandmarkKinds(row.landmark_kinds_json) }));
-  const allActiveMemoryTimes = db.prepare("SELECT id,story_time_normalized,story_time FROM memories WHERE chat_id=? AND active=1").all(chatId) as Array<{ id: string; story_time_normalized: string | null; story_time: string | null }>;
+  const allActiveMemoryTimes = db.prepare("SELECT id,story_time_normalized,story_time,created_revision FROM memories WHERE chat_id=? AND active=1").all(chatId) as Array<{ id: string; story_time_normalized: string | null; story_time: string | null }>;
   const asOf = storyNowTime(storyNow) ?? latestStoryTime({ memories: allActiveMemoryTimes });
   const asOfIso = storyTimeToIsoDate(asOf);
   const memoryIsoById = new Map<string, string>();
   for (const m of allActiveMemoryTimes) {
-    const iso = storyTimeToIsoDate(m.story_time_normalized ?? m.story_time);
+    const iso = storyTimeToIsoDate(memoryStoryTime(m));
     if (iso) memoryIsoById.set(m.id, iso);
   }
   const preferences = readViewPreferences(db, chatId);

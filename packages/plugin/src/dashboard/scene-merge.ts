@@ -21,10 +21,7 @@ export function sceneMergeSelectionBar(count: number, check: ContiguousSceneMerg
   return selectionBar({
     title: `${count}개 선택`,
     hint,
-    verbs: btn(mergeBusy ? "합치는 중…" : "합치기", {
-      kind: "primary",
-      action: "merge-scenes",
-      disabled: mergeBusy || !check.ok,
-    }),
+    verbs: btn("선택 취소", { kind: "quiet", action: "timeline-memory-select", disabled: mergeBusy })
+      + btn(mergeBusy ? "합치는 중…" : "합치기", { kind: "primary", action: "merge-scenes", disabled: mergeBusy || !check.ok }),
   });
 }

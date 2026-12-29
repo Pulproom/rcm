@@ -13,28 +13,31 @@ export function orderStoryMemories<T>(memories: T[], context: readonly any[] = m
   const describe = (memory: any) => {
     const raw = String(memory?.story_time ?? memory?.storyTime ?? "").trim();
     const time = parseStoryTime(raw || String(memory?.story_time_normalized ?? memory?.storyTimeNormalized ?? ""));
-    const date = [number(time.year), number(time.month), number(time.day)];
+    const date = [number(time.year), number(time.season ?? time.month), number(time.day)];
     const calendar = time.calendar === "unknown" ? "~unknown" : `${time.calendar}:${time.calendarKey ?? ""}`;
     return { memory, time, date, calendar, day: JSON.stringify([calendar, ...date]) };
   };
   const descriptions = context.map(describe);
+  // A single fallback for the context keeps the ordering transitive across era changes.
+  const calendars = new Set(descriptions.map(item => item.time.calendarKey).filter(Boolean));
+  const sourceOnly = calendars.size > 1 && descriptions.some(({ time }) => time.calendar === "era" || time.calendar === "season");
   const precision = (item: ReturnType<typeof describe>) => item.time.minute !== undefined ? "clock" : item.time.daypartRank !== undefined ? "daypart" : "date";
   const dayPrecision = new Map<string, string>();
   for (const item of descriptions) {
     const current = dayPrecision.get(item.day), incoming = precision(item);
     dayPrecision.set(item.day, current && current !== incoming ? "mixed" : incoming);
   }
-  return memories.map(describe).sort((a, b) => {
-    const byDate = Number(a.time.calendar === "unknown") - Number(b.time.calendar === "unknown")
+  return (context === memories ? descriptions : memories.map(describe)).sort((a, b) => {
+    const byDate = sourceOnly ? 0 : Number(a.time.calendar === "unknown") - Number(b.time.calendar === "unknown")
       || a.calendar.localeCompare(b.calendar) || a.date[0]! - b.date[0]! || a.date[1]! - b.date[1]! || a.date[2]! - b.date[2]!;
     if (byDate) return byDate;
-    const mode = dayPrecision.get(a.day);
+    const mode = sourceOnly || a.time.day === undefined ? undefined : dayPrecision.get(a.day);
     const byClock = mode === "clock" ? number(a.time.minute) - number(b.time.minute)
       : mode === "daypart" ? number(a.time.daypartRank) - number(b.time.daypartRank) : 0;
     const left: any = a.memory, right: any = b.memory;
     return byClock || number(left?.source_ordinal ?? left?.sourceOrdinal) - number(right?.source_ordinal ?? right?.sourceOrdinal)
       || number(left?.created_revision ?? left?.updated_revision ?? left?.updated_at) - number(right?.created_revision ?? right?.updated_revision ?? right?.updated_at)
-      || String(left?.id ?? "").localeCompare(String(right?.id ?? ""));
+      || (sourceOnly ? 0 : String(left?.id ?? "").localeCompare(String(right?.id ?? "")));
   }).map(item => item.memory);
 }
 

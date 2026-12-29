@@ -1,5 +1,6 @@
 import { EntityBirthdaySchema, type EntityBirthday } from "./birthday.js";
-import { compareParsedStoryTimes, parseStoryTime } from "./story-time.js";
+import { orderStoryMemories } from "./scene-order.js";
+import { compareParsedStoryTimes, memoryStoryTime, parseStoryTime } from "./story-time.js";
 import { isRecognitionMemory } from "./memory-origin.js";
 import type { StoredLandmarkKind } from "./index.js";
 import { ANNIVERSARY_KINDS, landmarkAlwaysInjected } from "./landmark-injection.js";
@@ -20,7 +21,6 @@ const ordinalOf = (item: any): number | null => {
   const value = item?.sourceOrdinal ?? item?.source_ordinal;
   return value !== null && value !== undefined && Number.isFinite(Number(value)) ? Number(value) : null;
 };
-const memoryStoryTime = (memory: OccasionMemory): string | null => String(memory?.story_time_normalized ?? memory?.storyTime ?? memory?.story_time ?? "").trim() || null;
 const arrayMatchesPair = (value: unknown, pair: { a: string; b: string }): boolean => Array.isArray(value) && value.length === 2
   && [...new Set(value.map(normalizeName))].sort().join("\0") === [pair.a, pair.b].map(normalizeName).sort().join("\0");
 export const landmarkLabel = (landmark: StoredLandmarkKind): string =>
@@ -30,14 +30,20 @@ export const landmarkLabel = (landmark: StoredLandmarkKind): string =>
 
 /** The latest comparable stored scene date; never the wall clock or live prose. */
 export function latestStoryTime(data: { memories?: OccasionMemory[] }): string | null {
-  let current: string | null = null;
+  let current: ReturnType<typeof parseStoryTime> | undefined;
   for (const memory of data.memories ?? []) {
     if (memory.active === false || memory.active === 0) continue;
     const candidate = memoryStoryTime(memory);
-    if (!candidate || parseStoryTime(candidate).calendar === "unknown") continue;
-    if (current === null || (compareParsedStoryTimes(parseStoryTime(current), parseStoryTime(candidate)) ?? 0) < 0) current = candidate;
+    if (!candidate) continue;
+    const parsed = parseStoryTime(candidate);
+    if (parsed.calendar === "unknown") continue;
+    if (parsed.calendar === "season" || parsed.calendar === "era") {
+      const dated = (data.memories ?? []).filter(m => m.active !== false && m.active !== 0 && parseStoryTime(memoryStoryTime(m)).calendar !== "unknown");
+      return memoryStoryTime(orderStoryMemories(dated).at(-1));
+    }
+    if (!current || (compareParsedStoryTimes(current, parsed) ?? 0) < 0) current = parsed;
   }
-  return current;
+  return current?.raw ?? null;
 }
 export const LANDMARK_LABELS: Record<string, string> = {
   confession: "고백한 날",

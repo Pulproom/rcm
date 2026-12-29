@@ -2,6 +2,12 @@ import { readFileSync } from "node:fs";
 const release = JSON.parse(readFileSync(new URL("../../release-config.json", import.meta.url), "utf8"));
 export const PRODUCT_VERSION = release.productVersion;
 export const PLUGIN_VERSION = release.pluginVersion;
+// Never label a server-only follow-up as the installed plugin's release.
+export const pluginNotesDefine = {
+  __RCM_PLUGIN_NOTES__: JSON.stringify(PRODUCT_VERSION === PLUGIN_VERSION
+    ? (release.pluginNotes?.length ? release.pluginNotes : release.releaseNotes).map(note => `- ${note}`).join("\n")
+    : ""),
+};
 
 export function pluginBanner({ distribution = false, updateUrl = "", dev = false } = {}) {
   if (updateUrl && !updateUrl.startsWith("https://")) throw new Error("Plugin update URL must use HTTPS");

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { parseStoryTime } from "./story-time.js";
+import { expandCompactStoryTime, parseStoryTime, parseStatusDaypart, parseWorldDate } from "./story-time.js";
 
 export const MAX_CALENDAR_EVENTS_PER_CHAT = 200;
 export const CALENDAR_RECURRENCE_VALUES = ["once", "monthly", "yearly"] as const;
@@ -73,19 +73,23 @@ export function storyTimeToIsoDate(raw: unknown): string | null {
 }
 
 /** Read only the product-owned status date shapes; calendar arithmetic stays shared. */
-export function parseStatusDate(value: unknown, memoryClock?: string | null): { date: string; time?: string } | undefined {
+export function parseStatusDate(value: unknown, memoryClock?: string | null): Omit<StoryNow, "messageId"> | undefined {
   if (typeof value !== "string") return undefined;
-  const raw = value.trim();
-  // Shape gating excludes relative prose, eras and numeric month/day ambiguity.
-  if (!/(?:^|\s)\d{4}\s*[-/.]\s*\d{1,2}\s*[-/.]\s*\d{1,2}(?!\d)|(?:^|\s)(?:\d{4}년\s*)?\d{1,2}월\s*\d{1,2}일|(?:^|\s)(?:[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4}|\d{1,2}\s+[A-Za-z]{3,9}\.?\s+\d{4})(?!\d)/u.test(raw)) return undefined;
+  const raw = expandCompactStoryTime(value.trim());
+  if (raw.length > 256) return undefined;
   const parsed = parseStoryTime(raw);
+  const time = parseStatusClock(raw);
+  const clock = time ? { time } : parsed.daypart ? { daypart: parsed.daypart } : {};
+  if (parsed.dateLabel) return { date: parsed.dateLabel, ...clock };
+  if (parsed.calendar !== "numeric" && parsed.calendar !== "partial") return undefined;
+  // Shape gating excludes relative prose and numeric month/day ambiguity.
+  if (!/(?:^|\s)\d{4}\s*[-/.]\s*\d{1,2}\s*[-/.]\s*\d{1,2}(?!\d)|(?:^|\s)(?:\d{4}년\s*)?\d{1,2}월\s*\d{1,2}일|(?:^|\s)(?:[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4}|\d{1,2}\s+[A-Za-z]{3,9}\.?\s+\d{4})(?!\d)/u.test(raw)) return undefined;
   const memory = parseStoryTime(memoryClock);
   const year = parsed.year ?? (memory.calendar === "numeric" ? memory.year : undefined);
   if (year == null || parsed.month == null || parsed.day == null) return undefined;
   const date = formatIsoDate(year, parsed.month, parsed.day);
   if (!parseIsoDate(date)) return undefined;
-  const time = parseStatusClock(raw);
-  return { date, ...(time ? { time } : {}) };
+  return { date, ...clock };
 }
 
 /** Clock syntax only: no daypart labels or natural-language inference. */
@@ -101,7 +105,8 @@ export function parseStatusClock(raw: unknown): string | undefined {
 }
 
 export const StoryNowSchema = z.object({
-  date: z.string().refine(value => parseIsoDate(value) !== null),
+  date: z.string().max(80).refine(value => parseIsoDate(value) !== null || parseStoryTime(value).dateLabel === value),
+  daypart: z.string().max(12).refine(value => parseStatusDaypart(value) === value).optional(),
   time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
   messageId: z.string().min(1),
 });
@@ -109,7 +114,8 @@ export type StoryNow = z.infer<typeof StoryNowSchema>;
 /** Optional additive inputs fail back to the memory clock, never persisted. */
 export function storyNowTime(value: unknown): string | undefined {
   const result = StoryNowSchema.safeParse(value);
-  return result.success ? `${result.data.date}${result.data.time ? ` ${result.data.time}` : ""}` : undefined;
+  if (!result.success) return undefined;
+  return [result.data.date, result.data.time ?? result.data.daypart].filter(Boolean).join(" ");
 }
 
 const Time24Schema = z.string().trim().regex(/^([01]\d|2[0-3]):([0-5]\d)$/, "HH:mm 형식의 시간을 입력해 주세요.");
@@ -305,7 +311,7 @@ export function extractDatedScheduleFromText(
 ): ExtractedDateSchedule | null {
   if (typeof text !== "string") return null;
   const trimmed = text.trim();
-  if (!trimmed) return null;
+  if (!trimmed || parseWorldDate(trimmed)) return null;
 
   // 1. ISO / numeric full date: YYYY-MM-DD, YYYY/M/D, YYYY.M.D
   const isoRe = /\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b/g;

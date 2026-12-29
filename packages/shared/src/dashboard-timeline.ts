@@ -19,7 +19,7 @@ export interface TimelineReadView {query?:string;landmarkOnly:boolean;bookmarked
 export function filterTimelineMemories<T extends TimelineRow>(memories: T[], view: Pick<TimelineReadView, "landmarkOnly" | "bookmarkedOnly" | "pinnedOnly" | "alwaysInjectOnly" | "includeInactive">): T[] {
   const filtered = memories.filter((memory) => !isRecognitionMemory(memory)
     && (view.includeInactive || memory.active !== false)
-    && (!view.landmarkOnly || Boolean(memory.landmark))
+    && (!view.landmarkOnly || Boolean(memory.landmark || memory.hasLinkedIntimacy))
     && (!view.bookmarkedOnly || Boolean(memory.bookmarked))
     && (!view.pinnedOnly || Boolean(memory.pinned))
     && (!view.alwaysInjectOnly || Boolean(memory.alwaysInject)));

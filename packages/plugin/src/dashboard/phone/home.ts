@@ -73,7 +73,7 @@ export function renderLockHome(input: LockHomeInput): string {
         tone: "green", iconName: "film",
         head: escapeHtml(input.latest.speaker || "새 장면"),
         meta: escapeHtml(input.latest.sceneNo > 0 ? `S#${input.latest.sceneNo}` : "새 장면"),
-        body: input.latest.lineHtml ? `“${input.latest.lineHtml}”` : input.latest.titleHtml,
+        body: input.latest.lineHtml || input.latest.titleHtml,
         foot: input.latest.lineHtml ? input.latest.titleHtml : undefined,
         action: "open-timeline-memory", data: { memoryId: input.latest.memoryId },
       })

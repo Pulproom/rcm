@@ -36,7 +36,7 @@ export function chargedLaneRowTokens(text: string, pricing: PacketPricing = fall
 
 /** Parse only our XML envelopes and row grammar, never the meaning of prose.
  * Card rows have their own reservation; guidance is not a knowledge lane.
- * Only owned knowledge-tag rows can gain a POV annotation. Untagged history,
+ * Knowledge-tag rows and directional recognition can gain a POV annotation. Untagged history,
  * Story and recently ended rows have no such slot. */
 export function chargedSectionTokens(omniscientXml: string, pricing: PacketPricing = fallbackPricing): number {
   if (!omniscientXml) return 0;
@@ -46,7 +46,13 @@ export function chargedSectionTokens(omniscientXml: string, pricing: PacketPrici
     .replace(/<guidance>[\s\S]*?<\/guidance>/g, "")
     // Names rows describe a direction, never a knowledge/POV claim.
     .replace(/^Names \(who knows whom, by what name; terms used so far, new ones may come\)\n(?:- [^\n]*(?:\n|$))*/gm, "");
-  const slots = (lanes.match(/^\s*- (?:\[(?:[Kk]nown by|[Nn]o character knows)[^\n]*\] |[^\n]* \[(?:[Kk]nown by|[Nn]o character knows)[^\n]*\]: )/gm)?.length ?? 0)
+  // A recognition's arrow may carry its entire knowledge scope. Reserve one slot per row.
+  let recognitionSlots = 0;
+  const otherLanes = lanes.replace(/^Who knows whom \([^\n]*\)\n(?:- [^\n]*(?:\n|$))*/gm, group => {
+    recognitionSlots += group.match(/^- /gm)?.length ?? 0;
+    return "";
+  });
+  const slots = recognitionSlots + (otherLanes.match(/^\s*- (?:\[(?:[Kk]nown by|[Nn]o character knows)[^\n]*\] |[^\n]* \[(?:[Kk]nown by|[Nn]o character knows)[^\n]*\]: )/gm)?.length ?? 0)
     + (lanes.match(/<(?:occasion|open_commitment|first)\b[^>]*>\[(?:[Kk]nown by|[Nn]o character knows)/g)?.length ?? 0);
   return estimateTokens(omniscientXml) + slots * pricing.tagTokens;
 }

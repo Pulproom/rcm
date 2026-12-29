@@ -1,4 +1,4 @@
-import { emitsMemoryPlot, isAuthorCard, isException, scopeOf, scopeRelation, sameMemoryLabels, projectMemoryScene, renderMemoryScene, type MemoryContextItem } from "@rcm/shared";
+import { emitsMemoryPlot, isAuthorCard, isException, orderStoryMemories, scopeOf, scopeRelation, sameMemoryLabels, projectMemoryScene, renderMemoryScene, type MemoryContextItem } from "@rcm/shared";
 import { memoryDetailAtomKey, memoryDialogueAtomKey, memorySummaryAtomKey } from "./memory-atoms.js";
 import { emptyPacketManifest, type PacketManifest } from "./packet-manifest.js";
 
@@ -171,11 +171,27 @@ export function prependAlwaysCards(plan: EmissionPlan, required: EmissionPlan): 
   plan.cards.unshift(...mandatory);
 }
 
+/** Preserve source order across messages (including flashbacks). Within a
+ * message use timeline precision, retaining relevance order for tied times. */
+export function orderForEmission<T extends { item: MemoryContextItem }>(rows: T[]): T[] {
+  const groups = new Map<number, T[]>();
+  for (const row of rows) {
+    const ordinal = row.item.sourceOrdinal ?? Number.MAX_SAFE_INTEGER;
+    const group = groups.get(ordinal);
+    if (group) group.push(row);
+    else groups.set(ordinal, [row]);
+  }
+  return [...groups].sort(([a], [b]) => a - b).flatMap(([, group]) => {
+    if (group.length === 1) return group;
+    const ranked = group.sort((a, b) => b.item.score - a.item.score);
+    return orderStoryMemories(ranked.map(row => ({ row, storyTime: row.item.storyTime }))).map(entry => entry.row);
+  });
+}
+
 export function renderEmissionCards(plan: EmissionPlan, memoryIds?: ReadonlySet<string>, latestStoryTime?: number, viewpoint?: string): string {
   const items = emittedMemoryItems(plan);
-  return plan.cards.map((card,index)=>({card,item:items[index]!})).filter(({item}) => !memoryIds || memoryIds.has(item.id))
-    .sort(({item:left},{item:right})=>(left.sourceOrdinal ?? Number.MAX_SAFE_INTEGER)-(right.sourceOrdinal ?? Number.MAX_SAFE_INTEGER)
-      || String(left.storyTime ?? "").localeCompare(String(right.storyTime ?? "")) || right.score-left.score).map(({card,item}) =>
+  const rows = plan.cards.map((card,index)=>({card,item:items[index]!})).filter(({item}) => !memoryIds || memoryIds.has(item.id));
+  return orderForEmission(rows).map(({card,item}) =>
     renderMemoryScene(projectMemoryScene(memoryCardSource({...item,content:card.item.content})), { plot: card.plot, latestStoryTime, clarity: item.clarity, viewpoint,
       compact:card.alwaysInject && card.shape === 0 })).filter(Boolean).join("\n");
 }

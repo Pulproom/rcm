@@ -1,4 +1,4 @@
-import { StoryNowSchema, storyNowTime } from "@rcm/shared";
+import { StoryNowSchema, storyNowTime, TRANSLATION_LOOKUP_LIMIT } from "@rcm/shared";
 import { dashboardTranslations } from "./dashboard-translations.js";
 import { closedTurnInputSql, sourceTurnMembership } from "./turn-clock.js";
 import { DashboardServerTiming } from "./dashboard-timing.js";
@@ -8,7 +8,7 @@ import { buildDashboardHomeView, buildMonthCalendarModel, resolveCalendarAnchor,
 import { dashboardJobStatus } from './dashboard-job-status.js';
 import { jobListMetadata } from './job-list-metadata.js';
 import { createItemAccessReadContext } from './item-access.js';
-import { isPersonEntityType } from "@rcm/shared";
+import { isMainCharacterEntity, isPersonEntityType } from "@rcm/shared";
 import { dashboardHomeMemory } from "@rcm/shared";
 import { auxiliaryUsageMetadata } from '@rcm/shared';
 import { recordTranslationCall } from './processing-records.js';
@@ -30,7 +30,7 @@ import { buildEmissionPlan, factReasonsFor, omitStateLinkedDetails, buildManifes
 import { markChatEngaged, recordOpenChat } from "./chat-engagement.js";
 import { sourceSnapshotSummary, sourceSnapshotStatus, withSourceSnapshot, assertSourceSnapshotAccepted } from './source-snapshot.js';
 import { settingsFailureCode, settingsFailureMessage } from "@rcm/shared";
-import { initialMemoryGuidanceBlock, memoryGuidanceBlock, sharedPastPacket, withMemoryGuidance, clipLandmarkDisplayText } from "@rcm/shared";
+import { initialMemoryGuidanceBlock, memoryGuidanceBlock, withMemoryGuidance, clipLandmarkDisplayText } from "@rcm/shared";
 import { editPairProgress, listPairProgress, pairProgressResponse, renderPairProgress } from "./pair-progress.js";
 import { prepareOccasions, renderOccasions, selectOccasions } from "./occasions.js";
 import { createCalendarEvent, deleteCalendarEvent, readCalendarEvents, updateCalendarEvent } from "./calendar-events.js";
@@ -57,7 +57,7 @@ import { answerQuiz, completeQuizJob, disableAllQuizzes, nextQuiz, quizStatus, r
 import { TranslationLegacySettingsSchema } from "@rcm/shared";
 import { TranslationConnection } from "./translation-connection.js";
 import { McpSelector, type AskRisu } from "./mcp-selector.js";
-import { INVALID_MEMORY_REF_MESSAGE, mcpRequestTimeoutMs, storedStoryTimeEnd } from "@rcm/shared";
+import { INVALID_MEMORY_REF_MESSAGE, mcpRequestTimeoutMs, parseStatusClock, parseStatusDaypart, parseStoryTime, storedStoryTimeEnd } from "@rcm/shared";
 import { resolveAssertionHolders } from "./state-evidence.js";
 import { stateEvidenceReader } from "./state-search-index.js";
 import { SocialRelationSchema } from "@rcm/shared";
@@ -161,9 +161,9 @@ import { fingerprintMatches, parseSourceFingerprintJson } from "./source-fingerp
 import { flushRelationshipProjectionQueue, listRelationshipProjections, setRelationshipProjectionOverride } from "./relationship-projections.js";
 import { intimacyMilestoneKeys } from "./intimacy-milestones.js";
 import { replaceItemAccess } from "./ingest.js";
-import { buildRetrievalQuerySignals, sourceQuerySignals } from "./retrieval-planner.js";
+import { buildRetrievalQuerySignals, sourceQueryContext } from "./retrieval-planner.js";
 import { cachedAuxiliaryPage, cachedAuxiliaryStateRecovery, storeValidatedAuxiliaryPage, resetRejectedJobCache } from "./auxiliary-page-cache.js";
-import { assertSetupLineageResolved, beginInitialCalibration, prepareInitialCalibrationRetry, completeInitialCalibrationJob, deleteInitialEntity, initialCalibrationLedger, initialCalibrationRetryInput, initialCalibrationView, resolveInitialCalibrationConfirmation, updateInitialRelationship, upsertInitialEntity } from "./initial-calibration.js";
+import { assertSetupLineageResolved, beginInitialCalibration, cancelInitialCalibration, prepareInitialCalibrationRetry, completeInitialCalibrationJob, deleteInitialEntity, initialCalibrationLedger, initialCalibrationRetryInput, initialCalibrationView, resolveInitialCalibrationConfirmation, updateInitialRelationship, upsertInitialEntity } from "./initial-calibration.js";
 import { previewRegeneration, applyCanonicalRegeneration, applyEpisodeRegeneration, discardRegeneration, listExtractionBatches, listRegenerations, regenerationRun, startCanonicalRegeneration, startEpisodeRegeneration } from "./regeneration.js";
 import { listSourceRanges, rangeMessages, setMemoryExclusion } from "./source-ranges.js";
 import { additionSources, additionMessageReason, previewMemoryAddition, startMemoryAddition, listMemoryAdditions, applyMemoryAddition, discardMemoryAddition, startGapRecovery, listGapRecovery } from './memory-addition.js';
@@ -203,7 +203,7 @@ const equalToken = (actual: string, expected: string): boolean => {
 const allowedActs: ReadonlySet<string> = new Set(PHYSICAL_INTIMACY_ACT_VALUES);
 type ManualIntimacyInput = {
   participantA?: string; participantB?: string; act?: string; customLabel?: string; initiator?: string;
-  interactionContext?: string; circumstance?: string; sourceMessageId?: string; autoInject?: boolean;
+  interactionContext?: string; circumstance?: string; sourceMessageId?: string; sourceMemoryId?: string; autoInject?: boolean;
 };
 
 function manualLedgerSource(db: RcmDatabase, chatId: string, messageId?: string) {
@@ -228,10 +228,21 @@ function injectionManifest(packet: string, manifest: PacketManifest, perspective
   return { source: packet ? "fresh" as const : "empty" as const, ...mergePacketManifests([manifest]), perspectives, storySpineNodeIds };
 }
 
+/** Keep the calendar label. A short span end inherits only its own start date. */
+function worldRecordEnd(value: string | null): string | undefined {
+  const start = parseStoryTime(value);
+  if (!start.dateLabel) return undefined;
+  const end = start.raw.split("~").at(-1)!.trim();
+  const date = parseStoryTime(end).dateLabel;
+  const suffix = end.slice(date?.length ?? 0).trim().replace(/^[,|]\s*/u, "");
+  const time = parseStatusClock(suffix) ?? (parseStatusDaypart(suffix) ? suffix : undefined);
+  return [date ?? start.dateLabel, time].filter(Boolean).join(" ");
+}
+
 /** Promise due dates compare against the status-window date when this turn read one, else the latest recorded scene. */
 function storyToday(storyNow: unknown, latestStoryTime: number | undefined, latestStoryTimeText: string | undefined) {
   const text = storyNowTime(storyNow), end = storedStoryTimeEnd(text);
-  return end === undefined ? { latestStoryTime, latestStoryTimeText } : { latestStoryTime: end, latestStoryTimeText: text };
+  return !text ? { latestStoryTime, latestStoryTimeText } : { latestStoryTime: end, latestStoryTimeText: text };
 }
 
 function readStoryNowQuery(value: unknown) {
@@ -369,7 +380,7 @@ export function createApp(dependencies: Dependencies): Hono {
     const health = {
       ok: true, version: RCM_SERVER_VERSION, apiRevision: RCM_API_REVISION, instanceId: serverInstanceId,
       vectorEnabled, embeddingReady: embeddings.ready, embedding: embeddings.status, reranker: reranker.status, serverTranslationCache: true, completeMemoryBackup: true,
-      serverLlm: llmStore.publicConfig, translationConnection:translationConnection.publicConfig, mcpSelector:mcpSelector.publicConfig, serverWorker: serverWorker.status, capabilities: { memoryCompression: true, stateReconciliationV2: true, stateReconciliationV3: true, pipelineProgressV2: true, providerJsonMode: true, pipelineRetryStatus: true, landmarkAuditPatches: true, manualTimelineMemory: true, storyOverviewEditing: true, turnMemoryToolOpportunity: true, relationshipLandmarks: true, physicalIntimacyAutoInject: true, recallPortfolioV2: true, mcpAtomDelta: true, memoryToolReadiness: true, initialCalibration: true, initialRelationshipProjection: true, relationshipProjectionCursor: true, offscreenPromises: true, extractionAudit: true, atomAccess: true, beliefLifecycle: true, reconciliationReview: true, messageVisibility: true, sourceRangeOrganization: true, stagedMemoryGrouping: true, perspectiveResolution: true, ingestionState: true, relationshipScaleV2: true, qualitativeRelationships: true, memoryDetails: true, memoryLineEditing: true, intimacyMilestones: true, npcProminence: true, adaptiveExtraction: true, multilingualCanonicalMemory: true, extractionGrouping: true, promptCoverageSuppression: true, durableLedger: true, chatLineage: true, manualLineageTransfer: true, dashboardLineageProbe: true, readOnlyLineageProbe: true, recallCoverage: true, socialKnowledge: true, lineageAcknowledgement: true, packetContractV2: true, physicalIntimacy: true, typedLandmarks: true, resolvedRelationshipBaseline: true, manualLedgerEditing: true, memoryToolControl: true, shortMemoryRefs: true, multiGenerationLineage: true, quoteReviewRemoved: true, injectionManifest: true, ledgerHistory: true, typedSexMilestones: true, deepRecall: true, aspectProvenance: true, creativeUnknownStates: true, retrievalPlannerV2: true, extractionBatches: true, episodeRegeneration: true, canonicalSuffixRegeneration: true, fullColdStartSync: true, storySpine: true, storySpineV2: true, memoryQuiz: true, quizManagement: true, memoryBudgetPresets: true, holderMemoryTraces: true, canonicalSourceNormalization: true, editProtection: true, cognitiveActivation: true, serverServiceTier: true, sceneMerge: true, dialogueHiding: true, memoryLineStoryRewriteOption: true, calendarEvents: true, dashboardProjection: true, dashboardViews: true, ...(retrievalTrace.dashboardAvailable ? { retrievalDiagnostics: true } : {}) },
+      serverLlm: llmStore.publicConfig, translationConnection:translationConnection.publicConfig, mcpSelector:mcpSelector.publicConfig, serverWorker: serverWorker.status, capabilities: { memoryCompression: true, stateReconciliationV2: true, stateReconciliationV3: true, pipelineProgressV2: true, providerJsonMode: true, pipelineRetryStatus: true, landmarkAuditPatches: true, manualTimelineMemory: true, storyOverviewEditing: true, turnMemoryToolOpportunity: true, relationshipLandmarks: true, physicalIntimacyAutoInject: true, sceneIntimacy: true, recallPortfolioV2: true, mcpAtomDelta: true, memoryToolReadiness: true, initialCalibration: true, initialRelationshipProjection: true, relationshipProjectionCursor: true, offscreenPromises: true, extractionAudit: true, atomAccess: true, beliefLifecycle: true, reconciliationReview: true, messageVisibility: true, sourceRangeOrganization: true, stagedMemoryGrouping: true, perspectiveResolution: true, ingestionState: true, relationshipScaleV2: true, qualitativeRelationships: true, memoryDetails: true, memoryLineEditing: true, intimacyMilestones: true, npcProminence: true, adaptiveExtraction: true, multilingualCanonicalMemory: true, extractionGrouping: true, promptCoverageSuppression: true, durableLedger: true, chatLineage: true, manualLineageTransfer: true, dashboardLineageProbe: true, readOnlyLineageProbe: true, recallCoverage: true, socialKnowledge: true, lineageAcknowledgement: true, packetContractV2: true, physicalIntimacy: true, typedLandmarks: true, resolvedRelationshipBaseline: true, manualLedgerEditing: true, memoryToolControl: true, shortMemoryRefs: true, multiGenerationLineage: true, quoteReviewRemoved: true, injectionManifest: true, ledgerHistory: true, typedSexMilestones: true, deepRecall: true, aspectProvenance: true, creativeUnknownStates: true, retrievalPlannerV2: true, extractionBatches: true, episodeRegeneration: true, canonicalSuffixRegeneration: true, fullColdStartSync: true, storySpine: true, storySpineV2: true, memoryQuiz: true, quizManagement: true, memoryBudgetPresets: true, holderMemoryTraces: true, canonicalSourceNormalization: true, editProtection: true, cognitiveActivation: true, serverServiceTier: true, sceneMerge: true, dialogueHiding: true, memoryLineStoryRewriteOption: true, calendarEvents: true, dashboardProjection: true, dashboardViews: true, ...(retrievalTrace.dashboardAvailable ? { retrievalDiagnostics: true } : {}) },
     };
     Object.assign(health.capabilities, {
       methodOverride: true,
@@ -571,6 +582,12 @@ export function createApp(dependencies: Dependencies): Hono {
     const sources = cachedDashboardSources(chatId, timing);
     const read = () => readDashboardMemories(chatId, home, !home, undefined, sources.spans);
     const value = timing ? timing.measure("memory-read", read) : read();
+    // Manual links are visible in the timeline without changing the memory's recall priority.
+    if (!home) {
+      const rows = db.prepare("SELECT source_memory_id AS id FROM physical_intimacy_milestones WHERE chat_id=? AND active=1 AND source_memory_id IS NOT NULL").all(chatId) as { id: string }[];
+      const linked = new Set(rows.map(row => row.id));
+      for (const item of value.items) if (linked.has(item.id)) item.hasLinkedIntimacy = true;
+    }
     // Canonical day precision/order is computed once; projections retain the global coordinates.
     const other = dashboardRows.get(`${chatId}:${!home}`);
     const coordinates = other?.version === version ? new Map(other.value.items.map(item => [item.id, {
@@ -643,6 +660,7 @@ export function createApp(dependencies: Dependencies): Hono {
     const relationships = readDashboardRelationships(chatId);
     const relationshipEvents = relationships.events.filter(event => event.sourceMemoryId === id || detailIds.has(event.sourceDetailId));
     const physicalIntimacy = readDashboardPhysicalIntimacy(chatId).items.filter(item => item.sourceMemoryId === id);
+    if (physicalIntimacy.length) memory.hasLinkedIntimacy = true;
     for (const item of [...relationshipEvents, ...physicalIntimacy])
       for (const evidence of (typeof item.evidence === "string" ? JSON.parse(item.evidence) : item.evidence ?? []))
         if (evidence.messageId)
@@ -1036,6 +1054,7 @@ export function createApp(dependencies: Dependencies): Hono {
         "story_time_normalized",
         "landmark",
         "landmarkKinds",
+        "hasLinkedIntimacy",
         "active",
         "bookmarked",
         "pinned",
@@ -1377,7 +1396,9 @@ export function createApp(dependencies: Dependencies): Hono {
   });
   app.post("/v1/translations/cache/lookup", async (context) => {
     const body = await context.req.json() as { keys?: unknown };
-    const keys = Array.isArray(body.keys) ? body.keys.filter((key): key is string => typeof key === "string" && key.length <= 512).slice(0, 500) : [];
+    if (Array.isArray(body.keys) && body.keys.length > TRANSLATION_LOOKUP_LIMIT)
+      return context.json({ error: "Translation lookup batch too large" }, 400);
+    const keys = Array.isArray(body.keys) ? body.keys.filter((key): key is string => typeof key === "string" && key.length <= 512) : [];
     const items = translationCacheChange(() => lookupTranslations(db, keys));
     return context.json({ items });
   });
@@ -1519,7 +1540,7 @@ export function createApp(dependencies: Dependencies): Hono {
     const requestSignals = parsed.querySignals?.length
       ? parsed.querySignals
       : [{ kind: "focus" as const, text: parsed.query, weight: 1 }];
-    const querySignals = sourceQuerySignals(db, parsed, requestSignals);
+    const { signals: querySignals, lastReply } = sourceQueryContext(db, parsed, requestSignals);
     if (querySignals !== requestSignals) parsed.query = querySignals.find(signal => signal.kind === 'focus')?.text
       ?? querySignals.find(signal => signal.kind === 'scene')?.text ?? 'continue';
     const retrievalSignals = buildRetrievalQuerySignals(db, parsed.chatId, querySignals, languageState.memory_language);
@@ -1556,7 +1577,8 @@ export function createApp(dependencies: Dependencies): Hono {
     const sceneHitParticipants = (db.prepare(`SELECT participants_json FROM memories WHERE chat_id=? AND active=1
       AND id IN (SELECT value FROM json_each(?))`).all(parsed.chatId, JSON.stringify(strongSceneIds)) as Array<{participants_json:string}>)
       .flatMap(row => JSON.parse(row.participants_json) as string[]);
-    const sceneCharacters = resolveSceneCharacters(db, parsed, perspectiveQuery, sceneHitParticipants);
+    const { sceneCharacters, participants, physicalParticipants, recent, persona, host, hostHint } =
+      resolveSceneCharacters(db, parsed, perspectiveQuery, sceneHitParticipants, lastReply);
     const narrationViewpoint = resolveNarrationViewpoint(db, parsed.chatId, parsed.narrationViewpoint);
     const narrationDiagnostics = parsed.narrationViewpoint && !narrationViewpoint ? ["viewpoint_unresolved" as const] : [];
     // Compatibility metadata for older plugins; these names are scene hints only.
@@ -1578,17 +1600,21 @@ export function createApp(dependencies: Dependencies): Hono {
       const guided = withMemoryGuidance(body);
       return initialSetupOnly ? guided.replace(memoryGuidanceBlock, initialMemoryGuidanceBlock) : guided;
     };
-    const fallbackPacket = initialSetupOnly ? "" : sharedPastPacket;
     const pricing = chatPacketPricing(db,parsed.chatId);
     const renderState = (rows: Parameters<typeof renderAutomaticState>[0], viewpoint?: string) => renderAutomaticState(rows,viewpoint,pricing);
     const retrievalPerspectives = ["narrator"];
     const activeTurnPerspectives = sceneCharacters;
-    const namesPresent = [...activeTurnPerspectives, ...(parsed.identityHints?.recentSpeakerNames ?? []), parsed.identityHints?.userPersonaName ?? ""];
+    // A legacy ledger may contain only a promise for the card name. Keep its
+    // relevance signal without treating the title as a participant or lead.
+    const namesPresent = hostHint ? [...activeTurnPerspectives, hostHint] : activeTurnPerspectives;
     const namesPrompt = (db.prepare("SELECT CASE WHEN canonical_hash<>'' THEN canonical_content ELSE content END content FROM messages WHERE chat_id=? AND memory_excluded=0 AND message_id IN (SELECT value FROM json_each(?)) ORDER BY ordinal")
       .all(parsed.chatId, JSON.stringify(trustedPromptSourceMessageIds)) as Array<{ content: string }>).map(row => row.content).join("\n");
-    const namesMentioned = mentionedCharacters(db, parsed.chatId, [parsed.query, perspectiveQuery, namesPrompt].join("\n"));
-    const sceneNames = renderSceneNames(db, parsed.chatId, namesPresent, namesPresent,
-      namesMentioned, Math.min(200, Math.floor(parsed.tokenBudget * .1)), pricing);
+    const mentioned = mentionedCharacters(db, parsed.chatId, [parsed.query, perspectiveQuery].join("\n"));
+    const worldCast = parsed.profile === "simulation" && (participants.length || mentioned.length) ? recent : [];
+    const related = [...new Set([...mentioned, ...worldCast])];
+    const namesMentioned = namesPrompt ? [...related, ...mentionedCharacters(db, parsed.chatId, namesPrompt)] : related;
+    const sceneNames = renderSceneNames(db, parsed.chatId, [...participants, ...related], participants,
+      related, Math.min(200, Math.floor(parsed.tokenBudget * .1)), pricing);
     const storyProbe = compileStorySpine(db, parsed.chatId, activeTurnPerspectives, semantic.storyScores, maximumStoryBudget,new Set(),false,pricing,overviewRenderMaximum);
     const stateCorpus = readState();
     const stateMemorySources = db.prepare(`WITH sources AS MATERIALIZED (SELECT value id FROM json_each(?))
@@ -1624,10 +1650,10 @@ export function createApp(dependencies: Dependencies): Hono {
     const remainingBudget=Math.max(0,parsed.tokenBudget-alwaysInject.chargedTokens);
     const retrievalBudget = Math.max(0, remainingBudget - Math.min(320, Math.floor(remainingBudget * 0.08)));
     // Mandatory compact records stay whole even when larger than the preset.
-    const hardTokenCeiling = Math.max(automaticHardTokenCeiling(parsed.tokenBudget),chargedPacketTokens(alwaysInject.xml ? withAutomaticGuidance(prependAlwaysInject("",alwaysInject.xml)) : fallbackPacket, alwaysInject.plan, pricing));
+    const hardTokenCeiling = Math.max(automaticHardTokenCeiling(parsed.tokenBudget),chargedPacketTokens(alwaysInject.xml ? withAutomaticGuidance(prependAlwaysInject("",alwaysInject.xml)) : "", alwaysInject.plan, pricing));
     const fullGuidancePacket = withMemoryGuidance("");
     const emptyPacket = hasTimelineMemory && chargedPacketTokens(fullGuidancePacket, alwaysInject.plan, pricing) <= hardTokenCeiling
-      ? fullGuidancePacket : fallbackPacket;
+      ? fullGuidancePacket : "";
     const perspectiveSections: Array<{ name: string; data: string; standaloneScopes?: import("@rcm/shared").KnowledgeScope[] }> = [];
     const structuredManifests: PacketManifest[] = [];
     const eligibleAtoms = new Map<string, MemoryContextItem>();
@@ -1672,6 +1698,7 @@ export function createApp(dependencies: Dependencies): Hono {
         arcExpansionDiagnostics: arcExpansion.diagnostics,
         promptSourceMessageIds: trustedPromptSourceMessageIds,
         activePerspectives: sceneCharacters,
+        sceneParticipants: physicalParticipants,
         collectDiagnostics: retrievalTrace.enabled,
         stateOutcomeCapture: stateTrace,
       });
@@ -1757,25 +1784,30 @@ export function createApp(dependencies: Dependencies): Hono {
       }) : value;
     // Active stored memories are processed records; use the entire chat, not
     // only selected hits or the unprocessed newest prompt. Read once per packet.
-    const storyTimes = db.prepare("SELECT id,story_time FROM memories WHERE chat_id=? AND active=1 AND story_time IS NOT NULL").all(parsed.chatId) as Array<{ id: string; story_time: string }>;
-    let latestStoryTimeText: string | undefined;
-    const latestStoryTime = storyTimes.reduce<number | undefined>((latest, row) => {
+    const storyTimes = db.prepare("SELECT id,story_time,created_revision FROM memories WHERE chat_id=? AND active=1 AND story_time IS NOT NULL").all(parsed.chatId) as Array<{ id: string; story_time: string }>;
+    const memoryClock = DashboardReadModel.latestStoryTime({ memories: storyTimes });
+    const worldDate = worldRecordEnd(memoryClock);
+    let latestStoryTimeText = worldDate;
+    const latestStoryTime = worldDate ? undefined : storyTimes.reduce<number | undefined>((latest, row) => {
       const end = storedStoryTimeEnd(row.story_time);
       if (end!==undefined && (latest===undefined || end>latest)) latestStoryTimeText=row.story_time;
       return end === undefined ? latest : latest === undefined ? end : Math.max(latest, end);
     }, undefined);
+    const recordedThrough = latestStoryTime ?? worldDate;
     const resolveRelationshipName = buildEntityIdentityResolver(db, parsed.chatId);
-    const {allowsName: modelAllowsName}=modelEntityContext(db,parsed.chatId);
-    const preferredRelationshipNames = [parsed.identityHints?.userPersonaName, parsed.identityHints?.hostCharacterName,
+    const {allowsName: modelAllowsName, entities: stateEntities}=modelEntityContext(db,parsed.chatId);
+    const preferredRelationshipNames = [persona, host,
+      ...stateEntities.filter(isMainCharacterEntity).map(entity => entity.name),
       ...(db.prepare("SELECT entity_name FROM entity_prominence WHERE chat_id=? AND (tier='core' OR pinned=1)").all(parsed.chatId) as Array<{entity_name:string}>).map(row => row.entity_name)]
       .flatMap(name => { if (!name || !modelAllowsName(name)) return []; const identity = resolveRelationshipName(name); return identity.ambiguous || !modelAllowsName(identity.canonical) ? [] : [identity.canonical]; });
     const occasions = parsed.upcomingOccasions === false ? { asOf: null, items: [] } : prepareOccasions(db, parsed.chatId, parsed.profile, retrievalPerspectives, parsed.identityHints?.userPersonaName, { kind: "author", sceneCharacters }, parsed.storyNow);
     const occasionBudget = occasions.items.some((item) => item.kind === "calendar" || item.kind === "schedule") ? 260 : 160;
     const deliveredOccasionItems = selectOccasions(occasions.asOf, occasions.items, occasionBudget, pricing);
     const occasionDeliveredStateIds = new Set(deliveredOccasionItems.flatMap((item) => (item.stateItemId ? [item.stateItemId] : [])));
-    const stateCandidates = automaticStateCandidates(stateCorpus, { perspectives: retrievalPerspectives, sceneCharacters, preferredRelationshipNames,
+    const stateCandidates = automaticStateCandidates(stateCorpus, { perspectives: retrievalPerspectives, sceneCharacters: participants, persona, mentioned, preferredRelationshipNames,
+      profile: parsed.profile, recent: worldCast,
       activeNames: [...new Set([...namesPresent, ...namesMentioned])], query: retrievalSignals.map(signal => signal.text).join("\n"), semantic: semantic.stateScores,
-      covered: new Set(trustedPromptSourceMessageIds), ...storyToday(parsed.storyNow, latestStoryTime, latestStoryTimeText), trace: stateTrace, memoryOnly: parsed.memoryOnlyInjection,
+      covered: new Set(trustedPromptSourceMessageIds), recordedThrough, ...storyToday(parsed.storyNow, latestStoryTime, latestStoryTimeText), trace: stateTrace, memoryOnly: parsed.memoryOnlyInjection,
       namesRecognitionIds: new Set(sceneNames.recognitionIds), sceneRecognitionIds: new Set(sceneNames.sceneRecognitionIds) })
       .filter((row) => !occasionDeliveredStateIds.has(row.item.id));
     const stateBudget = parsed.memoryOnlyInjection ? 0 : sharedStateBudget(remainingBudget);
@@ -1785,7 +1817,7 @@ export function createApp(dependencies: Dependencies): Hono {
       && chargedPacketTokens(withAutomaticGuidance(prependAlwaysInject(`<rp_memory_context>${renderState([{...row,line:row.baseLine ?? row.line,changeNote:undefined}]).xml}</rp_memory_context>`,alwaysInject.xml)),alwaysInject.plan,pricing)>hardTokenCeiling).map(row=>row.item.id));
     const selectedState = selectAutomaticState(stateCandidates.filter(row=>!impossibleState.has(row.item.id)), stateBudget, pricing, allocation.sceneRelationships);
     const ceilingDroppedState = new Set<string>();
-    let progress = parsed.pairProgress !== true ? "" : renderPairProgress(listPairProgress(db,parsed.chatId,parsed.identityHints?.userPersonaName).filter(pair=>modelAllowsName(pair.persona)&&modelAllowsName(pair.character)),namesPresent,{ initialSetupOnly });
+    let progress = parsed.pairProgress !== true ? "" : renderPairProgress(listPairProgress(db,parsed.chatId,parsed.identityHints?.userPersonaName).filter(pair=>modelAllowsName(pair.persona)&&modelAllowsName(pair.character)),namesPresent);
     // Present calendar context is fixed output, charged before memories compete.
     let emissionPlan: EmissionPlan;
     const rebuildPacket = (viewpoint?: string) => {
@@ -1797,7 +1829,7 @@ export function createApp(dependencies: Dependencies): Hono {
       omitStateLinkedDetails(emissionPlan,new Set(state.linkedDetailIds));
       emittedManifest = buildManifest(emissionPlan);
       emittedAtomKeys = new Set(emittedManifest.atomKeys);
-      let body = consolidateMemoryPacket(db, parsed.chatId, bufferedSource, [...perspectiveSections, { name: "shared", data: state.xml }], selectedItems, "recall", "context", [...recentMemoryIds].filter((id) => selectedItems.some((item) => item.id === id)), activeTurnPerspectives, finalStory.xml, emittedManifest, latestStoryTime, sceneNames.text, undefined, emissionPlan, viewpoint);
+      let body = consolidateMemoryPacket(db, parsed.chatId, bufferedSource, [...perspectiveSections, { name: "shared", data: state.xml }], selectedItems, "recall", "context", [...recentMemoryIds].filter((id) => selectedItems.some((item) => item.id === id)), activeTurnPerspectives, finalStory.xml, emittedManifest, recordedThrough, sceneNames.text, undefined, emissionPlan, viewpoint);
       body=prependAlwaysInject(body,renderAlwaysInjectPlan(emissionPlan, viewpoint));
       const calendar = renderOccasions(occasions.asOf, deliveredOccasionItems, occasionBudget, viewpoint, pricing);
       if (progress) body = (body || "<rp_memory_context></rp_memory_context>").replace("</rp_memory_context>", `${progress}\n</rp_memory_context>`);
@@ -2047,7 +2079,7 @@ export function createApp(dependencies: Dependencies): Hono {
       requiresLanguageReprocess: languageState.pending_memory_language !== null,
       packet,
       stableAnchors,
-      memoryClock: DashboardReadModel.latestStoryTime({memories:storyTimes}),
+      memoryClock,
       estimatedTokens: estimateTokens(packet),
       assembly,
       selected: emittedMemoryRecords(emissionPlan!).map(publicMemoryContext),
@@ -2245,6 +2277,16 @@ export function createApp(dependencies: Dependencies): Hono {
   }
   app.post("/v1/chats/:id/initial-calibration/confirm", context => finishCalibration(context, context.req.param("id"), "confirm"));
   app.post("/v1/chats/:id/initial-calibration/skip", context => finishCalibration(context, context.req.param("id"), "skip"));
+  app.post("/v1/chats/:id/initial-calibration/cancel", async context => {
+    const chatId = context.req.param("id");
+    const jobId = (await context.req.json().catch(() => null))?.jobId;
+    if (typeof jobId !== "string" || !jobId) return context.json({ error: "Initial job ID required" }, 400);
+    return withChatWrite(db, chatId, () => {
+      const cancelled = cancelInitialCalibration(db, chatId, jobId);
+      if (cancelled) serverWorker.abortCancelledJob(jobId);
+      return context.json({ cancelled, calibration: initialCalibrationLedger(db, chatId) });
+    });
+  });
   app.post("/v1/chats/:id/initial-calibration/retry", async (context) => {
     try {
       const chatId = context.req.param("id");
@@ -3183,17 +3225,13 @@ export function createApp(dependencies: Dependencies): Hono {
     serverWorker.pause("Server LLM API key removed");
     return context.json({ ok: true, config: llmStore.publicConfig, worker: serverWorker.status });
   });
-  app.post("/v1/worker/heartbeat", async (context) => {
-    const raw = await context.req.json();
-    const body = WorkerControlSchema.parse(raw);
-    syncChatWork(body);
-    recordOpenChat(db, body.workerId, body.chatId);
-    serverWorker.heartbeat(body.workerId);
-    const read = () => {
+  // Both transports observe exactly the same queue, progress and incident cursor.
+  const workerObserver = (body: { chatId?: string }) => {
+    const read = (cursor?: number) => {
       const globalWorker = serverWorker.status;
       const worker = { ...(body.chatId ? serverWorker.statusForChat(body.chatId) : globalWorker), globalQueuedJobs: globalWorker.queuedJobs };
       const chatStatus = body.chatId ? readDashboardStatus(body.chatId) : undefined;
-      const feed = incidentsSince(db,typeof raw.incidentCursor === 'number' ? raw.incidentCursor : undefined);
+      const feed = incidentsSince(db, cursor);
       // Include quizzes and all chats/embedding queues, even work hidden by the open-chat view.
       const busy = !!globalWorker.activeCalls || !!globalWorker.quizGenerating || !!db.prepare("SELECT 1 FROM jobs WHERE status IN ('queued','leased') LIMIT 1").get()
         || !!db.prepare("SELECT 1 FROM embedding_blocks WHERE status='queued' LIMIT 1").get()
@@ -3202,15 +3240,78 @@ export function createApp(dependencies: Dependencies): Hono {
         (key, value) => key === 'controlLeaseUntil' ? undefined : value)).digest('hex');
       return { ok: true, worker, ...(chatStatus ? { chatStatus } : {}), idleWatch: { version, busy, activeWait: true }, ...feed };
     };
-    let result = read();
-    const waitMs = typeof raw.waitMs === 'number' && Number.isFinite(raw.waitMs) ? Math.max(0, Math.min(45_000, raw.waitMs)) : 0;
-    const until = Date.now() + waitMs;
     // SQLite counters cover every persisted status input (including triggers and
     // writes from another connection), without scanning jobs, sources or memories.
     // Unrelated writes may cause a conservative re-read. Sample AFTER read(), whose
     // episode projection can itself write, so it cannot invalidate its own snapshot.
     const changeToken = () => JSON.stringify([connectionChanges.get(), db.pragma('data_version', { simple: true }),
       serverWorker.idleWaitToken(body.chatId), embeddings.idleWaitToken]);
+    return { read, changeToken };
+  };
+  app.post("/v1/worker/watch", async (context) => {
+    const raw = await context.req.json();
+    const body = WorkerControlSchema.parse(raw);
+    if (raw.paused !== true) syncChatWork(body);
+    else if (body.chatId) assertUserChat(db, body.chatId);
+    recordOpenChat(db, body.workerId, body.chatId);
+    const { read, changeToken } = workerObserver(body);
+    // A proxy may keep reading after the plugin has gone away. Neither an
+    // open response nor sending a frame authorizes the next paid call.
+    let cursor = typeof raw.incidentCursor === "number" ? raw.incidentCursor : undefined;
+    let snapshot = read(cursor);
+    let token = changeToken();
+    const signal = context.req.raw.signal;
+    const encoder = new TextEncoder();
+    let stop: () => void;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const until = Date.now() + 300_000;
+        let pingAt = 0;
+        const send = () => {
+          controller.enqueue(encoder.encode(JSON.stringify(snapshot) + "\n"));
+          cursor = snapshot.incidentCursor;
+          pingAt = Date.now() + 15_000;
+        };
+        const close = () => { stop(); controller.close(); };
+        const timer = setInterval(() => {
+          try {
+            if (!db.open || Date.now() >= until) return close();
+            if (controller.desiredSize! <= 0) return;
+            if (token !== changeToken() || snapshot.incidents.length === 20) {
+              const previous = snapshot.idleWatch.version;
+              snapshot = read(cursor);
+              token = changeToken();
+              if (previous !== snapshot.idleWatch.version) send();
+            }
+            if (Date.now() >= pingAt) {
+              controller.enqueue(encoder.encode("\n"));
+              pingAt = Date.now() + 15_000;
+            }
+          } catch (error) { stop(); controller.error(error); }
+        }, 1_000);
+        stop = () => { clearInterval(timer); signal.removeEventListener("abort", close); };
+        if (signal.aborted) return close();
+        signal.addEventListener("abort", close, { once: true });
+        send();
+      },
+      cancel() { stop(); },
+    });
+    return new Response(stream, { headers: {
+      "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no",
+    } });
+  });
+  app.post("/v1/worker/heartbeat", async (context) => {
+    const raw = await context.req.json();
+    const body = WorkerControlSchema.parse(raw);
+    syncChatWork(body);
+    recordOpenChat(db, body.workerId, body.chatId);
+    serverWorker.heartbeat(body.workerId);
+    const observer = workerObserver(body);
+    const changeToken = observer.changeToken;
+    const read = () => observer.read(typeof raw.incidentCursor === 'number' ? raw.incidentCursor : undefined);
+    let result = read();
+    const waitMs = typeof raw.waitMs === 'number' && Number.isFinite(raw.waitMs) ? Math.max(0, Math.min(45_000, raw.waitMs)) : 0;
+    const until = Date.now() + waitMs;
     let observedChanges = waitMs > 0 ? changeToken() : undefined;
     // Busy is part of the version. Wake on transitions and progress, not on
     // every second spent waiting for the same running model call.
@@ -4016,8 +4117,15 @@ export function createApp(dependencies: Dependencies): Hono {
     return ok ? context.json({ ok: true }) : context.json({ error: "일정을 찾지 못했어요." }, 404);
   });
   app.get("/v1/chats/:id/memories", (context) => {
-    if(!['rows','story','initial','world','relationships'].includes(context.req.query('view') ?? ''))return context.json(readDashboardMemories(context.req.param('id')));
     const view=context.req.query('view'),chatId=context.req.param('id');
+    if (view === "translation") {
+      const readers = dashboardReaders(chatId, false);
+      return context.json({ items: readers.memories().items, lookupLimit: TRANSLATION_LOOKUP_LIMIT, translationContext: {
+        relationships: readers.relationships(), world: readers.world(), storySpine: readers.storySpine(),
+        social: readers.socialKnowledge(), physical: readDashboardPhysicalIntimacy(chatId), initial: readers.initialCalibration(),
+      } });
+    }
+    if (!['rows','story','initial','world','relationships'].includes(view ?? '')) return context.json(readDashboardMemories(chatId));
     const all=cachedDashboardMemories(chatId),numbers=sceneNumbers(all.items);
     const project=(item:any)=>({...Object.fromEntries(['id','cardShape','memoryKey','recognitionOnly','type','title','participants','knownBy','locations','story_time','story_time_normalized','landmark','landmarkKinds','active','bookmarked','pinned','alwaysInject','capsule_parent_id','userOnlyRetry','source_ordinal','source_end_ordinal','created_revision','created_at','updated_at','episode','dashboardOrder'].map(key=>[key,item[key]])),
       ...(view==='rows' || view==='relationships' && item.bookmarked ? {content:item.content} : {}),
@@ -4070,10 +4178,6 @@ export function createApp(dependencies: Dependencies): Hono {
     }
     const latest=DashboardReadModel.latestStoryTime(model);
     for(const memory of all.items)if(latest && [memory.story_time,memory.story_time_normalized].includes(latest))ids.add(memory.id);
-    let clock:any;
-    for(const memory of all.items){if(memory.active===false || !memory.story_time_normalized)continue;const parsed=DashboardReadModel.parseStoryTime(memory.story_time_normalized);if(parsed.calendar==='unknown')continue;
-      if(!clock || (DashboardReadModel.compareParsedStoryTimes(DashboardReadModel.parseStoryTime(clock.story_time_normalized),parsed) ?? 0)<0)clock=memory;}
-    if(clock)ids.add(clock.id);
     return context.json({items:all.items.filter(memory=>ids.has(memory.id)).map(project),dashboardPairs:pairs,pairSceneCounts,peopleSceneCounts});
   });
   app.get("/v1/chats/:id/memories/:memoryId/evidence", context => {
@@ -4559,9 +4663,15 @@ export function createApp(dependencies: Dependencies): Hono {
       const contextValue = ["mutual", "initiated", "coerced", "nonconsensual", "ambiguous"].includes(body.interactionContext ?? "") ? body.interactionContext! : "ambiguous";
       const chat = db.prepare("SELECT revision FROM chats WHERE id=?").get(chatId) as { revision: number } | undefined;
       if (!chat) return context.json({ error: "Chat not found" }, 404);
+      const sceneId = body.sourceMemoryId;
+      if (sceneId !== undefined && (typeof sceneId !== "string" || !sceneId || body.sourceMessageId)) return context.json({ error: "연결할 장면을 확인해 주세요." }, 400);
+      const scene = sceneId ? db.prepare(`SELECT m.id, (SELECT MIN(msg.ordinal) FROM evidence_spans e JOIN messages msg
+        ON msg.chat_id=e.chat_id AND msg.message_id=e.message_id WHERE e.chat_id=m.chat_id AND e.memory_id=m.id) AS ordinal
+        FROM memories m WHERE m.id=? AND m.chat_id=? AND m.active=1 AND NOT (${recognitionOnlyMemorySql("m")})`).get(sceneId, chatId) as { id: string; ordinal: number | null } | undefined : undefined;
+      if (sceneId && !scene) return context.json({ error: "연결할 장면을 찾지 못했어요." }, 404);
       const source = manualLedgerSource(db, chatId, body.sourceMessageId);
       if (body.sourceMessageId && !source) return context.json({ error: "연결할 수 있는 활성 원문을 찾지 못했어요." }, 400);
-      const ordinal = source?.ordinal ?? (db.prepare("SELECT MAX(ordinal) ordinal FROM messages WHERE chat_id=? AND lifecycle IN ('committed','client_pruned')").get(chatId) as { ordinal: number | null }).ordinal;
+      const ordinal = scene ? scene.ordinal : source?.ordinal ?? (db.prepare("SELECT MAX(ordinal) ordinal FROM messages WHERE chat_id=? AND lifecycle IN ('committed','client_pruned')").get(chatId) as { ordinal: number | null }).ordinal;
       const revision = chat.revision + 1;
       const pair = [participantA, participantB].sort((left, right) => left.localeCompare(right));
       const inserted: string[] = [];
@@ -4573,16 +4683,19 @@ export function createApp(dependencies: Dependencies): Hono {
           db.prepare(`INSERT INTO physical_intimacy_milestones(id,chat_id,participant_a,participant_b,milestone_key,act,custom_label,initiator,interaction_context,circumstance,evidence_json,source_memory_id,source_start_ordinal,auto_inject,manual_override,deleted_by_user,active,created_revision,created_at)
           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,0,1,?,?) ON CONFLICT(chat_id,participant_a,participant_b,milestone_key) DO UPDATE SET
             act=excluded.act,custom_label=excluded.custom_label,initiator=excluded.initiator,interaction_context=excluded.interaction_context,
-            circumstance=excluded.circumstance,evidence_json=excluded.evidence_json,source_start_ordinal=excluded.source_start_ordinal,auto_inject=excluded.auto_inject,
+            circumstance=excluded.circumstance,evidence_json=excluded.evidence_json,source_memory_id=excluded.source_memory_id,source_batch_id=NULL,source_quote=NULL,source_start_ordinal=excluded.source_start_ordinal,auto_inject=excluded.auto_inject,
             manual_override=1,deleted_by_user=0,active=1,
             created_revision=excluded.created_revision,created_at=excluded.created_at`).run(id, chatId, pair[0], pair[1], milestoneKey, act, customLabel,
-            body.initiator?.trim() || null, contextValue, body.circumstance?.trim() || null, JSON.stringify(source ? [{ messageId: source.message_id }] : []), null, ordinal, body.autoInject === false ? 0 : 1, revision, Date.now());
+            body.initiator?.trim() || null, contextValue, body.circumstance?.trim() || null, JSON.stringify(source ? [{ messageId: source.message_id }] : []), scene?.id ?? null, ordinal, body.autoInject === false ? 0 : 1, revision, Date.now());
           replaceItemAccess(db, chatId, "physical_milestone", id, pair.map(holder => ({ holder, basis: "experienced",
             evidence: source ? [{ messageId: source.message_id }] : [], confidence: 1 })), revision, Date.now());
           inserted.push(id);
         }
+        if (!inserted.length) return;
+        if (scene) refreshMemoryFts(db, scene.id);
         db.prepare("UPDATE chats SET revision=?,updated_at=? WHERE id=?").run(revision, Date.now(), chatId);
       })();
+      if (scene && inserted.length) void embeddings.indexPending(chatId);
       return inserted.length ? context.json({ ok: true, id: inserted[0], inserted }) : context.json({ error: "해당 최초 마일스톤이 이미 기록되어 있어요.", code: "DUPLICATE_LEDGER_ITEM" }, 409);
     });
   });
@@ -4914,7 +5027,7 @@ export function createApp(dependencies: Dependencies): Hono {
   });
   app.get("/v1/chats/:id/status", (context) => context.json(context.req.query("view")==="screen" ? cachedDashboardStatus(context.req.param("id"),undefined,context.req.query("summary")==="true") : readDashboardStatus(context.req.param("id"))));
   function readMemoryClock(chatId: string): string | null {
-    const memories = db.prepare('SELECT story_time,story_time_normalized FROM memories WHERE chat_id=? AND active=1').all(chatId) as any[];
+    const memories = db.prepare('SELECT id,story_time,story_time_normalized,created_revision FROM memories WHERE chat_id=? AND active=1').all(chatId) as any[];
     return DashboardReadModel.latestStoryTime({memories});
   }
   app.get('/v1/chats/:id/source-head', (context) => context.json({...sourceSnapshotStatus(db, context.req.param('id')),memoryEpoch:memoryEpoch(db,context.req.param('id')),memoryClock:readMemoryClock(context.req.param('id')),upgradeLock:chatUpgradeLock(db,context.req.param('id'))}));

@@ -1,7 +1,7 @@
 declare const __RCM_DISTRIBUTION__: boolean;
 import type { CachedTranslation, DashboardTranslations } from "@rcm/shared";
 import { recordDashboardTranslationLookup, recordDashboardTranslationWork } from "./dashboard/load-timing.js";
-import { prepareTranslationSources, shownAsWritten, type TranslationSource, type TranslationRecord } from "@rcm/shared";
+import { prepareTranslationSources, shownAsWritten, TRANSLATION_LOOKUP_LIMIT, type TranslationSource, type TranslationRecord } from "@rcm/shared";
 import { settingsFailureCode, settingsFailureMessage, auxiliaryUsageMetadata } from "@rcm/shared";
 import { risuModelSlot, runRisuModel } from "./worker.js";
 import { estimateTokens, splitAuxiliarySource, withAuxiliaryStoryFraming, planTranslation, translationSystemPrompt, validateTranslation, translationTimeoutMs, TranslationError, sanitizeDiagnosticText, prepareAuxiliaryText } from "@rcm/shared";
@@ -28,6 +28,7 @@ type CacheLookup = {
 };
 type ReaderCache = {
   scope: string;
+  lookupLimit: number;
   generation: number | undefined;
   hits: Map<string, string>;
   providers: Map<string, string>;
@@ -43,7 +44,7 @@ function readerCache(state: RuntimeState, records: Pick<TranslationSource, 'serv
   const generation = chatTranslationGeneration.get(records[0]?.chatId ?? '');
   let cache = readerCaches.get(state);
   if (!cache || cache.scope !== scope || cache.generation !== generation) {
-    cache = { scope, generation, hits: new Map(), providers: new Map(), known: new Set(), pending: new Map(), queued: new Set(), scheduled: false, seeded: new WeakSet() };
+    cache = { scope, generation, lookupLimit: 500, hits: new Map(), providers: new Map(), known: new Set(), pending: new Map(), queued: new Set(), scheduled: false, seeded: new WeakSet() };
     readerCaches.set(state, cache);
   }
   return cache;
@@ -80,7 +81,13 @@ export function mergeDashboardTranslations(state:RuntimeState, previous: Dashboa
   const hits = new Set(items.map(row => row.key));
   return { items, missingKeys: [...new Set([...previous.missingKeys, ...next.missingKeys])].filter(key => !hits.has(key)) };
 }
-/** Gather independent visible groups before issuing parallel 500-key batches. */
+// Older servers silently truncate after 500 keys. Opt in only for the server
+// and chat that advertised larger reads with its translation sources.
+export function setTranslationLookupLimit(state: RuntimeState, scope: Pick<TranslationSource, 'serverInstanceId' | 'chatId'>, limit?: number): void {
+  readerCache(state, [scope]).lookupLimit = limit === TRANSLATION_LOOKUP_LIMIT ? limit : 500;
+}
+
+/** Gather independent visible groups before issuing parallel batches. */
 async function lookupUnknownTranslations(state: RuntimeState, cache: ReaderCache, prepared: Prepared[]): Promise<void> {
   const pending: Promise<void>[] = [];
   for (const item of prepared) {
@@ -102,14 +109,15 @@ async function lookupUnknownTranslations(state: RuntimeState, cache: ReaderCache
       cache.scheduled = false;
       const keys = [...cache.queued];
       cache.queued.clear();
-      for (let offset = 0; offset < keys.length; offset += 500) {
-        const batch = keys.slice(offset, offset + 500);
+      for (let offset = 0; offset < keys.length; offset += cache.lookupLimit) {
+        const batch = keys.slice(offset, offset + cache.lookupLimit);
+        const requested = new Set(batch);
         const endLookup = typeof __RCM_DISTRIBUTION__ === 'undefined' || !__RCM_DISTRIBUTION__ ? recordDashboardTranslationLookup(state) : undefined;
         void clientFor(state).request<{
           items: CachedTranslation[];
         }>('/v1/translations/cache/lookup', { method: 'POST', body: JSON.stringify({ keys: batch }) }, 8000).then(result => {
           for (const row of result.items) {
-            if (!batch.includes(row.key))
+            if (!requested.has(row.key))
               continue;
             cache.hits.set(row.key, row.translated);
             if (row.provider)
@@ -165,19 +173,20 @@ const escapeDisplayText = (value: string): string => value
   .replaceAll('"', "&quot;").replaceAll("'", "&#039;");
 
 let translationTemplateSequence = 0;
-let captureDisplay: ((canonical: string, translated: string | undefined, display: TranslationDisplay) => string | undefined) | undefined;
+type TextFormatter = (text: string) => string;
+let captureDisplay: ((canonical: string, translated: string | undefined, display: TranslationDisplay, format?: TextFormatter) => string | undefined) | undefined;
 let captureSearch: ((key: string, render: (view: ReadonlyMap<string, string>) => string) => string | undefined) | undefined;
 /** Raw search attribute text; the row's existing attribute writer escapes it. */
 export function translatedSearchText(base: string, key: string, translations: ReadonlyMap<string, string>): string {
   const render = (view: ReadonlyMap<string, string>) => [base, view.get(key)].filter(Boolean).join(' ');
   return captureSearch?.(key, render) ?? render(translations);
 }
-export function displayText(canonical: string, translated: string | undefined, display: TranslationDisplay): string {
-  const slot = captureDisplay?.(canonical, translated, display);
+export function displayText(canonical: string, translated: string | undefined, display: TranslationDisplay, format?: TextFormatter): string {
+  const slot = captureDisplay?.(canonical, translated, display, format);
   if (slot !== undefined) return slot;
-  if (display === "en") return escapeDisplayText(canonical);
-  if (translated !== undefined && translated !== "") return escapeDisplayText(translated);
-  return `${escapeDisplayText(canonical)}<span class="orig-mark">원문</span>`;
+  const text = display === "en" ? canonical : translated || canonical;
+  const html = escapeDisplayText(format ? format(text) : text);
+  return display === "ko" && !translated ? `${html}<span class="orig-mark">원문</span>` : html;
 }
 
 /** Compile the keyed displayText slots once. Other uses of Map values conservatively
@@ -201,12 +210,12 @@ export function createTranslationTemplate(records: TranslationRecord[], translat
   const suffix = '&<>"\'';
   const marker = `${markerId}${suffix}`;
   let template: string;
-  captureDisplay = (canonical, translated, display) => {
+  captureDisplay = (canonical, translated, display, format) => {
     const read = last;
     last = undefined;
     if (!read || (sources.get(read.key) !== canonical && sources.get(read.key)?.trim() !== canonical) || translations.get(read.key) !== translated) return;
     read.used = true;
-    const index = slots.push(next => displayText(canonical, next.get(read.key), display)) - 1;
+    const index = slots.push(next => displayText(canonical, next.get(read.key), display, format)) - 1;
     return `${marker}${index}\u0002`;
   };
   captureSearch = (key, render) => {
@@ -831,10 +840,12 @@ export async function retranslateGoogleRecords(state: RuntimeState, records: Tra
   } finally { releaseTranslation(); }
 }
 export async function googleTranslationRecords(state: RuntimeState, records: TranslationSource[]): Promise<TranslationSource[]> {
+  if (!records.length) return [];
+  const { lookupLimit } = readerCache(state, records);
   const prepared = await prepare(records);
   const keys = new Set<string>();
-  for (let offset = 0; offset < prepared.length; offset += 500) {
-    const response = await clientFor(state).request<{ items: Array<{ key: string; provider: string }> }>("/v1/translations/cache/lookup", { method: "POST", body: JSON.stringify({ keys: prepared.slice(offset, offset + 500).map(item => item.key) }) });
+  for (let offset = 0; offset < prepared.length; offset += lookupLimit) {
+    const response = await clientFor(state).request<{ items: Array<{ key: string; provider: string }> }>("/v1/translations/cache/lookup", { method: "POST", body: JSON.stringify({ keys: prepared.slice(offset, offset + lookupLimit).map(item => item.key) }) });
     for (const row of response.items) if (row.provider === "google") keys.add(row.key);
   }
   return prepared.filter(item => keys.has(item.key)).map(item => item.source);

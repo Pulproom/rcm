@@ -4,7 +4,7 @@ import type { ChatScopeTiming, ContextReadTimings, CurrentContext, DashboardCont
 import { resolveChatSetting, addLog, isChatMemoryEnabled, serverScopeKey } from "./settings.js";
 import { resolveUserPersonaName } from "./persona.js";
 import { cachedSourceReceipt, ServerRequestError, type ServerClient } from './api-client.js';
-import { messageDisplay, resolveMessageSource, resolveSourceInput, yumiSourceRecord, yumiSourceRecordId, type ResolvedMessageSource } from "./message-source.js";
+import { messageDisplay, resolveMessageSource, resolveSourceInput, stripYumiDisplayMarkers, yumiSourceRecord, yumiSourceRecordId, type ResolvedMessageSource } from "./message-source.js";
 import { sha256 } from "./sha256.js";
 import { parseSetupText, readTranslatorLore } from "./setup-sources.js";
 import { isChatMessage, promptTurns } from "./history-cut.js";
@@ -185,7 +185,7 @@ export async function readerReferences(chatId: string, policy: CanonicalizationP
         const resolved = await resolveMessageSource(chat,message);
         translation = await readExactHostTranslation(message,resolved,canonicalizeSourceText(resolved.content,policy)).catch(() => undefined);
       }
-      return translation ? prepareAuxiliaryText(canonicalizeSourceText(translation,policy)) : "";
+      return translation ? prepareAuxiliaryText(canonicalizeSourceText(stripYumiDisplayMarkers(translation),policy)) : "";
     }));
     const notes = new Set<string>();
     if (settings?.translationUseCardNote) notes.add(String(host.character?.translatorNote ?? "").trim());
@@ -197,7 +197,7 @@ export async function readerReferences(chatId: string, policy: CanonicalizationP
         notes.add(text.trim());
       }
     }
-    const instructions = [...notes].filter(Boolean).map(text => "[번역가의 노트]\n" + text);
+    const instructions = [...notes].map(text => stripYumiDisplayMarkers(text).trim()).filter(Boolean).map(text => "[번역가의 노트]\n" + text);
     return [...instructions,...new Set(samples.filter(text => /\p{Script=Hangul}/u.test(text)))];
   } catch { return []; }
 }
@@ -215,7 +215,8 @@ export async function readExactHostTranslation(message: any, resolved: ResolvedM
   const gigaDisplay = withoutGigaSource.replace(/<GT-(?:CTRL\b[^>]*|SEP)\s*\/>/gi, "").trim();
   if (withoutGigaSource !== display && gigaDisplay && !/<\/?GigaTrans\b/i.test(gigaDisplay)) return gigaDisplay;
   for (const key of new Set([display, resolved.content, source].filter(Boolean))) {
-    const cached = await risuai.getTranslationCache?.(key);
+    const value = await risuai.getTranslationCache?.(key);
+    const cached = value && stripYumiDisplayMarkers(value);
     if (cached?.trim()) return cached;
   }
 }
@@ -246,7 +247,10 @@ export async function readHostSourceTranslations(chatId: string, sources: Array<
           const expected = source.content.replace(/\s+/g,' ').trim();
           const matches = (await risuai.searchTranslationCache(source.content))
             .filter(entry => entry.value?.trim() && plain(entry.key) === expected);
-          if (matches.length === 1) translated.set(source.id, matches[0]!.value);
+          if (matches.length === 1) {
+            const text = stripYumiDisplayMarkers(matches[0]!.value);
+            if (text.trim()) translated.set(source.id, text);
+          }
         }
       } catch { /* Missing/denied host cache leaves the original available. */ }
     }
@@ -987,8 +991,6 @@ export function protectedPromptSourceMessageIds(messages: OpenAIChat[], sourcePr
 
 export interface InjectionResult {
   messages: OpenAIChat[];
-  /** The preset supplies its own interpretation rules around this injection site. */
-  embeddedGuidance?: boolean;
   /** Exact rooted memory payload placed in the outgoing request. */
   packet: string;
   injectedTokens: number;
@@ -1015,20 +1017,6 @@ export function stripRcmPromptContent(messages: OpenAIChat[]): OpenAIChat[] {
   });
 }
 
-// Both a resolved host slot and a manual marker use the same position. Never
-// pair a tag in one message with a marker or closing tag in another.
-function hasEmbeddedGuidance(content: string, site: string): boolean {
-  const index = content.indexOf(site);
-  if (index < 0) return false;
-  const open = "<lived_history>";
-  const close = "</lived_history>";
-  if (content.lastIndexOf(open, index) <= content.lastIndexOf(close, index)) return false;
-  const after = index + site.length;
-  const end = content.indexOf(close, after);
-  const next = content.indexOf(open, after);
-  return end >= 0 && (next < 0 || end < next);
-}
-
 export function injectMemory(messages: OpenAIChat[], rawPacket: string, requestedBudget: number, hardCeiling = requestedBudget): InjectionResult {
   const source = messages.map((message) => ({ ...message }));
   const inspection = inspectMemoryPrompt(source);
@@ -1041,7 +1029,6 @@ export function injectMemory(messages: OpenAIChat[], rawPacket: string, requeste
     const packet = inspection.contexts.join("\n");
     return {
       messages: stripMarkers(source),
-      embeddedGuidance: inspection.contexts.length === 1 && source.some(row => hasEmbeddedGuidance(row.content, packet)),
       packet,
       injectedTokens: estimateTokens(packet),
       removedTokens: 0,
@@ -1054,18 +1041,13 @@ export function injectMemory(messages: OpenAIChat[], rawPacket: string, requeste
   if (requestedBudget <= 0) {
     return { messages: stripMarkers(source), packet: "", injectedTokens: 0, removedTokens: 0, omitted: true, omissionReason: "empty_packet" };
   }
-  const embeddedGuidance = hasEmbeddedGuidance(source[markerIndex]!.content, MEMORY_MARKER);
-  rawPacket = rawPacket.trim() ? withMemoryGuidance(rawPacket) : "";
-  if (embeddedGuidance) {
-    // Strip only the RCM header, keeping the root even on a guidance-only turn.
-    rawPacket = rawPacket.replace(/^(<rp_memory_context>)\s*<guidance>[\s\S]*?<\/guidance>\s*/, "$1");
-  }
+  const packet = rawPacket.trim() ? withMemoryGuidance(rawPacket) : "";
   const boundedCeiling = Math.max(requestedBudget, hardCeiling);
-  const packetTokens = rawPacket ? estimateTokens(rawPacket) : 0;
-  if (packetTokens > boundedCeiling) {
+  const injectedTokens = packet ? estimateTokens(packet) : 0;
+  if (injectedTokens > boundedCeiling) {
     return { messages: stripMarkers(source), packet: "", injectedTokens: 0, removedTokens: 0, omitted: true, omissionReason: "injection_budget" };
   }
-  if (!rawPacket) {
+  if (!packet) {
     return {
       messages: stripMarkers(source),
       packet: "",
@@ -1075,26 +1057,9 @@ export function injectMemory(messages: OpenAIChat[], rawPacket: string, requeste
       omissionReason: "empty_packet",
     };
   }
-  const packet = rawPacket;
-  const injectedTokens = estimateTokens(packet);
-  const memoryMessage: OpenAIChat = {
-    role: "system",
-    content: packet,
-  };
-  const output = source;
-  const outputMarker = output.findIndex((message) => message.content.includes(MEMORY_MARKER));
-  if (outputMarker >= 0) {
-    output[outputMarker] = {
-      ...output[outputMarker]!,
-      content: output[outputMarker]!.content.replace(MEMORY_MARKER, () => memoryMessage.content).replaceAll(MEMORY_MARKER, ""),
-    };
-    for (let index = 0; index < output.length; index += 1) {
-      if (index !== outputMarker && output[index]!.content.includes(MEMORY_MARKER)) {
-        output[index] = { ...output[index]!, content: output[index]!.content.replaceAll(MEMORY_MARKER, "") };
-      }
-    }
-  }
-  return { messages: output, packet: memoryMessage.content, embeddedGuidance, injectedTokens, removedTokens: 0, omitted: false };
+  const site = source[markerIndex]!;
+  site.content = site.content.replace(MEMORY_MARKER, () => packet);
+  return { messages: stripMarkers(source), packet, injectedTokens, removedTokens: 0, omitted: false };
 }
 
 const sourceRechecks = new WeakMap<RuntimeState, Promise<void>>();

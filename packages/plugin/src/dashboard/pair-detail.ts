@@ -387,14 +387,22 @@ export function renderPairDetail(data: DashboardData, pair: PairSummary, options
   const markCard = `<section class="psec"><div class="sec-head"><h2 class="sec">기념일 <span class="n">${anniversaries.length}</span></h2>${addMark}</div>${nextCard}${anniversaryRows ? `<div class="reel">${anniversaryRows}</div>` : empty("아직 기념일이 없어요", "추가에서 날짜로 만들거나 기록의 장면에서 고를 수 있어요.")}</section>`;
 
   const keepsake = (item: any) => {
-    const scene = sceneAt(item.source_memory_id ?? item.sourceMemoryId);
+    const memoryId = String(item.source_memory_id ?? item.sourceMemoryId ?? "");
+    const memory = memoryById.get(memoryId);
+    const number = memory && memory.active !== false ? numbers.get(memoryId) : undefined;
+    const scene = number === undefined ? "연결된 장면 없음"
+      : [`S#${number}`, memory.story_time && formatStoryTime(memory.story_time, true)].filter(Boolean).join(" · ");
     const circumstance = String(item?.circumstance ?? "").trim();
     const labelKey = intimacyLabelTranslationKey(item);
     const label = labelKey ? options.copy(milestoneLabel(item), labelKey) : escapeHtml(milestoneLabel(item));
-    return `<li class="entry">${menu({ label: `${milestoneLabel(item)} 스킨십 기록`, items: [
+    const body = `<span class="pair-row__ic is-rose">${icon("heart")}</span><span class="pair-row__tx"><span class="pair-row__t"><b>${label}</b></span>${circumstance ? `<span class="pair-row__clamp">${options.copy(circumstance, `intimacy:${item.id}:circumstance`)}</span>` : ""}<span class="pair-row__s">${escapeHtml(scene)}</span></span>`;
+    const row = number === undefined ? `<div class="pair-row">${body}</div>`
+      : `<button type="button" class="entry__face entry__tap pair-row" data-action="open-timeline-memory" data-memory-id="${escapeHtml(memoryId)}">${body}</button>`;
+    const actions = menu({ label: `${milestoneLabel(item)} 스킨십 기록 더보기`, items: [
       { label: "수정", icon: "edit", action: "edit-intimacy", data: { id: String(item.id) } },
       { label: "삭제", icon: "delete", action: "delete-intimacy", data: { id: String(item.id) }, danger: true },
-    ], face: { className: "entry__face pair-row", html: `<span class="pair-row__ic is-rose">${icon("heart")}</span><span class="pair-row__tx"><span class="pair-row__t"><b>${label}</b></span>${circumstance ? `<span class="pair-row__clamp">${options.copy(circumstance, `intimacy:${item.id}:circumstance`)}</span>` : ""}${scene ? `<span class="pair-row__s">${escapeHtml(scene.label)}</span>` : ""}</span>` } })}${othersKnow(item, [item.participantA, item.participantB])}</li>`;
+    ] });
+    return `<li class="entry entry--intimacy">${row}${actions}${othersKnow(item, [item.participantA, item.participantB])}</li>`;
   };
   const keepsakes = intimacyItems.map(keepsake);
   const addIntimacy = btn("추가", { kind: "quiet", icon: "add", action: "new-intimacy", data: { a: pair.a, b: pair.b }, hit: true });

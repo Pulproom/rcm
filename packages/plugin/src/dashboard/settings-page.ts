@@ -288,7 +288,7 @@ function serverUpdates(state: RuntimeState, data: DashboardData, group: (title: 
     <button type="button" class="linkrow linkrow--act" data-action="check-update"><span>다시 확인</span></button>`)
     + [serverOlder ? "서버를 먼저 업데이트해 주세요. 설치 후 다시 연결돼요." : "", status.error ? escapeHtml(status.error) : "", pluginOutdated ? "Risu 플러그인 메뉴의 + 버튼으로 새 플러그인을 설치해 주세요." : ""].filter(Boolean).map(text => `<p class="fcard__foot">${text}</p>`).join("") : "";
   return `${mismatch ? `<p class="fcard__foot">${escapeHtml(data.connectionIssue!.detail)}</p>` : ""}${manual}${update}
-    <p class="fcard__foot">RCM ${escapeHtml(RCM_PRODUCT_VERSION)} · 플러그인 ${escapeHtml(RCM_PLUGIN_VERSION)}${serverVersion ? ` · 서버 ${escapeHtml(serverVersion)}` : ""}</p>`;
+    <p class="fcard__foot">RCM ${escapeHtml(RCM_PRODUCT_VERSION)} · 플러그인 ${escapeHtml(RCM_PLUGIN_VERSION)}${serverVersion ? ` · 서버 ${escapeHtml(serverVersion)}` : ""} · <button type="button" class="linkbtn" data-action="release-notes">업데이트 내역</button></p>`;
 }
 
 type Control = HTMLInputElement | HTMLSelectElement;

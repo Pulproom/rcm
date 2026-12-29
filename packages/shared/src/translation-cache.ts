@@ -1,4 +1,6 @@
 import type { MemoryLanguage } from './index.js';
+/** Network read limit. SQLite reads and cache writes remain in groups of 500. */
+export const TRANSLATION_LOOKUP_LIMIT = 4096;
 export interface TranslationSource {
   serverInstanceId: string;
   chatId: string;

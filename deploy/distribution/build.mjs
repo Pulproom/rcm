@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { pluginBanner, PRODUCT_VERSION, PLUGIN_VERSION } from '../../packages/plugin/build-banner.mjs';
+import { pluginBanner, pluginNotesDefine, PRODUCT_VERSION, PLUGIN_VERSION } from '../../packages/plugin/build-banner.mjs';
 import { assertHtmlScriptSafe, makeHtmlScriptSafe } from '../../packages/plugin/html-script-safe.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url)), root = resolve(here, '../..');
@@ -38,7 +38,7 @@ const server = await build({absWorkingDir:root,entryPoints:['packages/server/src
   alias:{"@rcm/shared":join(root,"packages/shared/src/index.ts")},define:definitions,external:['better-sqlite3','sqlite-vec'],banner:{js:"import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);"},
   plugins:[{name:'omit-diagnostics',setup(b){ b.onResolve({filter:/^\.\/retrieval-trace\.js$/},()=>({path:join(here,'stubs/retrieval-trace.ts')})); }}]});
 const banner = pluginBanner({ distribution:true, updateUrl:pluginUpdateUrl });
-const plugin = await build({absWorkingDir:root,entryPoints:['packages/plugin/src/index.ts'],outfile:join(out,'risu-cognitive-memory.js'),bundle:true,format:'iife',target:'es2022',minify:true,sourcemap:false,metafile:true,alias:{"@rcm/shared":join(root,"packages/shared/src/index.ts")},define:definitions,banner:{js:banner}});
+const plugin = await build({absWorkingDir:root,entryPoints:['packages/plugin/src/index.ts'],outfile:join(out,'risu-cognitive-memory.js'),bundle:true,format:'iife',target:'es2022',minify:true,sourcemap:false,metafile:true,alias:{"@rcm/shared":join(root,"packages/shared/src/index.ts")},define:{...definitions,...pluginNotesDefine},banner:{js:banner}});
 { const pluginFile=join(out,'risu-cognitive-memory.js'); const safe=makeHtmlScriptSafe(readFileSync(pluginFile,'utf8')); assertHtmlScriptSafe(safe,pluginFile); writeFileSync(pluginFile,safe); }
 if (repository) {
   const serverBytes=readFileSync(join(out,'server.mjs'));

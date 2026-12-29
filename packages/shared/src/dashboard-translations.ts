@@ -1,3 +1,4 @@
+import { memoryStoryTime } from "./story-time.js";
 import type { DashboardModel as DashboardData } from './dashboard-model.js';
 import type { TranslationRecord, TranslationSource } from './translation-cache.js';
 import { TRANSLATION_CONTEXT_LIMITS } from './reference-translation.js';
@@ -269,7 +270,7 @@ export function calendarSceneTitleRecords(data: Pick<DashboardData, "memories">,
     const title = String(memory.title ?? "").trim();
     if (!title)
       continue;
-    const iso = storyTimeToIsoDate(memory.story_time_normalized ?? memory.storyTime ?? memory.story_time);
+    const iso = storyTimeToIsoDate(memoryStoryTime(memory));
     if (!iso || !iso.startsWith(monthPrefix))
       continue;
     const record: StructuredTranslationRecord = { kind: "memory-title", itemId: `${memory.id}:title`, text: title };

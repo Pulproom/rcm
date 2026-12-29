@@ -30,7 +30,7 @@ const cutoffEntries = Object.entries(cutoffControls) as Array<[MemoryCompression
 const units = { scene: "장면", week: "주", month: "달" } as const;
 
 const reasonLabels: Record<MemoryCompressionVividReason, string> = {
-  pinned: "검색 우선", always_inject: "항상 전달", bookmarked: "북마크", landmark: "전환점", open_promise: "약속",
+  pinned: "검색 우선", always_inject: "항상 전달", bookmarked: "북마크", landmark: "주요 사건", open_promise: "약속",
   relationship_event: "관계 변화", intimacy_milestone: "스킨십", high_salience: "고중요도", high_recall: "자주 회상", user_keep: "직접 뺌",
 };
 

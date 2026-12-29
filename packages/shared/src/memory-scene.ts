@@ -2,7 +2,7 @@ import { escapeMemoryText as escape, escapeMemoryAttribute } from "./memory-esca
 import type { MemoryContextItem } from "./index.js";
 import { memoryEvidenceLabel, sameMemoryLabels } from "./memory-presentation.js";
 import { formatTagNames, headerScopeText, includesPerson, isException, lineScopeTag, viewpointUnknownTag, scopeOf, scopeRelation, secretTargets, type KnowledgeScope } from "./knowledge-scope.js";
-import { coarseStoryTime, storedStoryTimeEnd } from "./story-time.js";
+import { coarseStoryTime, expandCompactStoryTime, storedStoryTimeEnd } from "./story-time.js";
 
 /** A stored record, not a claim that all siblings describe one occurrence.
  * Access must already be resolved. Keep identity, provenance and qualifiers
@@ -89,7 +89,7 @@ export function renderMemoryScene(scene: MemoryScene, options: CardRenderOptions
   // the chat, so they get no relative label. Older ones read as people recall.
   const ago = days === undefined || days < 7 ? undefined : days < 14 ? "about a week ago" : days < 30 ? "a few weeks ago"
     : days < 60 ? "about a month ago" : days < 365 ? "a few months ago" : days < 730 ? "about a year ago" : "years ago";
-  const shownTime = scene.storyTime && ago ? coarseStoryTime(scene.storyTime) : scene.storyTime;
+  const shownTime = scene.storyTime && (ago ? coarseStoryTime(scene.storyTime) : expandCompactStoryTime(scene.storyTime));
   const when = shownTime ? ` when="${escapeMemoryAttribute(shownTime)}"` : "";
   const beforeLatest = ago ? ` (${ago})` : "";
   const place = headerLocations.length ? ` place="${escapeMemoryAttribute(headerLocations.sort().join("; "))}"` : "";

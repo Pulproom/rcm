@@ -309,7 +309,6 @@ export interface RuntimeState {
   writingLetter?: boolean;
   runningRisuRecall?: boolean;
   activeModelRequest?: {
-    embeddedGuidance?: boolean;
     chatId: string; characterId?: string; requestId?: string; turnKey?: string; referenceTurnKey?: string;
     latestMessageId?: string; promptSourceMessageIds?: string[]; mcpRequestTimeoutMs?: number;
     startedAt?: number; packet?: string; plannedTools?: string[];
@@ -330,6 +329,7 @@ export interface RuntimeState {
   pendingOutputSyncChatId?: string;
   pendingOutputSyncRequestId?: string;
   serverHeartbeatTimer?: number;
+  requestWorkerHeartbeat?: () => void;
   leaseHeartbeatTimer?: ReturnType<typeof setInterval>;
   statusWidgetTimer?: number;
   setupAttention?: Record<string, { completedTurns: number; lastRequestId?: string; counting?: Promise<void> }>;
@@ -464,6 +464,7 @@ export interface ActivityProgress {
 }
 
 export interface InitialCalibrationActivity {
+  job?: { id: string; phase: "waiting" | "running" | "retrying" };
   status: "unseeded" | "awaiting_setup" | "queued" | "awaiting_confirmation" | "ready" | "failed" | "inherited" | "skipped";
   origin?: "new_root" | "cold_start" | "inherited";
   confirmationRequired: boolean;

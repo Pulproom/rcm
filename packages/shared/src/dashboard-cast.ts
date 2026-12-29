@@ -1,4 +1,4 @@
-import { compareParsedStoryTimes, parseStoryTime } from "./story-time.js";
+import { compareParsedStoryTimes, memoryStoryTime, parseStoryTime } from "./story-time.js";
 import type { DashboardModel as DashboardData } from "./dashboard-model.js";
 import { buildPairs, entityForName, entityProminence, normalizeName } from "./dashboard-pairs.js";
 
@@ -29,11 +29,6 @@ const storyTime = (memory: any): string | null => firstTime(
   memory?.storyTime,
   memory?.story_time_normalized,
 );
-const comparisonTime = (memory: any): string | null => firstTime(
-  memory?.story_time_normalized,
-  memory?.storyTime,
-  memory?.story_time,
-);
 const ordinal = (memory: any): number | null => {
   const value = memory?.sourceOrdinal ?? memory?.source_ordinal;
   return value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value)) ? Number(value) : null;
@@ -41,7 +36,7 @@ const ordinal = (memory: any): number | null => {
 
 const isLater = (memory: any, index: number, current: SceneStats): boolean => {
   if (current.lastIndex < 0) return true;
-  const candidateTime = comparisonTime(memory);
+  const candidateTime = memoryStoryTime(memory);
   if (candidateTime && current.lastComparisonTime) {
     const compared = compareParsedStoryTimes(parseStoryTime(current.lastComparisonTime), parseStoryTime(candidateTime));
     if (compared !== null && compared !== 0) return compared < 0;
@@ -63,7 +58,7 @@ const statsFor = (data: DashboardData, name: string): SceneStats => {
     stats.scenes += 1;
     if (isLater(memory, index, stats)) {
       stats.lastScene = storyTime(memory);
-      stats.lastComparisonTime = comparisonTime(memory);
+      stats.lastComparisonTime = memoryStoryTime(memory);
       stats.lastOrdinal = ordinal(memory);
       stats.lastIndex = index;
     }

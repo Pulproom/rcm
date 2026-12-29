@@ -6,7 +6,7 @@ import { repairSourceCoverage } from './source-coverage.js';
 import { repairAbbreviationEvidence } from './abbreviation-evidence-repair.js';
 import { backfillLegacyParticipantAccess } from "./access-migration.js";
 import { lineageRevisionFloor, lineageRevisionKey, repairInheritedRevisions } from './lineage-revisions.js';
-import { sanitizeSetupRows } from "./setup-storage.js";
+import { reconcileSetupQueue, sanitizeSetupRows } from "./setup-storage.js";
 import { refreshAlbumSummaries } from "./album-summary.js";
 import { markSourcesRestored } from "./albums.js";
 import { syncManualCognition } from "./social-knowledge.js";
@@ -521,6 +521,7 @@ export function restoreCompleteArchive(db: RcmDatabase, archive: Uint8Array, pho
       markSourcesRestored(db);
       if (parsed.manifest.schemaVersion<59) migrateMemoryGaps(db);
       repairSourceCoverage(db);
+      reconcileSetupQueue(db);
       repairAbbreviationEvidence(db);
       db.prepare("UPDATE chats SET engaged_at=COALESCE(engaged_at,?),last_seen_at=?").run(Date.now(), Date.now());
       preserveReferenceHighWater(db, refHighWater);
@@ -617,6 +618,7 @@ export function restoreChatArchive(db: RcmDatabase, archive: Uint8Array, photoSt
       markSourcesRestored(db);
       if (parsed.manifest.schemaVersion<59) migrateMemoryGaps(db,[chatId]);
       repairSourceCoverage(db,chatId);
+      reconcileSetupQueue(db,chatId);
       repairAbbreviationEvidence(db,chatId);
       db.prepare("UPDATE chats SET engaged_at=COALESCE(engaged_at,?),last_seen_at=? WHERE id=?").run(Date.now(), Date.now(), chatId);
       preserveReferenceHighWater(db, refHighWater);

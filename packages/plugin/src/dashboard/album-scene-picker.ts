@@ -1,6 +1,6 @@
 import { albumDateFormat, albumDateOnly, recommendedAlbumQuotes, recommendedAlbumScenes, sortAlbumItemsByDate, type AlbumDraftChoices, type AlbumMaterialItem } from "@rcm/shared";
 import { chapterTitle } from "../album/render.js";
-import { escapeHtml as esc, icon } from "./film/ui.js";
+import { escapeHtml as esc, icon, inlineQuote } from "./film/ui.js";
 
 /** Shared chapter/day layout for creation and source updates. Actions remain owned by the caller. */
 export interface AlbumScenePickerMode {
@@ -21,7 +21,7 @@ export function renderAlbumScenePicker(chapters: AlbumMaterialItem[], choices: A
     return `<details class="asp-chapter" data-wiz-fold="${esc(chapter.id)}"${ci === 0 ? " open" : ""}><summary><span class="asp-number">${String(ci + 1).padStart(2, "0")}</span><b>${esc(chapterTitle(chapter))}${mode?.chapterTag?.(chapter) ?? ""}</b><span class="asp-count"><strong>${children.filter(c => picked(c.id)).length}</strong>개 담음 · ${children.length}개 중${span ? ` · ${esc(span)}` : ""}</span>${icon("chevron")}</summary><div class="asp-days">${[...days].map(([day, scenes]) => `<div class="asp-day"><span class="asp-date">${esc(dates.date(day))}</span><div>${scenes.map(scene => {
       const state = states?.get(scene.id), on = picked(scene.id), quotes = recommendedAlbumQuotes(scene.children ?? []);
       const qp = choices.quotePicks?.[scene.id] ?? quotes.slice(0, 1).map(q => q.id);
-      const line = (q: AlbumMaterialItem) => `<label class="asp-line${qp.includes(q.id) ? " on" : ""}"><input type="checkbox" ${mode ? `data-update-quote="${esc(q.id)}"` : action("quote", q.id)} data-scene="${esc(scene.id)}"${qp.includes(q.id) ? " checked" : ""}><span><q>${esc(q.fields.text ?? q.fields.body ?? "")}</q><small>${esc(q.fields.speaker ?? "")}</small></span></label>`;
+      const line = (q: AlbumMaterialItem) => `<label class="asp-line${qp.includes(q.id) ? " on" : ""}"><input type="checkbox" ${mode ? `data-update-quote="${esc(q.id)}"` : action("quote", q.id)} data-scene="${esc(scene.id)}"${qp.includes(q.id) ? " checked" : ""}><span>${inlineQuote(q.fields.text ?? q.fields.body ?? "")}<small>${esc(q.fields.speaker ?? "")}</small></span></label>`;
       const signals = [[scene.signals?.anniversary, "기념일"], [scene.signals?.bookmark, "즐겨찾기"], [scene.signals?.illustration ?? Boolean(scene.inlayIds?.length || scene.photos.length), "삽화"]].filter(([yes]) => yes);
       return `<div class="asp-scene${on ? " on" : ""}"><label class="asp-title"><input class="asp-check" type="checkbox" ${mode ? `${state?.existingId ? `data-update-existing="${esc(state.existingId)}"` : `data-update-add="${esc(scene.id)}"`}${state?.locked ? " disabled" : ""}` : action("scene", scene.id)}${on ? " checked" : ""}><span>${esc(scene.fields.title ?? "")}${state?.tag ?? ""}${signals.map(([, text]) => `<small class="asp-signal">${text}</small>`).join("")}</span></label>${state?.after ?? ""}${(!mode || state?.lines) && on && quotes.length ? `<div class="asp-lines">${quotes.slice(0, 2).map(line).join("")}${quotes.length > 2 ? `<details data-wiz-fold="quotes-${esc(scene.id)}"><summary class="asp-more">대사 ${quotes.length - 2}줄 더</summary>${quotes.slice(2).map(line).join("")}</details>` : ""}</div>` : ""}</div>`;
     }).join("")}</div></div>`).join("")}</div></details>`;

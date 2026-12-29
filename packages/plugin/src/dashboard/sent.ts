@@ -2,7 +2,7 @@
 // never the atoms inside a scene, so 24 scenes with 61 details reads as 24, not 85.
 import type { TurnSearch } from "../turn-delivery.js";
 import { occasionOffsetLabel, parseStoryTime } from "@rcm/shared";
-import { escapeHtml, icon, btn } from "./film/ui.js";
+import { escapeHtml, icon, btn, inlineQuote } from "./film/ui.js";
 
 /** Parse only the product-owned block from the actual injected packet, never current records. */
 export function sentOccasions(packet: string): { asOf: string; items: Array<{ date: string; label: string; offset: number }> } | null {
@@ -143,8 +143,8 @@ const CALL_REASONS: Record<string, string> = {
 
 function callRow(call: SentSearch, index: number): string {
   const expanded = call.expandedMemory;
-  const question = call.kind === "recall" ? `<q>${escapeHtml(call.query)}</q>`
-    : `${expanded ? `<button type="button" class="sent-call__memory" data-action="open-timeline-memory" data-memory-id="${escapeHtml(expanded.memoryId)}">${sceneNo(expanded)} ${expanded.titleHtml}</button>` : `<span>${escapeHtml(call.ref ?? "")} · 기억을 확인할 수 없어요</span>`}${call.query ? `<q>${escapeHtml(call.query)}</q>` : ""}`;
+  const question = call.kind === "recall" ? inlineQuote(call.query)
+    : `${expanded ? `<button type="button" class="sent-call__memory" data-action="open-timeline-memory" data-memory-id="${escapeHtml(expanded.memoryId)}">${sceneNo(expanded)} ${expanded.titleHtml}</button>` : `<span>${escapeHtml(call.ref ?? "")} · 기억을 확인할 수 없어요</span>`}${call.query ? inlineQuote(call.query) : ""}`;
   const status = call.reason ? `가져오지 못함 · ${CALL_REASONS[call.reason] ?? "호출을 마치지 못했어요"}`
     : !call.response ? "가져오는 중" : call.scenes.length ? `장면 ${call.scenes.length}개` : "가져온 장면 없음";
   const raw = call.response ? `<details class="sent-call__raw" data-preserve-open="sent-call-${index}"><summary>응답 원문<small>약 ${call.responseTokens.toLocaleString()} 토큰${call.responseTruncated ? " · 잘림 (64 KB까지 표시)" : ""}</small></summary><pre class="packet">${escapeHtml(call.response)}</pre></details>` : "";

@@ -926,11 +926,31 @@ export function scheduleWorker(state: RuntimeState, client: ServerClient): void 
   if (state.idleTimer) clearTimeout(state.idleTimer);
   if (state.unloaded || state.settings.workerPaused || !isServerConfigured(state.settings)) return;
   if (state.settings.extractionEngine === "server") {
-    state.idleTimer = window.setTimeout(() => void heartbeatServerWorker(state, client), 500);
+    state.idleTimer = window.setTimeout(() => {
+      if (state.requestWorkerHeartbeat) state.requestWorkerHeartbeat();
+      else void heartbeatServerWorker(state, client);
+    }, 500);
     return;
   }
   if (mainGenerationOpen(state)) return;
   state.idleTimer = window.setTimeout(() => void drainWorker(state, client), 15_000);
+}
+
+export async function observeWorker(state: RuntimeState, client: ServerClient, result: HeartbeatObservation): Promise<void> {
+  const { chatStatus, idleWatch, ...worker } = result;
+  state.serverWorker = worker;
+  noteHeartbeatResult(state, false);
+  if (!isServerApiIncompatible(state)) {
+    state.serverConnectionIssue = undefined;
+    state.activityStatusError = undefined;
+  }
+  state.publishActivity?.();
+  if (state.settings.workerPaused) return;
+  if (state.settings.extractionEngine === "risu") {
+    if ((worker.globalQueuedJobs ?? worker.queuedJobs) && !state.workerBusy && !mainGenerationOpen(state)) void drainWorker(state, client);
+  } else if (worker.state === "faulted") {
+    await pauseWithAttention(state, worker.lastError ?? "Server extraction worker faulted");
+  }
 }
 
 export async function heartbeatServerWorker(state: RuntimeState, client: ServerClient, wait?: HeartbeatWait): Promise<HeartbeatObservation | undefined> {
@@ -948,21 +968,7 @@ export async function heartbeatServerWorker(state: RuntimeState, client: ServerC
     const chatId = state.current?.chatId, token = state.settings.serverToken;
     const result=await (wait ? client.heartbeat(state.workerId, chatId, wait) : client.heartbeat(state.workerId, chatId));
     if (state.unloaded || state.settings.serverUrl!==serverUrl || state.settings.serverToken!==token || state.current?.chatId!==chatId || wait?.signal.aborted) return;
-    const { chatStatus, idleWatch, ...worker } = result;
-    state.serverWorker=worker;
-    noteHeartbeatResult(state,false);
-    if (!isServerApiIncompatible(state)) {
-      state.serverConnectionIssue = undefined;
-      state.activityStatusError = undefined;
-    }
-    state.publishActivity?.();
-    if (state.settings.extractionEngine === 'risu') {
-      if ((worker.globalQueuedJobs ?? worker.queuedJobs) && !state.workerBusy && !mainGenerationOpen(state)) void drainWorker(state, client);
-      return result;
-    }
-    if (state.serverWorker.state === "faulted") {
-      await pauseWithAttention(state, state.serverWorker.lastError ?? "Server extraction worker faulted");
-    }
+    await observeWorker(state, client, result);
     return result;
   } catch (error) {
     if (wait?.signal.aborted) return;
@@ -976,7 +982,8 @@ export async function heartbeatServerWorker(state: RuntimeState, client: ServerC
 export async function drainWorker(state: RuntimeState, client: ServerClient): Promise<void> {
   if (state.unloaded || isServerApiIncompatible(state) || !isServerConfigured(state.settings)) return;
   if (state.settings.extractionEngine === "server") {
-    await heartbeatServerWorker(state, client);
+    if (state.requestWorkerHeartbeat) state.requestWorkerHeartbeat();
+    else await heartbeatServerWorker(state, client);
     return;
   }
   if (state.settings.workerPaused || state.workerBusy || state.risuConnectionTestRunning || mainGenerationOpen(state)) return;

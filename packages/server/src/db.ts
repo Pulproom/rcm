@@ -1,7 +1,7 @@
 import { repairSourceCoverage } from './source-coverage.js';
 import { repairAbbreviationEvidence } from './abbreviation-evidence-repair.js';
 import { backfillLegacyParticipantAccess } from "./access-migration.js";
-import { installSetupStorageGuards, migrateSetupStorage } from "./setup-storage.js";
+import { installSetupStorageGuards, migrateSetupStorage, reconcileSetupQueue } from "./setup-storage.js";
 import { installStateCorpusTracking, removePersistentStateCorpusTracking } from "./state-corpus-revision.js";
 import { migrateTranslationKeys } from "./translation-cache.js";
 import Database from "better-sqlite3";
@@ -1304,6 +1304,7 @@ export function openDatabase(path: string): DatabaseHandle {
     if(hasSchemaLedger && version<68)migrateLegacyProcessingRecords(db);
     if(hasSchemaLedger && version<69)repairProcessingOwnership(db);
     retireCanonicalTranslationJobs(db);
+    reconcileSetupQueue(db);
     db.prepare("INSERT OR IGNORE INTO schema_migrations(version,applied_at) VALUES(?,?)").run(DATABASE_SCHEMA_VERSION, Date.now());
   })();
   if (!hasSchemaLedger) {

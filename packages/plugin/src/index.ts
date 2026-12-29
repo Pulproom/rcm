@@ -46,6 +46,6 @@ void (async () => {
   addLog(state.logs, "info", "Risu Cognitive Memory initialized", "PLUGIN_INITIALIZED");
   if (isServerConfigured(state.settings)) {
     if (state.settings.extractionEngine === "server" && state.settings.workerPaused && !state.settings.workerAttention) void client.pauseServerWorker();
-    else void drainWorker(state, client);
+    else if (state.settings.extractionEngine === "risu") void drainWorker(state, client);
   }
 })().catch((error) => console.error("[Risu Cognitive Memory] initialization failed", error));

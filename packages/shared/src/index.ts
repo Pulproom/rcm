@@ -11,7 +11,6 @@ export * from "./album-draft.js";
 export * from "./album-update.js";
 export * from "./album-photo-fit.js";
 export * from "./album-pair.js";
-export { SHARED_PAST_GUIDANCE } from "./social-memory-guidance.js";
 export { withKoreanParticle } from "./korean-particle.js";
 export { EntityBirthdaySchema, birthdayMonthDays, type EntityBirthday } from "./birthday.js";
 export * from "./state-response-recovery.js";
@@ -42,7 +41,7 @@ export { ChatBackupSettingsSchema, StatusClockSettingSchema, normalizeStatusCloc
 export { ATOM_RELATION_GUIDANCE } from "./atom-relation-guidance.js";
 export { DIALOGUE_SOURCE_FORM_GUIDANCE, KEY_DIALOGUE_SELECTION_GUIDANCE } from "./dialogue-source-guidance.js";
 export { ACCESS_BASIS_GUIDANCE, STATE_CLASSIFICATION_GUIDANCE, FIRST_MEETING_GUIDANCE, WHOLE_ATOM_ACCESS_GUIDANCE } from "./state-classification.js";
-export { INVALID_MEMORY_REF_MESSAGE, MEMORY_GUIDANCE, memoryGuidanceBlock, initialMemoryGuidanceBlock, sharedPastPacket, withMemoryGuidance, memoryEvidenceKind, sameMemoryLabels } from "./memory-presentation.js";
+export { INVALID_MEMORY_REF_MESSAGE, MEMORY_GUIDANCE, memoryGuidanceBlock, initialMemoryGuidanceBlock, withMemoryGuidance, memoryEvidenceKind, sameMemoryLabels } from "./memory-presentation.js";
 export { INITIAL_CALIBRATION_MEMORY_KEY_PREFIX, isInitialCalibrationMemory, isRecognitionMemory } from "./memory-origin.js";
 export { MemoryGroupingResultSchema, MEMORY_GROUP_INPUT_TOKENS, groupingSystemPrompt, planGroupingInputs, validateGroupingResult, type MemoryGroupingResult, type GroupInputUnit, type GroupInputStage } from "./memory-grouping.js";
 export { auxiliaryInputBudgetMessage, auxiliaryRepairTooLargeError, AUXILIARY_REPAIR_TOO_LARGE_MESSAGE, consumeAuxiliaryRepair, measureAuxiliaryPrompt, splitAuxiliarySource, type AuxiliaryPromptBudget, type AuxiliaryPromptMeasurement } from "./auxiliary-budget.js";
@@ -70,7 +69,7 @@ export {
 } from "./structured-contract-values.js";
 export { buildAuxiliaryRepairMessages, structuredJsonShapeDiagnostic, structuredValidationDiagnostic, isUnchangedStructuredRepair, validateStructuredRepairOrRegenerate, structuredJsonErrorWindow, type AuxiliaryRepairMessage, type AuxiliaryRepairRequest } from "./structured-repair.js";
 export { canonicalizeSourceText, defaultCanonicalizationPolicy, imageComparisonText, isImageOnlySourceChange, sourceComparisonText, selectGigaTransTranslation, stripYumiTransportComments, validateCanonicalRemovalRule, type CanonicalizationPolicy, type CanonicalRemovalRule } from "./normalization.js";
-export { STORY_TIME_GUIDANCE, formatStoryTime, compareParsedStoryTimes, compareStoryTimes, normalizeStoryTime, parseStoryTime, structuredStoryTimeEnd, storedStoryTimeEnd, storedStoryTimeHasClock, type ParsedStoryTime } from "./story-time.js";
+export { STORY_TIME_GUIDANCE, STORY_DAYPART_GUIDANCE, WORLD_DATE_GUIDANCE, storyDayKey, parseStatusDaypart, formatStoryTime, compareParsedStoryTimes, compareStoryTimes, normalizeStoryTime, parseStoryTime, structuredStoryTimeEnd, storedStoryTimeEnd, storedStoryTimeHasClock, type ParsedStoryTime } from "./story-time.js";
 export * from "./scene-order.js";
 export * from "./quiz.js";
 

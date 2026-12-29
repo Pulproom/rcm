@@ -130,6 +130,21 @@ function requestContext(settings: PluginSettings, path: string, init: RequestIni
 
 type SourceReceipt = { memoryClock?: string | null; sourceRevision: number; sourceInventory?: string; sourceChangeHeld?: string; sourceNotice?: string; serverInstanceId?: string };
 const sourceReceipts = new WeakMap<PluginSettings, Map<string, SourceReceipt>>();
+function rememberSource(settings: PluginSettings, serverUrl: string, chatId: string, source: SourceReceipt, keepPending: boolean) {
+  if (!Number.isSafeInteger(source.sourceRevision)) return;
+  let receipts = sourceReceipts.get(settings);
+  if (!receipts) sourceReceipts.set(settings, receipts = new Map());
+  const key = `${serverUrl}\0${chatId}`, previous = receipts.get(key);
+  const replaced = source.serverInstanceId && source.serverInstanceId !== previous?.serverInstanceId;
+  if (previous && source.sourceRevision < previous.sourceRevision && !replaced) return;
+  receipts.set(key, {
+    memoryClock: Object.hasOwn(source, "memoryClock") ? source.memoryClock : replaced ? undefined : previous?.memoryClock,
+    sourceRevision: source.sourceRevision, sourceInventory: source.sourceInventory,
+    sourceChangeHeld: source.sourceChangeHeld ?? (keepPending ? previous?.sourceChangeHeld : undefined),
+    sourceNotice: source.sourceNotice ?? (keepPending ? previous?.sourceNotice : undefined),
+    serverInstanceId: source.serverInstanceId ?? previous?.serverInstanceId,
+  });
+}
 export function cachedSourceReceipt(settings: PluginSettings, chatId: string): SourceReceipt | undefined {
   return sourceReceipts.get(settings)?.get(`${settings.serverUrl.replace(/\/$/, '')}\0${chatId}`);
 }
@@ -242,16 +257,8 @@ export class ServerClient {
         const source = heartbeatChatId ? parsed.chatStatus : parsed;
         const sourceChatId = heartbeatChatId ?? (sourcePath ? decodeURIComponent(sourcePath[1]!)
           : path === '/v1/turn/prepare' && typeof init.body === 'string' ? JSON.parse(init.body).chatId : undefined);
-        if (sourceChatId && Number.isSafeInteger(source.sourceRevision)) {
-          let receipts = sourceReceipts.get(requestSettings);
-          if (!receipts) sourceReceipts.set(requestSettings, receipts = new Map());
-          const key = `${serverUrl}\0${sourceChatId}`, previous = receipts.get(key);
-          if (!previous || source.sourceRevision >= previous.sourceRevision || source.serverInstanceId && source.serverInstanceId !== previous.serverInstanceId) {
-            const keepPending = !!heartbeatChatId || path.endsWith('/status') || path.endsWith('/open') && source.lineage?.status === 'none';
-            receipts.set(key, { memoryClock: Object.hasOwn(source, "memoryClock") ? source.memoryClock : source.serverInstanceId && source.serverInstanceId !== previous?.serverInstanceId ? undefined : previous?.memoryClock, sourceRevision: source.sourceRevision, sourceInventory: source.sourceInventory,
-              sourceChangeHeld: source.sourceChangeHeld ?? (keepPending ? previous?.sourceChangeHeld : undefined), sourceNotice: source.sourceNotice ?? (keepPending ? previous?.sourceNotice : undefined), serverInstanceId: source.serverInstanceId ?? previous?.serverInstanceId });
-          }
-        }
+        if (sourceChatId) rememberSource(requestSettings, serverUrl, sourceChatId, source,
+          !!heartbeatChatId || path.endsWith('/status') || path.endsWith('/open') && source.lineage?.status === 'none');
         if (timings) timings.jsonStage = "parsed";
         return parsed as T;
       }
@@ -508,6 +515,56 @@ export class ServerClient {
     return this.request(`/v1/jobs/${encodeURIComponent(jobId)}/fail`, {
       method: "POST", body: JSON.stringify({ workerId, error, providerFailure, modelContentRejected }),
     });
+  }
+
+  async watchWorker(workerId: string, chatId: string | undefined, signal: AbortSignal,
+    receive: (result: HeartbeatObservation) => Promise<void>): Promise<void> {
+    const settings = this.settings();
+    const { serverUrl, serverToken, workerPaused, chatEnabled, characterEnabled, defaultChatEnabled } = settings;
+    let cursor = settings.incidentServerUrl === serverUrl ? settings.incidentCursor : undefined;
+    const response = await this.raw("/v1/worker/watch", { method: "POST", signal, body: JSON.stringify({
+      workerId, chatId, paused: workerPaused, chatEnabled, characterEnabled, defaultChatEnabled, incidentCursor: cursor,
+    }) }, 5_000);
+    if (!response.body || !response.headers.get("content-type")?.includes("application/x-ndjson")) {
+      void response.body?.cancel().catch(() => {});
+      throw new Error("Worker stream unavailable");
+    }
+    const reader = response.body.getReader();
+    const cancel = () => { void reader.cancel().catch(() => {}); };
+    signal.addEventListener("abort", cancel, { once: true });
+    const decoder = new TextDecoder();
+    let pending = "", started = false;
+    // Some hosts buffer a streaming response. Bound both the first frame and
+    // the silence between 15s keepalives, including after headers arrived.
+    let deadline = setTimeout(cancel, 5_000);
+    try {
+      while (!signal.aborted) {
+        const { done, value } = await reader.read();
+        if (done || signal.aborted) break;
+        pending += decoder.decode(value, { stream: true });
+        const lines = pending.split("\n");
+        pending = lines.pop()!;
+        for (const line of lines) {
+          if (signal.aborted || this.settings().serverUrl !== serverUrl || this.settings().serverToken !== serverToken) return;
+          if (!line && !started) continue;
+          clearTimeout(deadline);
+          deadline = setTimeout(cancel, 35_000);
+          if (!line) continue;
+          const frame = JSON.parse(line) as IncidentFeed & { worker: ServerWorkerStatus; chatStatus?: HeartbeatObservation["chatStatus"] & SourceReceipt; idleWatch: HeartbeatObservation["idleWatch"] };
+          if (!frame.worker || !frame.idleWatch?.version || (chatId && !frame.chatStatus)) throw new Error("Invalid worker frame");
+          started = true;
+          if (chatId && frame.chatStatus) rememberSource(settings, serverUrl.replace(/\/$/, ""), chatId, frame.chatStatus, true);
+          await this.onIncidentFeed?.(frame, serverUrl, cursor);
+          cursor = frame.incidentCursor;
+          if (!signal.aborted) await receive({ ...frame.worker, chatStatus: frame.chatStatus, idleWatch: frame.idleWatch });
+        }
+      }
+    } finally {
+      clearTimeout(deadline);
+      signal.removeEventListener("abort", cancel);
+      cancel();
+      reader.releaseLock();
+    }
   }
 
   async heartbeat(workerId: string, chatId?: string, wait?: HeartbeatWait): Promise<HeartbeatObservation> {
