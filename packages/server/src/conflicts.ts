@@ -10,7 +10,9 @@ import { preserveLinkedAssertionAccess } from "./ingest.js";
 import { listRecordedSocialKnowledge, protectedRecognitionChanges, setManualSocialKnowledge } from "./social-knowledge.js";
 import { fingerprintMatches, isSourceFingerprint } from "./source-fingerprint.js";
 
-export type ConflictResolution = "accept_incoming" | "keep_existing" | "acknowledged";
+export const conflictResolutions = ["accept_incoming", "keep_existing", "keep_both", "acknowledged"] as const;
+export type ConflictResolution = typeof conflictResolutions[number];
+const isFactConflict = (kind: string) => kind === "assertion" || kind === "unattributed_claim";
 
 type ConflictRow = {
   id: string;
@@ -36,6 +38,7 @@ export function listDashboardConflicts(db: RcmDatabase, chatId: string, pendingO
     .all(chatId) as ConflictRow[];
   let ledger: ReturnType<typeof listRecordedSocialKnowledge> | undefined;
   return rows.flatMap(row => {
+    if (row.status === "pending" && isFactConflict(row.kind)) return [{ ...row, canKeepBoth: true }];
     if (row.kind !== "recognition_auto_protected" || row.status !== "pending") return [row];
     const incoming = recognitionCandidate(row.incoming_json);
     if (!incoming) return [row];
@@ -98,11 +101,12 @@ export function resolveConflict(
     `).get(conflictId, chatId) as ConflictRow | undefined;
     if (!conflict) throw conflictError("Conflict not found", "CONFLICT_NOT_FOUND");
 
-    const assertionConflict = conflict.kind === "assertion" || conflict.kind === "unattributed_claim";
+    const assertionConflict = isFactConflict(conflict.kind);
+    const keepBoth = requestedResolution === "keep_both";
     const resolution = assertionConflict && requestedResolution === "acknowledged"
       ? "accept_incoming"
       : requestedResolution;
-    if (resolution === "accept_incoming" && !assertionConflict && conflict.kind !== "recognition_auto_protected") {
+    if (!assertionConflict && (keepBoth || resolution === "accept_incoming" && conflict.kind !== "recognition_auto_protected")) {
       throw conflictError("This conflict cannot be applied as a world fact", "CONFLICT_NOT_APPLICABLE");
     }
     const recoverableAcknowledgement = conflict.status === "resolved"
@@ -112,7 +116,7 @@ export function resolveConflict(
       throw conflictError("Conflict has already been resolved", "CONFLICT_ALREADY_RESOLVED");
     }
 
-    if (resolution !== "accept_incoming") {
+    if (resolution !== "accept_incoming" && !keepBoth) {
       db.prepare("UPDATE conflicts SET status='resolved',resolution=?,resolved_at=? WHERE id=? AND chat_id=?")
         .run(resolution, Date.now(), conflictId, chatId);
       return { resolution, applied: false };
@@ -160,7 +164,9 @@ export function resolveConflict(
       catch { throw conflictError("Candidate relation support is no longer active", "CONFLICT_SOURCE_STALE"); }
     }
     const revision = chat.revision + 1;
-    const currentRows = (db.prepare(`
+    // Like a distinct review, keep both has no replacement or reinforcement targets.
+    // Only the new fact's own evidence and access links belong on its row.
+    const currentRows = keepBoth ? [] : (db.prepare(`
       SELECT id,predicate,value,state_kind,evidence_json,social_relation_json,always_inject,linked_detail_ids_json,user_edit_ordinal FROM assertions
       WHERE chat_id=? AND subject=? AND valid_to_revision IS NULL ORDER BY created_at DESC
     `).all(chatId, incoming.subject) as Array<{ id: string; predicate: string; value: string; state_kind: string; evidence_json: string; social_relation_json: string | null; always_inject: number; linked_detail_ids_json: string | null; user_edit_ordinal: number | null }>)
@@ -175,7 +181,7 @@ export function resolveConflict(
       : undefined;
     let replacementTarget: typeof currentRows[number] | undefined;
     let current = currentRows[0];
-    if (concurrentState) {
+    if (concurrentState && !keepBoth) {
       if (explicitTargetId) {
         replacementTarget = currentRows.find((row) => row.id === explicitTargetId);
         if (!replacementTarget) {
@@ -216,8 +222,8 @@ export function resolveConflict(
     if (acceptedLinks) preserveLinkedAssertionAccess(db, chatId, assertionId, acceptedLinks, revision, timestamp);
     db.prepare("UPDATE assertions SET user_edit_ordinal=? WHERE id=? AND chat_id=?").run(committedEditOrdinal(db,chatId),assertionId,chatId);
     db.prepare("UPDATE chats SET revision=?,updated_at=? WHERE id=?").run(revision, timestamp, chatId);
-    db.prepare("UPDATE conflicts SET status='resolved',resolution='accept_incoming',resolved_at=? WHERE id=? AND chat_id=?")
-      .run(timestamp, conflictId, chatId);
-    return { resolution: "accept_incoming" as const, applied: true, assertionId };
+    db.prepare("UPDATE conflicts SET status='resolved',resolution=?,resolved_at=? WHERE id=? AND chat_id=?")
+      .run(resolution, timestamp, conflictId, chatId);
+    return { resolution, applied: true, assertionId };
   })();
 }

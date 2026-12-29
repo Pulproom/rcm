@@ -161,6 +161,7 @@ function conflictItem(item: any, view: AttentionViewState): AttentionItem {
       body: formCard(text.rows, { foot: text.foot }) + (choose ? choiceRows("답", [
         { value: "accept_incoming", label: "새 기록이 맞아요", hint: "새 기록으로 바꿔요." },
         { value: "keep_existing", label: "지금 기록이 맞아요", hint: "새 기록만 버려요." },
+        ...(item.canKeepBoth ? [{ value: "keep_both", label: "둘 다 맞아요", hint: "두 사실을 따로 남겨요." }] : []),
       ], picked) : ""),
       verbs: choose ? later + btn("저장", { kind: "primary", action: "resolve-conflict", disabled: !picked, data: { id, needsChoice: "true" } })
         : ["assertion", "unattributed_claim"].includes(item.kind) ? verb("빼기", "keep_existing", "danger") + verb("남기기", "accept_incoming", "primary")

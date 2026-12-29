@@ -1,24 +1,24 @@
 {
   "schemaVersion": 1,
   "channel": "stable",
-  "productVersion": "2.8.0",
-  "pluginVersion": "2.8.0",
-  "serverVersion": "2.8.0",
+  "productVersion": "2.8.1",
+  "pluginVersion": "2.8.1",
+  "serverVersion": "2.8.1",
   "apiRevision": 107,
   "minimumPluginVersion": "2.5.0",
   "minimumServerVersion": "2.5.0",
-  "publishedAt": "2026-12-29T09:49:55.583Z",
-  "notesUrl": "https://github.com/Pulproom/rcm/releases/tag/v2.8.0",
-  "sourceUrl": "https://github.com/Pulproom/rcm/tree/v2.8.0",
+  "publishedAt": "2026-12-29T10:26:51.324Z",
+  "notesUrl": "https://github.com/Pulproom/rcm/releases/tag/v2.8.1",
+  "sourceUrl": "https://github.com/Pulproom/rcm/tree/v2.8.1",
   "pluginUrl": "https://raw.githubusercontent.com/Pulproom/rcm/main/channels/stable/risu-cognitive-memory.js",
   "assets": [
     {
       "kind": "server-bundle",
       "platform": "any",
       "arch": "any",
-      "url": "https://github.com/Pulproom/rcm/releases/download/v2.8.0/server.mjs",
-      "sha256": "e73cfacf5fb4e9026f2b0cfa0ecc5daf57b325762ff38554815e88d408dd0cb6",
-      "size": 3199117
+      "url": "https://github.com/Pulproom/rcm/releases/download/v2.8.1/server.mjs",
+      "sha256": "8685c8fb6cfbff7415c6f26a91d803b64d4f99b1cc94cbdc10b6f66c0acadebf",
+      "size": 3199223
     }
   ]
 }

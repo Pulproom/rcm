@@ -152,7 +152,7 @@ import { completeSourceCoverage } from "./source-coverage.js";
 import { episodeOverview, episodeActivity, retryEpisode, releaseManualEpisode, syncEpisodeMembership } from "./episodes.js";
 import { resolveSceneCharacters, resolveNarrationViewpoint, narrationViewpointKey, storedNarrationViewpoint } from "./perspectives.js";
 import { hasBufferedSource, ingestionSummary, ingestionSourceCounts } from "./ingestion-state.js";
-import { listDashboardConflicts, resolveConflict, type ConflictResolution } from "./conflicts.js";
+import { conflictResolutions, listDashboardConflicts, resolveConflict, type ConflictResolution } from "./conflicts.js";
 import { readMemoryBookmarks, rememberMemoryPreferenceFields, setMemoryBookmark } from "./memory-bookmarks.js";
 import { InvalidViewPreferencesPatchError, readViewPreferences, ViewPreferencesStorageError, writePersonaHint, writeViewPreferences } from "./view-preferences.js";
 import { acknowledgeChatLineage, applyManualLineage, applyProbedLineage, chooseChatLineage, declineChatLineage, ensureChatLineage, hasPendingLineageDiscovery, getChatLineage, previewManualLineage, probeChatLineage, revertChatLineage } from "./lineage.js";
@@ -5583,7 +5583,7 @@ export function createApp(dependencies: Dependencies): Hono {
   app.patch("/v1/chats/:id/conflicts/:conflictId", async (context) => {
     const body = await context.req.json() as { resolution?: ConflictResolution; targetAssertionId?: unknown };
     return withChatWrite(db, context.req.param('id'), () => {
-      if (!body.resolution || !["accept_incoming", "keep_existing", "acknowledged"].includes(body.resolution)) {
+      if (!body.resolution || !conflictResolutions.includes(body.resolution)) {
         return context.json({ error: "unsupported conflict resolution" }, 400);
       }
       if (body.targetAssertionId !== undefined && (typeof body.targetAssertionId !== "string" || !body.targetAssertionId.trim())) {
