@@ -9,13 +9,22 @@ export const PROVIDER_CAPABILITIES: Record<ServerLlmProvider, ProviderCapability
   llm_gateway: { ...apiKey, serviceTier: true, temperature: true, thinking: true, defaultModel: SERVER_LLM_DEFAULT_MODELS.llm_gateway },
   openai_compatible: { ...apiKey, serviceTier: true, temperature: true, thinking: true, defaultModel: SERVER_LLM_DEFAULT_MODELS.openai_compatible },
   vertex: { credentialLabel: "서비스 계정 JSON", credentialPlaceholder: "서비스 계정 JSON", serviceTier: true, temperature: true, thinking: true, defaultModel: SERVER_LLM_DEFAULT_MODELS.vertex },
-  gemini_api: { ...apiKey, serviceTier: false, temperature: true, thinking: true, defaultModel: SERVER_LLM_DEFAULT_MODELS.gemini_api },
+  gemini_api: { ...apiKey, serviceTier: true, temperature: true, thinking: true, defaultModel: SERVER_LLM_DEFAULT_MODELS.gemini_api },
   vercel: { ...apiKey, serviceTier: false, temperature: true, thinking: true, defaultModel: SERVER_LLM_DEFAULT_MODELS.vercel },
   ollama_cloud: { ...apiKey, serviceTier: false, temperature: true, thinking: true, defaultModel: SERVER_LLM_DEFAULT_MODELS.ollama_cloud },
   copilot: { credentialLabel: "GitHub 토큰", credentialPlaceholder: "Copilot 권한이 있는 GitHub 토큰", serviceTier: false, temperature: true, thinking: true, defaultModel: SERVER_LLM_DEFAULT_MODELS.copilot },
 };
 export function providerCapability(provider: string): ProviderCapability {
   return PROVIDER_CAPABILITIES[provider as ServerLlmProvider] ?? PROVIDER_CAPABILITIES.llm_gateway;
+}
+export function serviceTierOptions(provider: string, current: string, detailed = false): string {
+  const tiers = [
+    ["standard", "Standard"],
+    ["flex", detailed ? "Flex · 저렴하지만 느림" : "Flex"],
+    ["priority", detailed ? "Priority · 비싸지만 우선 처리" : "Priority"],
+  ] as const;
+  return tiers.filter(([value]) => value !== "priority" || provider !== "gemini_api")
+    .map(([value, label]) => `<option value="${value}"${value === current ? " selected" : ""}>${label}</option>`).join("");
 }
 export function providerModelOnChange(value: string, previous: string, next: string): string {
   return !value.trim() || value === providerCapability(previous).defaultModel ? providerCapability(next).defaultModel : value;
@@ -27,6 +36,8 @@ export function updateProviderFields(root: HTMLElement, prefix: "serverLlm" | "m
   const result = root.querySelector<HTMLElement>(`[data-connection-check="${prefix === "mcp" ? "mcp" : prefix === "translationServer" ? "translation" : "server"}"] [data-connection-result]`);
   if (result) { result.replaceChildren(); result.classList.remove("is-error"); }
   const capability = providerCapability(select.value);
+  const tier = root.querySelector<HTMLSelectElement>(`[name="${prefix}ServiceTier"]`);
+  if (tier) tier.innerHTML = serviceTierOptions(select.value, tier.value, prefix === "serverLlm");
   const model = root.querySelector<HTMLInputElement>(`[name="${prefix}Model"]`);
   if (model) {
     model.value = providerModelOnChange(model.value, select.dataset.previousProvider ?? select.value, select.value);

@@ -122,7 +122,7 @@ import {
 } from "@rcm/shared";
 import {backupServerSettings, saveSecret, saveVoyageKey, type ServerConfig} from "./config.js";
 import { openDatabase, type RcmDatabase } from "./db.js";
-import { BackupValidationError, exportCompleteArchive, exportChatArchive, restoreChatArchive, inspectCompleteArchive, previewMemoryTransplant, restoreCompleteArchive, transplantCompleteArchive } from "./backup.js";
+import { BackupValidationError, exportCompleteArchive, exportChatArchive, restoreChatArchive, inspectCompleteArchive, previewMemoryTransplant, restoreCompleteArchive, transplantChatMemory, transplantCompleteArchive } from "./backup.js";
 import { deleteChats, listAdminChats, reprocessChat, resetDerivedChat, deleteUnengagedChats, recentChatCleanup } from "./admin.js";
 import { recanonicalizeSourceLedger } from "./lifecycle.js";
 import { EmbeddingRequestError, type EmbeddingService } from "./embedding.js";
@@ -1442,12 +1442,20 @@ export function createApp(dependencies: Dependencies): Hono {
     const upgradeLock = chatUpgradeLock(db,parsed.chatId);
     if (upgradeLock) return context.json({ blocked: true, reason: 'CHAT_UPGRADING', lock: upgradeLock });
     const effectiveBackfillApproved = parsed.backfillApproved === true && parsed.serverInstanceId === serverInstanceId;
-    const { lineage, sync, lineageDeferred, ...sourceStatus } = withSourceSnapshot(db, parsed, (policy, allowDiscovery) => {
+    const { lineage, sync, lineageDeferred, openingCandidate, ...sourceStatus } = withSourceSnapshot(db, parsed, (policy, allowDiscovery) => {
       const lineage = ensureChatLineage(db, parsed, allowDiscovery, policy.allowDestructive);
       const lineageDeferred = !allowDiscovery && hasPendingLineageDiscovery(db, parsed);
       if (lineageDeferred) policy.held = true;
       const pending = lineageDeferred || ["ambiguous", "choice_required"].includes(lineage.status);
-      return { lineage, lineageDeferred, sync: syncSnapshot(db, { ...parsed, forceBackfill: parsed.forceBackfill && !pending, backfillApproved: effectiveBackfillApproved && !pending }, policy) };
+      // Check the existing ledger before sync can prune an earlier conversation.
+      // A short host inventory alone cannot distinguish a new chat from a copy.
+      const openingCandidate = parsed.allowOpeningOmission === true && allowDiscovery && !pending
+        && lineage.status === "none" && !parsed.lineageHint && !parsed.forceBackfill && !parsed.hostIdentity
+        && parsed.sourceSnapshot?.baseRevision === 0 && parsed.messages.length === parsed.sourceSnapshot.messageCount
+        && parsed.messages.length <= 1 && parsed.messages.every(m => m.role === "user" && !m.disabled)
+        && !db.prepare(`SELECT 1 FROM messages WHERE chat_id=? AND
+          (source_kind='archive' OR role<>'user' OR message_id IS NOT ?) LIMIT 1`).get(parsed.chatId, parsed.messages[0]?.id ?? null);
+      return { lineage, lineageDeferred, openingCandidate, sync: syncSnapshot(db, { ...parsed, forceBackfill: parsed.forceBackfill && !pending, backfillApproved: effectiveBackfillApproved && !pending }, policy) };
     });
     const lineagePending = lineageDeferred || ["ambiguous", "choice_required"].includes(lineage.status);
     if (parsed.forceBackfill) assertSourceSnapshotAccepted(db,parsed.chatId);
@@ -1502,7 +1510,17 @@ export function createApp(dependencies: Dependencies): Hono {
     purgeExpiredContent(db);
     finishSyncPhase("maintenanceMs");
     const traceRequestId = parsed.traceContext?.requestId ?? randomUUID();
-    if (parsed.tokenBudget === 0) {
+    // Keep source sync, lineage discovery and initial setup running. Only the
+    // delivery of a new root's setup ledger can be omitted without a preset slot.
+    const openingMemoryOmitted = openingCandidate && !sourceStatus.sourceChangeHeld
+      && initialCalibration.origin === "new_root" && !initialCalibration.locked && initialCalibration.status !== "inherited"
+      && !db.prepare(`SELECT 1 FROM memories WHERE chat_id=$chatId AND NOT is_initial_calibration_memory(memory_key)
+        UNION ALL SELECT 1 FROM assertions WHERE chat_id=$chatId
+        UNION ALL SELECT 1 FROM beliefs WHERE chat_id=$chatId
+        UNION ALL SELECT 1 FROM promises WHERE chat_id=$chatId
+        UNION ALL SELECT 1 FROM relationship_events WHERE chat_id=$chatId
+        UNION ALL SELECT 1 FROM story_spine_nodes WHERE chat_id=$chatId LIMIT 1`).get({ chatId: parsed.chatId });
+    if (parsed.tokenBudget === 0 || openingMemoryOmitted) {
       return context.json({
         apiRevision: RCM_API_REVISION,
         serverInstanceId,
@@ -1523,7 +1541,8 @@ export function createApp(dependencies: Dependencies): Hono {
         memoryToolsAvailable: memoryToolReadiness(db, parsed.chatId).available,
         memoryToolOpportunity: { recallCandidateMemoryIds: [], recallCandidateAtomKeys: [], followCandidates: [], excluded: { alreadyInjectedAtoms: 0, promptCoveredAtoms: 0, noUnseenAtoms: 0, directGrounding: 0, perspectiveBlocked: 0 } },
         perspectiveResolution: { perspectives: [], source: "unresolved", unresolved: false },
-        omissionReason: "budget_zero",
+        omissionReason: openingMemoryOmitted ? "no_memories" : "budget_zero",
+        ...(openingMemoryOmitted ? { openingMemoryOmitted: true } : {}),
         retrievalTrace: { enabled: retrievalTrace.isChatEnabled(parsed.chatId), requestId: traceRequestId },
         initialCalibration,
         lineage,
@@ -2508,12 +2527,7 @@ export function createApp(dependencies: Dependencies): Hono {
       if (!body.sourceChatId || !body.fingerprint) return context.json({ error: "sourceChatId and fingerprint are required" }, 400);
       const targetChatId = context.req.param("id");
       try {
-        const result = db.transaction(() => {
-          const preview = previewMemoryTransplant(db, body.sourceChatId!, targetChatId);
-          if (preview.fingerprint !== body.fingerprint) throw new Error("TRANSPLANT_PREVIEW_STALE");
-          if (preview.requiresReplacement && !body.replaceDerived) throw new Error("TARGET_HAS_DERIVED_DATA");
-          return transplantCompleteArchive(db, exportCompleteArchive(db, {}, albumPhotoStore), body.sourceChatId!, targetChatId);
-        })();
+        const result = transplantChatMemory(db, body.sourceChatId, targetChatId, body.fingerprint, body.replaceDerived);
         void embeddings.indexPending(targetChatId);
         return context.json({ ok: true, ...result, lineage:getChatLineage(db,targetChatId),initialCalibration:initialCalibrationView(db,targetChatId) });
       } catch (error) {

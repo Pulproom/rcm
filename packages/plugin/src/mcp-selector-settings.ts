@@ -1,4 +1,4 @@
-import { providerCapability, updateProviderFields } from "./provider-settings.js";
+import { providerCapability, serviceTierOptions, updateProviderFields } from "./provider-settings.js";
 import { SERVER_LLM_PROVIDER_OPTIONS } from "@rcm/shared";
 import { defaultMcpSelectorConfig, McpSelectorConfigSchema, type McpSelectorPublicConfig } from "@rcm/shared";
 import { secretInput, maskSecretInputs, connectionCheck, linkRow, modelCard, settingsSheet } from "./dashboard/film/ui.js";
@@ -32,7 +32,7 @@ export function mcpSelectorSettings(config?:McpSelectorPublicConfig,configuredPr
       `<label class="field"><span>엔드포인트</span><input class="input" name="mcpEndpoint" value="${escape(c.endpoint)}"></label>
       <label class="field" ${capability.temperature ? "" : "hidden"}><span>Temperature</span><input class="input" name="mcpTemperature" type="number" min="0" max="2" step="0.05" value="${c.temperature}"></label>
       <label class="field" ${capability.thinking ? "" : "hidden"}><span>Thinking</span><select class="select" name="mcpThinking">${options([["default","기본값"],["off","Off"],["low","Low"],["medium","Medium"],["high","High"]],c.thinking)}</select></label>
-      <label class="field" ${capability.serviceTier ? "" : "hidden"}><span>처리 등급</span><select class="select" name="mcpServiceTier">${options([["standard","Standard"],["flex","Flex"],["priority","Priority"]],c.serviceTier)}</select></label>`,
+      <label class="field" ${capability.serviceTier ? "" : "hidden"}><span>처리 등급</span><select class="select" name="mcpServiceTier">${serviceTierOptions(c.provider,c.serviceTier)}</select></label>`,
       `<button type="button" class="linkrow linkrow--act is-danger" data-action="remove-mcp-key" data-remove-mcp-row${c.dedicatedKeyConfigured&&c.credentialSource==="dedicated"?"":" hidden"}><span>저장된 키 삭제</span></button>`])}
   </div>`;
 }

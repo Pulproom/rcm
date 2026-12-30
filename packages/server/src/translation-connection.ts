@@ -3,7 +3,7 @@ import { initialTranslationConnection, SERVER_LLM_DEFAULT_MODELS, TranslationCon
   type TranslationConnectionPublicConfig } from "@rcm/shared";
 import type { RcmDatabase } from "./db.js";
 import { ConnectionCredentials } from "./connection-credentials.js";
-import { ServerLlmStore, validateEndpoint, normalizeDirectGeminiThinking, testProviderConnection } from "./server-llm.js";
+import { ServerLlmStore, validateEndpoint, validateGeminiTier, normalizeDirectGeminiThinking, testProviderConnection } from "./server-llm.js";
 
 type Config = Omit<TranslationConnectionConfig,"apiKey">;
 export class TranslationConnection {
@@ -37,7 +37,8 @@ export class TranslationConnection {
     const {apiKey,...config}=TranslationConnectionConfigSchema.parse(input);
     config.endpoint=validateEndpoint(config.provider,config.endpoint);
     const effective=this.effective(config);
-    if(["gemini_api","ollama_cloud","copilot","vercel"].includes(config.provider)&&config.serviceTier!=="standard")throw new Error("This provider supports Standard only");
+    validateGeminiTier(config);
+    if(["ollama_cloud","copilot","vercel"].includes(config.provider)&&config.serviceTier!=="standard")throw new Error("This provider supports Standard only");
     if(config.provider==="vertex"&&config.serviceTier!=="standard"&&new URL(config.endpoint).hostname!=="aiplatform.googleapis.com")throw new Error("Vertex Flex/Priority requires the global endpoint");
     const key=this.credentials.input(config,apiKey);
     return {config,effective,key,saveKey:Boolean(apiKey)};

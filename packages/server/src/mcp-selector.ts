@@ -4,7 +4,7 @@ import { McpSelectorConfigSchema, defaultMcpSelectorConfig, estimateTokens,
   type McpSelectorConfig, type McpSelectorPublicConfig } from "@rcm/shared";
 import type { RcmDatabase } from "./db.js";
 import { ConnectionCredentials } from "./connection-credentials.js";
-import { ServerLlmStore, validateEndpoint, normalizeDirectGeminiThinking,
+import { ServerLlmStore, validateEndpoint, validateGeminiTier, normalizeDirectGeminiThinking,
   requestStructuredProvider, testProviderConnection, ProviderRequestError } from "./server-llm.js";
 
 type Config = Omit<McpSelectorConfig,"apiKey">;
@@ -87,7 +87,8 @@ export class McpSelector {
     const parsed=McpSelectorConfigSchema.parse(input);
     parsed.endpoint=validateEndpoint(parsed.provider,parsed.endpoint);
     parsed.thinking=normalizeDirectGeminiThinking(parsed.provider,parsed.model,parsed.thinking);
-    if((parsed.provider==="gemini_api"||parsed.provider==="ollama_cloud"||parsed.provider==="copilot")&&parsed.serviceTier!=="standard")throw new Error("This provider supports Standard only");
+    validateGeminiTier(parsed);
+    if((parsed.provider==="ollama_cloud"||parsed.provider==="copilot")&&parsed.serviceTier!=="standard")throw new Error("This provider supports Standard only");
     if(parsed.provider==="vertex"&&parsed.serviceTier!=="standard"&&new URL(parsed.endpoint).hostname!=="aiplatform.googleapis.com")throw new Error("Vertex Flex/Priority requires the global endpoint");
     const {apiKey,...config}=parsed;
     const key=this.credentials.input(config,apiKey);

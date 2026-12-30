@@ -397,7 +397,10 @@ function transplantCounts(db: RcmDatabase, chatId: string): Record<string, numbe
 }
 
 export function previewMemoryTransplant(db: RcmDatabase, sourceChatId: string, targetChatId: string): MemoryTransplantPreview {
+  assertUserChat(db, sourceChatId);
+  assertUserChat(db, targetChatId);
   const targetQueuedJobs = memoryTransferQueuedJobs(db, sourceChatId, targetChatId);
+  if (sourceChatId === targetChatId) throw new Error("TRANSPLANT_SAME_CHAT");
   const parent = chatDescriptor(db, sourceChatId);
   const target = chatDescriptor(db, targetChatId);
   const inheritedCounts = transplantCounts(db, sourceChatId);
@@ -426,14 +429,21 @@ function restoreVectors(db: RcmDatabase, files: Record<string, Uint8Array>, item
   return restored;
 }
 
-function rebuildSearch(db: RcmDatabase): void {
-  for (const chat of db.prepare("SELECT id FROM chats").all() as Array<{id:string}>) syncManualCognition(db,chat.id);
-  db.prepare("DELETE FROM memory_fts").run();
-  db.prepare("DELETE FROM memory_detail_fts").run();
-  for (const row of db.prepare("SELECT id FROM memories WHERE active=1").all() as Array<{ id: string }>) refreshMemoryFts(db, row.id, { skipDelete: true });
+function rebuildSearch(db: RcmDatabase, chatId?: string): void {
+  const args = chatId === undefined ? [] : [chatId];
+  if (chatId !== undefined) {
+    syncManualCognition(db, chatId);
+  } else {
+    for (const chat of db.prepare("SELECT id FROM chats").all() as Array<{id:string}>) syncManualCognition(db, chat.id);
+  }
+  const scope = chatId === undefined ? "" : " WHERE chat_id=?";
+  db.prepare("DELETE FROM memory_fts" + scope).run(...args);
+  db.prepare("DELETE FROM memory_detail_fts" + scope).run(...args);
+  const memories = db.prepare(`SELECT id FROM memories WHERE active=1${chatId === undefined ? "" : " AND chat_id=?"}`);
+  for (const row of memories.all(...args) as Array<{ id: string }>) refreshMemoryFts(db, row.id, { skipDelete: true });
   const insert = db.prepare("INSERT INTO memory_detail_fts(detail_id,chat_id,memory_id,text,participants,locations) VALUES(?,?,?,?,?,?)");
   for (const row of db.prepare(`SELECT d.id,d.chat_id,d.memory_id,d.text,d.participants_json,d.locations_json,c.memory_language
-    FROM visible_memory_details d LEFT JOIN chats c ON c.id=d.chat_id WHERE d.active=1`).all() as Array<Record<string, any>>) {
+    FROM visible_memory_details d LEFT JOIN chats c ON c.id=d.chat_id WHERE d.active=1${chatId === undefined ? "" : " AND d.chat_id=?"}`).all(...args) as Array<Record<string, any>>) {
     const language = row.memory_language ?? undefined;
     insert.run(
       row.id,
@@ -679,19 +689,69 @@ export function transplantCompleteArchive(db: RcmDatabase, archive: Uint8Array, 
   assertChatUnlocked(db,sourceChatId);
   const parsed = readCompleteArchive(archive);
   validateCurrentSchema(db, parsed.manifest);
-  const tables = parsed.tables;
-  const target = db.prepare("SELECT id FROM chats WHERE id=?").get(targetChatId);
-  if (!target) throw new Error("Target chat not found");
-  if (!(tables.chats ?? []).some((row) => row.id === sourceChatId)) throw new Error("Source chat not found in backup");
-  const transplantTables = new Set([
-    "extraction_batches",
-    "messages", "message_revisions", "entities", "aliases", "episodes", "episode_messages", "episode_sections",
-    "source_passages", "memories", "memory_details", "memory_dialogues", "evidence_spans", "memory_traces", "memory_recall_events", "memory_edges", "atom_relations", "item_access",
-    "assertions", "beliefs", "story_spine_nodes", "story_spine_support", "story_spine_sources",
-    "pair_progress", "relationship_baselines", "relationship_events", "relationship_projections", "physical_intimacy_milestones",
-    "social_knowledge_events", "entity_scene_presence", "entity_prominence", "promises", "promise_events",
-    "embedding_blocks", "embedding_items", "translation_cache",
-  ]);
+  if (!db.prepare("SELECT id FROM chats WHERE id=?").get(targetChatId)) throw new Error("Target chat not found");
+  if (!parsed.tables.chats?.some(row => row.id === sourceChatId)) throw new Error("Source chat not found in backup");
+  return applyTransplant(db, parsed.tables, sourceChatId, targetChatId, ids => restoreVectors(db, parsed.files, ids));
+}
+
+const transplantTables = new Set([
+  "extraction_batches",
+  "messages", "message_revisions", "entities", "aliases", "episodes", "episode_messages", "episode_sections",
+  "source_passages", "memories", "memory_details", "memory_dialogues", "evidence_spans", "memory_traces", "memory_recall_events", "memory_edges", "atom_relations", "item_access",
+  "assertions", "beliefs", "story_spine_nodes", "story_spine_support", "story_spine_sources",
+  "pair_progress", "relationship_baselines", "relationship_events", "relationship_projections", "physical_intimacy_milestones",
+  "social_knowledge_events", "entity_scene_presence", "entity_prominence", "promises", "promise_events",
+  "embedding_blocks", "embedding_items", "translation_cache",
+]);
+
+function hasVectorTable(db: RcmDatabase): boolean {
+  return !!db.prepare("SELECT 1 FROM sqlite_master WHERE name='embedding_vectors_v4_chat' AND EXISTS (SELECT 1 FROM pragma_module_list WHERE name='vec0')").get();
+}
+
+function copyChatVectors(db: RcmDatabase, sourceChatId: string, targetChatId: string, ids: Map<string, string>): number {
+  if (!ids.size || !hasVectorTable(db)) return 0;
+  // Finish each read before writing to the same virtual table. Keep just one raw vector in JS.
+  const read = db.prepare(`SELECT v.embedding FROM embedding_items i CROSS JOIN embedding_vectors_v4_chat v
+    WHERE i.item_id=? AND i.chat_id=? AND v.rowid=i.rowid AND v.chat_id=i.chat_id`);
+  const insert = db.prepare(`INSERT INTO embedding_vectors_v4_chat(rowid,embedding,chat_id)
+    SELECT rowid,?,chat_id FROM embedding_items WHERE item_id=? AND chat_id=? AND dimension=?`);
+  let count = 0;
+  for (const [from, to] of ids) {
+    const row = read.get(from, sourceChatId) as { embedding: Buffer } | undefined;
+    if (row) count += insert.run(row.embedding, to, targetChatId, row.embedding.byteLength / Float32Array.BYTES_PER_ELEMENT).changes;
+  }
+  return count;
+}
+
+/** Same-database transfers need only portable evidence, never a backup ZIP or photo files. */
+export function transplantChatMemory(db: RcmDatabase, sourceChatId: string, targetChatId: string, fingerprint: string, replaceDerived = false) {
+  return db.transaction(() => {
+    assertChatUnlocked(db, targetChatId);
+    assertChatUnlocked(db, sourceChatId);
+    const preview = previewMemoryTransplant(db, sourceChatId, targetChatId);
+    if (preview.fingerprint !== fingerprint) throw new Error("TRANSPLANT_PREVIEW_STALE");
+    if (preview.requiresReplacement && !replaceDerived) throw new Error("TARGET_HAS_DERIVED_DATA");
+    invalidateChangedMemoryGroups(db, sourceChatId);
+    const tables: Record<string, Row[]> = {
+      initial_calibrations: db.prepare(`SELECT chat_id,status,origin,setup_fingerprint,locked_at,confirmed_at,
+        CASE WHEN status='awaiting_confirmation' THEN setup_json END AS setup_json
+        FROM initial_calibrations WHERE chat_id=?`).all(sourceChatId) as Row[],
+      server_meta: db.prepare("SELECT key,value FROM server_meta WHERE key IN (?,?,?,?)").all(
+        userDeletionsKey(sourceChatId), ledgerEditOriginsKey(sourceChatId), removedAliasesKey(sourceChatId), detailAccessEditsKey(sourceChatId),
+      ) as Row[],
+    };
+    for (const table of transplantTables) {
+      const applied = table === "extraction_batches" ? " AND generation_id='active' AND status='applied'" : "";
+      tables[table] = db.prepare(`SELECT * FROM ${table} WHERE ${chatTableWhere(db, table)}${applied}`).all(sourceChatId) as Row[];
+    }
+    sanitizeSetupRows(tables);
+    for (const block of tables.embedding_blocks ?? []) if (block.status === "processing") block.status = "queued";
+    return applyTransplant(db, tables, sourceChatId, targetChatId, ids => copyChatVectors(db, sourceChatId, targetChatId, ids));
+  })();
+}
+
+function applyTransplant(db: RcmDatabase, tables: Record<string, Row[]>, sourceChatId: string, targetChatId: string,
+  transferVectors: (ids: Map<string, string>) => number) {
   const selected: Record<string, Row[]> = {};
   for (const [table, rows] of Object.entries(tables)) if (transplantTables.has(table)) {
     selected[table] = rows.filter((row) => row.chat_id === sourceChatId);
@@ -790,10 +850,7 @@ export function transplantCompleteArchive(db: RcmDatabase, archive: Uint8Array, 
     assertChatUnlocked(db,targetChatId);
     assertChatUnlocked(db,sourceChatId);
     cancelQueuedMemoryTransferJobs(db, targetChatId);
-    const vectorRows = db.prepare("SELECT rowid FROM embedding_items WHERE chat_id=?").all(targetChatId) as Array<{ rowid: number }>;
-    if (vectorRows.length) {
-      try { db.prepare(`DELETE FROM embedding_vectors_v4_chat WHERE rowid IN (${vectorRows.map(() => "?").join(",")})`).run(...vectorRows.map((row) => BigInt(row.rowid))); } catch { /* sqlite-vec is optional */ }
-    }
+    if (hasVectorTable(db)) db.prepare("DELETE FROM embedding_vectors_v4_chat WHERE rowid IN (SELECT rowid FROM embedding_items WHERE chat_id=?)").run(targetChatId);
     deleteDerivedRows(db, targetChatId);
     // Relationship and recognition translations reuse the same keys across replacements.
     invalidateTranslations(db, { chatId: targetChatId });
@@ -824,9 +881,9 @@ export function transplantCompleteArchive(db: RcmDatabase, archive: Uint8Array, 
     }
     bindInheritedMemoryGroups(db, targetChatId);
     db.prepare("UPDATE messages SET extraction_state='pending' WHERE chat_id=? AND source_kind<>'archive' AND lifecycle='committed'").run(targetChatId);
-    vectorsRestored = restoreVectors(db, parsed.files, vectorIds);
+    vectorsRestored = transferVectors(vectorIds);
     cleanupUnsupportedEntities(db, targetChatId);
-    rebuildSearch(db);
+    rebuildSearch(db, targetChatId);
     pruneTranslationCache(db);
   })();
   return { memories: remapped.memories?.length ?? 0, vectorsRestored };

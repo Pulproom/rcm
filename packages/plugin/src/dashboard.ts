@@ -1340,6 +1340,7 @@ export function overview(state: RuntimeState, data: DashboardData, translations:
   const validationCopy = !state.current ? "활성 채팅 없음"
     : !chatEnabled ? "현재 채팅에서 RCM 꺼짐"
       : validation?.status === "marker_present" ? "[[RCM]] 표식 확인됨"
+        : validation?.status === "opening_omitted" ? "새 채팅 첫 요청 · 기억 주입 생략"
         : validation?.status === "existing_context" ? "기존 RCM 패킷 확인됨"
           : validation?.status === "marker_missing" ? "표식 누락 — 전송 중단"
             : "이번 실행에서 아직 모델 요청 없음";

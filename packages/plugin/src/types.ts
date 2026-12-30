@@ -298,7 +298,7 @@ export interface RuntimeState {
   };
   lastPromptValidation?: {
     chatId: string;
-    status: "marker_present" | "existing_context" | "marker_missing" | "disabled";
+    status: "marker_present" | "existing_context" | "opening_omitted" | "marker_missing" | "disabled";
     at: number;
   };
   modelRequestEpoch?: number;

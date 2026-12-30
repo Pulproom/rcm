@@ -4,7 +4,7 @@ import type { DashboardData } from "../dashboard.js";
 import type { RuntimeState } from "../types.js";
 import { isServerConfigured } from "../connection.js";
 import { mcpSelectorSettings } from "../mcp-selector-settings.js";
-import { providerCapability } from "../provider-settings.js";
+import { providerCapability, serviceTierOptions } from "../provider-settings.js";
 import { isChatMemoryEnabled } from "../settings.js";
 import { sourcePdfSettings } from "../source-pdf-settings.js";
 import { statusClockHint } from "../status-clock.js";
@@ -190,7 +190,7 @@ export function settingsV2(
       `<label class="field"><span>엔드포인트</span><input class="input" name="serverLlmEndpoint" value="${escapeHtml(serverLlm.endpoint)}"></label>
       ${number("serverLlmTemperature", "Temperature", serverLlm.temperature, 'min="0" max="2" step="0.05"', "", capability.temperature ? "" : " hidden")}
       ${select("serverLlmThinking", "Thinking", [["default", "기본값"], ["off", "Off"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]], serverLlm.thinking, "", capability.thinking ? "" : " hidden")}
-      ${select("serverLlmServiceTier", "처리 등급", [["standard", "Standard"], ["flex", "Flex · 저렴하지만 느림"], ["priority", "Priority · 비싸지만 우선 처리"]], serverLlm.serviceTier, "", capability.serviceTier ? "" : " hidden")}`,
+      <label class="field"${capability.serviceTier ? "" : " hidden"}><span>처리 등급</span><select class="select" name="serverLlmServiceTier">${serviceTierOptions(serverLlm.provider, serverLlm.serviceTier, true)}</select></label>`,
       connected && configuredProviders.length ? `<button type="button" class="linkrow linkrow--act is-danger" data-action="remove-server-llm-key" data-remove-server-row${serverLlm.keyConfigured ? "" : " hidden"}><span>저장된 인증정보 삭제</span></button>` : ""])}`);
 
   const search = pane("search", `${setup}

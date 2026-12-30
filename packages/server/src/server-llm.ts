@@ -429,7 +429,8 @@ export class ServerLlmStore {
       endpoint: validateEndpoint(parsed.provider, parsed.endpoint),
       thinking: normalizeDirectGeminiThinking(parsed.provider, parsed.model, parsed.thinking),
     };
-    if ((next.provider === "gemini_api" || next.provider === "ollama_cloud" || next.provider === "copilot") && next.serviceTier !== "standard") {
+    validateGeminiTier(next);
+    if ((next.provider === "ollama_cloud" || next.provider === "copilot") && next.serviceTier !== "standard") {
       throw new Error("The selected provider supports only the standard processing tier");
     }
     if (next.provider === "vertex" && next.serviceTier !== "standard" && new URL(next.endpoint).hostname !== "aiplatform.googleapis.com") {
@@ -534,6 +535,12 @@ function vertexUrl(endpoint: string, model: string, projectId: string): string {
   const hostname = new URL(endpoint).hostname;
   const location = hostname === "aiplatform.googleapis.com" ? "global" : hostname.replace(/-aiplatform\.googleapis\.com$/, "");
   return `${base}/projects/${encodeURIComponent(projectId)}/locations/${encodeURIComponent(location)}/publishers/google/models/${encodeURIComponent(model)}:generateContent`;
+}
+
+export function validateGeminiTier(config: Pick<StoredServerLlmConfig, "provider" | "serviceTier">): void {
+  if (config.provider === "gemini_api" && config.serviceTier === "priority") {
+    throw new Error("Gemini API supports Standard and Flex in RCM");
+  }
 }
 
 function geminiApiUrl(endpoint: string, model: string): string {
@@ -840,6 +847,9 @@ export async function requestStructuredProvider(
       const headers: Record<string, string> = config.provider === "gemini_api"
         ? { "Content-Type": "application/json", "x-goog-api-key": apiKey }
         : { "Content-Type": "application/json", Authorization: `Bearer ${vertex!.accessToken}` };
+      if (config.provider === "gemini_api" && config.serviceTier === "flex") {
+        headers["X-Server-Timeout"] = String(Math.ceil(timeoutMs / 1000));
+      }
       if (config.provider === "vertex" && config.serviceTier !== "standard") {
         headers["X-Vertex-AI-LLM-Request-Type"] = "shared";
         headers["X-Vertex-AI-LLM-Shared-Request-Type"] = config.serviceTier;
@@ -849,6 +859,7 @@ export async function requestStructuredProvider(
         method: "POST",
         headers,
         body: JSON.stringify({
+          ...(config.provider === "gemini_api" && config.serviceTier === "flex" ? { serviceTier: "flex" } : {}),
           ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
           contents,
           generationConfig: {

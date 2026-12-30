@@ -6,7 +6,7 @@ import { captureSetupRequest, discardSetupCapture, observeSetupAttention, comple
 declare const __RCM_DISTRIBUTION__: boolean;
 import { estimateTokens, type TurnPrepareResponse } from "@rcm/shared";
 import { cachedSourceReceipt, ServerClient, UpgradeBlockedError, type UpgradeLock, type PrepareClientTimings } from "./api-client.js";
-import { hasRecentPocketSlot, confirmPocketSlotSource, requestPocketSlot, hasUnroutedPocketSlot, maintainPocketSlot, missingPocketSlotReason, pocketSlotEnabled, resolvePocketSlot, stripDisabledPocketSlot } from "./pocket-memory-slot.js";
+import { mayOmitOpeningMemory, hasRecentPocketSlot, confirmPocketSlotSource, requestPocketSlot, hasUnroutedPocketSlot, maintainPocketSlot, missingPocketSlotReason, pocketSlotEnabled, resolvePocketSlot, stripDisabledPocketSlot } from "./pocket-memory-slot.js";
 import { sha256 } from "./sha256.js";
 import { MEMORY_MARKER, assertHostSelection, confirmCurrentChatScope, historyCutProjection, injectMemory, inspectMemoryPrompt, makePrepareRequest, protectedPromptSourceMessageIds, readContextMetadata, readCurrentChatScope, readCurrentContext, readHostSelection, readMessageSourceInputs, resolvedSetupProjection, sameMessageSourceInputs, stripRcmPromptContent, observeCurrentHostGeneration, messageRole } from "./context.js";
 import { cutHistory, expectsHistoryCut, planHistoryCut } from "./history-cut.js";
@@ -698,7 +698,7 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
           await assertCurrentRequest("before_apply");
           assertDeliveryOwner();
           if (state.memoryToolOpportunity?.referenceTurnKey === verifiedRetry.referenceTurnKey) state.memoryToolOpportunity.requestId = generationId;
-          state.lastPromptValidation = { chatId: currentChatId, status: "existing_context", at: Date.now() };
+          state.lastPromptValidation = { chatId: currentChatId, status: verifiedRetry.response.openingMemoryOmitted ? "opening_omitted" : "existing_context", at: Date.now() };
           state.activeModelRequest = {
             chatId: currentChatId, characterId, requestId: generationId, turnKey: verifiedRetry.turnKey,
             referenceTurnKey: verifiedRetry.referenceTurnKey, latestMessageId: verifiedRetry.latestMessageId,
@@ -715,18 +715,25 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
         if (existing.contexts.length > 0) {
           blockReplay(contextRetryFailure ?? "packet_changed");
         }
-        if (!existing.hasMarker) {
+        // A missing preset slot never authorizes adding a message to the prompt.
+        const openingCandidate = !existing.hasMarker && !!risuai.setChatToIndex
+          && !state.settings.lineageSettingsFrom[currentChatId] && mayOmitOpeningMemory(hostSnapshot.rawChat, originalPrompt);
+        const rejectMissingMarker = async (): Promise<never> => {
           state.lastPromptValidation = { chatId: currentChatId, status: "marker_missing", at: Date.now() };
           state.activeModelRequest = undefined;
           addLog(state.logs, "warn", "Blocked model request because the enabled chat has no [[RCM]] marker", "MEMORY_MARKER_MISSING");
           if (hostSnapshot.rawChat?.id && risuai.setChatToIndex) {
             if (hasUnroutedPocketSlot(originalPrompt)) throw new MissingRcmMarkerError("현재 프리셋에 사용할 장기기억 블록이 없어요. 장기기억 블록이 있는 프리셋을 선택해 주세요.");
             const reason = missingPocketSlotReason(originalPrompt);
+            if (!hostSnapshot.rawChat.message?.length) {
+              throw new MissingRcmMarkerError(`${reason} 첫 입력을 보낸 뒤 다시 시도하거나 프리셋에서 [[RCM]] 위치를 지정해 주세요.`);
+            }
             const moved = await maintainPocketSlot(hostSnapshot.characterIndex, hostSnapshot.chatIndex, currentChatId, () => !controller.signal.aborted && !state.unloaded && state.mainRequest === request && isChatMemoryEnabled(state.settings, currentChatId, characterId), true);
             throw new MissingRcmMarkerError(moved ? `${reason} 채팅에 슬롯을 다시 배치하고 저장을 확인했어요. 현재 입력으로 다시 시도해 주세요.` : reason);
           }
           throw new MissingRcmMarkerError();
-        }
+        };
+        if (!existing.hasMarker && !openingCandidate) await rejectMissingMarker();
         const memoryPreparationStartedAt = Date.now();
         const memoryPreparationStartedAtPerformance = performance.now();
         injectionTimings.preflightMs = memoryPreparationStartedAtPerformance - preflightStartedAt;
@@ -741,7 +748,7 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
         sourceHashes = context.messageVisibility;
         tailStart = context.snapshotScope === "tail" ? context.snapshot[0]?.ordinal ?? 0 : 0;
         void syncQuizEnabled(state, client).catch(() => undefined);
-        state.lastPromptValidation = { chatId: context.chatId, status: "marker_present", at: Date.now() };
+        if (existing.hasMarker) state.lastPromptValidation = { chatId: context.chatId, status: "marker_present", at: Date.now() };
         const selectedMemoryBudget = resolveChatSetting(state.settings, "memoryBudgets", context.chatId);
         const totalMemoryBudget = selectedMemoryBudget;
         const turnKeyStartedAt = performance.now();
@@ -767,7 +774,7 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
         let completeInjectionTiming!: () => void;
         const injectionTimingReady = new Promise<void>(resolve => { completeInjectionTiming = resolve; });
         try {
-        const historyCutTokens = state.settings.historyCutEnabled ? await historyCutThreshold(state).catch(() => 0) : undefined;
+        const historyCutTokens = !openingCandidate && state.settings.historyCutEnabled ? await historyCutThreshold(state).catch(() => 0) : undefined;
         const historyMessages = historyCutTokens ? await historyCutProjection(messages, context.messageVisibility) : messages;
         const historyWindow = historyCutTokens === undefined || !historyMessages ? undefined : {
           messages: historyMessages,
@@ -816,8 +823,8 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
           ? planHistoryCut(historyWindow, packetCeiling(budget), previousPacket) : undefined;
         let cutPlan = planCut(autoBudget);
         let promptSourceMessageIds = protectedPromptSourceMessageIds(cutPlan?.messages ?? messages, sourceProtectionTurns);
-        if (autoBudget > 0 || catchUpPending || needsSetupCapture || repairSources) {
-          const reusable = !state.settings.memoryToolsEnabled && !catchUpPending && !needsSetupCapture && !repairSources && verifiedRetry?.turnKey === turnKey
+        if (openingCandidate || autoBudget > 0 || catchUpPending || needsSetupCapture || repairSources) {
+          const reusable = !openingCandidate && !verifiedRetry?.response.openingMemoryOmitted && !state.settings.memoryToolsEnabled && !catchUpPending && !needsSetupCapture && !repairSources && verifiedRetry?.turnKey === turnKey
             && verifiedRetry.narrationViewpoint === context.narrationViewpoint
             && verifiedRetry.requestedBudget === autoBudget
             && JSON.stringify(verifiedRetry.historyCutBridges) === JSON.stringify(cutPlan?.bridges)
@@ -852,6 +859,7 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
                 },
                 memoryBudgetPreset: selectedMemoryBudget,
               });
+              if (openingCandidate) prepareRequest.allowOpeningOmission = true;
               if (cutPlan?.roomTurns !== undefined) prepareRequest.historyCutRoomTurns = cutPlan.roomTurns;
               if (cutPlan?.bridges) prepareRequest.historyCutBridges = cutPlan.bridges;
               injectionTimings.prepareRequestBuildMs += performance.now() - buildStartedAt;
@@ -991,6 +999,15 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
             }
           }
         }
+        if (openingCandidate && !sentWithoutMemory && !fallback) {
+          if (!response?.openingMemoryOmitted || response.packet !== "" || response.omissionReason !== "no_memories"
+            || response.lineage?.status !== "none" || response.sourceChangeHeld || context.lineageHint
+            || response.initialCalibration?.origin !== "new_root" || response.initialCalibration.locked
+            || response.initialCalibration.status === "inherited") {
+            await assertCurrentRequest("before_apply");
+            await rejectMissingMarker();
+          }
+        }
         if (response && !fallback) {
           state.memoryToolOpportunity = response.memoryToolOpportunity
             ? { chatId: context.chatId, turnKey, referenceTurnKey, requestId: generationId, value: response.memoryToolOpportunity }
@@ -1002,7 +1019,12 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
         // anything. A newer request can cancel while the host RPC settles.
         assertDeliveryOwner();
         const packetStartedAt = performance.now();
-        const injected = injectMemory(messages, packet, effectiveAutoBudget, packetCeiling(effectiveAutoBudget));
+        if (openingCandidate && response?.openingMemoryOmitted) {
+          state.lastPromptValidation = { chatId: context.chatId, status: "opening_omitted", at: Date.now() };
+        }
+        const injected: ReturnType<typeof injectMemory> = openingCandidate
+          ? { messages: originalPrompt, packet: "", injectedTokens: 0, removedTokens: 0, omitted: true, omissionReason: "empty_packet" }
+          : injectMemory(messages, packet, effectiveAutoBudget, packetCeiling(effectiveAutoBudget));
         packetApplyMs = performance.now() - packetStartedAt;
         injectionTimings.packetApplyMs = packetApplyMs;
         // Keep the chat prefix stable across turns so provider prompt caches keep hitting.
@@ -1267,13 +1289,15 @@ export function installRequestHooks(state: RuntimeState, client: ServerClient): 
         const listenerAt = Date.now();
         if (timing) timing.outputListenerAt ??= listenerAt;
         let maintenance: Promise<void> | undefined;
-        if (chatId && chat.message?.[messageIndex] && pocketSlotEnabled(chat) && !hasRecentPocketSlot(chat)
+        const firstOutput = messageIndex >= 0 && chat.message?.[messageIndex]?.role === "char"
+          && chat.message.every((row: any, index: number) => index === messageIndex || row.isComment || row.role === "user");
+        if (chatId && chat.message?.[messageIndex] && (firstOutput || pocketSlotEnabled(chat)) && !hasRecentPocketSlot(chat)
           && isChatMemoryEnabled(state.settings, chatId, characterId)) {
           if (timing) timing.slotStartedAt = Date.now();
           const finishSlot = (result: ReplyTiming["slotResult"]) => {
             if (timing) { timing.slotEndedAt = Date.now(); timing.slotResult = result; }
           };
-          maintenance = maintainPocketSlot(characterIndex, chatIndex, chatId, () => !state.unloaded && !state.mainRequest?.preparing && isChatMemoryEnabled(state.settings, chatId, characterId))
+          maintenance = maintainPocketSlot(characterIndex, chatIndex, chatId, () => !state.unloaded && !state.mainRequest?.preparing && isChatMemoryEnabled(state.settings, chatId, characterId), firstOutput)
             .then(moved => finishSlot(moved ? "moved" : "unchanged"), () => {
               finishSlot("failed");
               addLog(state.logs, "warn", "PocketRisu memory slot maintenance failed");

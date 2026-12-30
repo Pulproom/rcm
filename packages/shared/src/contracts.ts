@@ -419,6 +419,7 @@ export const TurnPrepareRequestSchema = z.object({
     cachedPerspectives: z.array(z.string().trim().min(1)).max(4).default([]),
   }).optional(),
   tokenBudget: z.number().int().min(0).max(MAX_MEMORY_BUDGET), // Zero is the source-only/open protocol.
+  allowOpeningOmission: z.boolean().optional(),
   memoryBudgetPreset: MemoryBudgetPresetSchema.optional(),
   staticProjection: StaticProjectionSchema.optional(),
   snapshotScope: z.enum(["full", "tail"]).optional(),
@@ -644,6 +645,7 @@ export const TurnPrepareResponseSchema = z.object({
     unresolved: z.boolean(),
   }).optional(),
   omissionReason: z.enum(["budget_zero", "no_memories", "unresolved_perspective", "no_relevance"]).optional(),
+  openingMemoryOmitted: z.boolean().optional(),
   lineage: ChatLineageStatusSchema.optional(),
   initialCalibration: z.object({
     status: InitialCalibrationStatusSchema,

@@ -18,15 +18,29 @@ export function storyChat(chat: any): any {
     : chat;
 }
 
+// Both hosts count comments for lastmessageid and key the greeting by message
+// count. Even a visually hidden carrier can dismiss a first-message selector.
+export function needsPocketSlot(chat: any): boolean {
+  return Array.isArray(chat?.message) && chat.message.some((row: any) => row && !row.isComment);
+}
+
+// Only the server can confirm that the opening has no inherited or saved memory.
+export function mayOmitOpeningMemory(chat: any, prompt: OpenAIChat[]): boolean {
+  if (!chat?.id || chat._placeholder || !Array.isArray(chat.message) || pocketSlotEnabled(chat)
+    || !prompt.length || prompt.some(row => row.memo === memo || row.memo === "hypaMemory" || slotToken.test(row.content))) return false;
+  return chat.message.length <= 1 && chat.message.every((row: any) =>
+    row.role === "user" && !row.isComment && !row.disabled && row.chatId !== memo);
+}
+
 export function updatePocketSlot(chat: any, install: boolean): any {
   if (!chat?.id || chat._placeholder || !Array.isArray(chat.message)) throw new Error("채팅을 다시 열어 주세요.");
   const story = storyChat(chat);
-  if (!install) {
+  if (install && story.message.some((row: any) => row?.chatId === memo)) throw new Error("다른 메시지가 장기기억 ID를 사용하고 있어요.");
+  if (!install || !needsPocketSlot(story)) {
     if (!story.rcmPocketMemorySlot) return story;
     const { rcmPocketMemorySlot: _optIn, ...removed } = story;
     return removed;
   }
-  if (story.message.some((row: any) => row?.chatId === memo)) throw new Error("다른 메시지가 장기기억 ID를 사용하고 있어요.");
   const message = [...story.message];
   // Keep the latest real turn last for continuation and reroll.
   const cutoff = message.findLastIndex((row: any) => row.disabled === "allBefore");
@@ -85,7 +99,7 @@ export async function maintainPocketSlot(characterIndex: number, chatIndex: numb
     if (next === chat) return false;
     await risuai.setChatToIndex(characterIndex, chatIndex, next);
     const saved = await risuai.getChatFromIndex(characterIndex, chatIndex);
-    if (!slotWriteConfirmed(saved, chatId, true)) throw new Error("장기기억 슬롯 복구 결과를 호스트에서 확인할 수 없어요. [RCM-SLOT-SAVE]");
+    if (!slotWriteConfirmed(saved, chatId, needsPocketSlot(next))) throw new Error("장기기억 슬롯 복구 결과를 호스트에서 확인할 수 없어요. [RCM-SLOT-SAVE]");
     return true;
   });
 }

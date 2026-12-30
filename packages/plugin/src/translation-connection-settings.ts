@@ -1,7 +1,7 @@
 import { estimateTokens, initialTranslationConnection, TranslationConnectionConfigSchema, SERVER_LLM_PROVIDER_OPTIONS,
   defaultAuxiliaryModelConfig, SERVER_LLM_DEFAULT_MODELS, type TranslationConnectionConfig, type ServerLlmPublicConfig, type TranslationConnectionPublicConfig } from "@rcm/shared";
 import type { PluginSettings } from "./types.js";
-import { providerCapability, updateProviderFields } from "./provider-settings.js";
+import { providerCapability, serviceTierOptions, updateProviderFields } from "./provider-settings.js";
 import { secretInput, maskSecretInputs, settingsSheet } from "./dashboard/film/ui.js";
 import { readTranslatorLore } from "./setup-sources.js";
 
@@ -52,7 +52,7 @@ export function translationConnectionSettings(settings:PluginSettings, extractio
     field(`<span>엔드포인트</span><input class="input" form="settings-form" name="translationServerEndpoint" value="${escape(c.endpoint)}">`)
     +field(`<span>Temperature</span><input class="input" form="settings-form" name="translationServerTemperature" type="number" min="0" max="2" step="0.05" value="${c.temperature}">`,'',capability.temperature)
     +field(`<span>Thinking</span><select class="select" form="settings-form" name="translationServerThinking">${options([["default","기본값"],["off","Off"],["low","Low"],["medium","Medium"],["high","High"]],c.thinking)}</select>`,'',capability.thinking)
-    +field(`<span>처리 등급</span><select class="select" form="settings-form" name="translationServerServiceTier">${options([["standard","Standard"],["flex","Flex"],["priority","Priority"]],c.serviceTier)}</select>`,'',capability.serviceTier)
+    +field(`<span>처리 등급</span><select class="select" form="settings-form" name="translationServerServiceTier">${serviceTierOptions(c.provider,c.serviceTier)}</select>`,'',capability.serviceTier)
     +field(`<span>최대 출력 토큰</span><input class="input" form="settings-form" name="translationServerMaxOutput" type="number" min="256" max="128000" step="1" value="${c.maxOutputTokens}">`),
     `<button type="button" class="linkrow linkrow--act is-danger" data-action="remove-translation-key" data-remove-translation-row${c.credentialSource==="dedicated"&&c.dedicatedKeyConfigured?"":" hidden"}><span>저장된 키 삭제</span></button>`]);
 }

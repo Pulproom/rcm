@@ -63,8 +63,6 @@ export interface CutForecast {
   room: number;
   prefix: number;
   hostPrompt: number;
-  clipped: boolean;
-  userTokens: number;
   replyScale: number;
 }
 
@@ -181,11 +179,11 @@ function selectHistory(input: HistoryCutInput, processedIndex: number, reserve: 
     // Compare the same recent replies before and after host request edits. Do not
     // rerun scripts or count a display translation as the original reply.
     const recent = turns.slice(completed - MIN_KEEP, completed);
-    let raw = 0, sent = 0, user = 0;
+    let raw = 0, sent = 0;
     for (const turn of recent) {
       for (const index of turn.indices) {
         const message = messages[index]!;
-        if (message.role === "user") { user += tokens[index]!; continue; }
+        if (message.role !== "assistant") continue;
         const source = input.preview.snapshot.findLast(row => row.id === message.memo && row.role === "assistant");
         if (!source?.content || source.disabled) continue;
         raw += estimateTokens(source.content);
@@ -193,10 +191,10 @@ function selectHistory(input: HistoryCutInput, processedIndex: number, reserve: 
       }
     }
     forecast = {
-      // A missing processing boundary disables RCM cuts, but Risu can still slide.
-      room: processedIndex >= 0 ? budget - chatFrom[start]! : Infinity,
-      prefix: removedTokens, clipped, hostPrompt: total - input.preview.injectedTokens,
-      userTokens: user / recent.length, replyScale: raw ? sent / raw : 1,
+      // Only predict another RCM cut if a processed turn can still be dropped.
+      room: start < limit ? budget - chatFrom[start]! : Infinity,
+      prefix: removedTokens, hostPrompt: total - input.preview.injectedTokens,
+      replyScale: raw ? sent / raw : 1,
     };
   }
   return {
@@ -215,13 +213,14 @@ function selectHistory(input: HistoryCutInput, processedIndex: number, reserve: 
 export function expectsHistoryCut(forecast: CutForecast, context: CurrentContext, beforeId?: string): boolean {
   const reply = context.snapshot.at(-1);
   if (!reply || reply.role !== "assistant" || reply.disabled || reply.id === beforeId || !reply.content.trim()) return false;
-  const growth = estimateTokens(reply.content) * forecast.replyScale + forecast.userTokens;
+  // The next user input may be very short. Count only the committed reply.
+  const growth = estimateTokens(reply.content) * forecast.replyScale;
   if (growth >= forecast.room) return true;
   // Risu counts the prompt before RCM. It must exhaust the prefix we already
   // removed before it can displace the first kept message.
   const usage = context.chat?.message?.at(-1)?.generationInfo;
   const hostRoom = usage?.maxContext - usage?.outputTokens - usage?.inputTokens;
-  if (!Number.isFinite(hostRoom) || !(usage.inputTokens > 0)) return forecast.clipped && growth > forecast.prefix;
+  if (!Number.isFinite(hostRoom) || !(usage.inputTokens > 0)) return false;
   // Convert the host's remaining space to the same units as the measured prefix.
   const spare = Math.max(0, hostRoom) * forecast.hostPrompt / usage.inputTokens;
   return growth > forecast.prefix + spare;

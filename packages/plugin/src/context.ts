@@ -8,7 +8,7 @@ import { messageDisplay, resolveMessageSource, resolveSourceInput, stripYumiDisp
 import { sha256 } from "./sha256.js";
 import { parseSetupText, readTranslatorLore } from "./setup-sources.js";
 import { isChatMessage, promptTurns } from "./history-cut.js";
-import { hasRecentPocketSlot, pocketSlotEnabled, slotWriteConfirmed, storyChat, updatePocketSlot, withPocketSlotWrite } from "./pocket-memory-slot.js";
+import { hasRecentPocketSlot, needsPocketSlot, pocketSlotEnabled, slotWriteConfirmed, storyChat, updatePocketSlot, withPocketSlotWrite } from "./pocket-memory-slot.js";
 
 export const MEMORY_MARKER = "[[RCM]]";
 export { composeQuerySignals, RISU_CONTINUATION_MARKER } from "@rcm/shared";
@@ -432,7 +432,7 @@ export async function readDashboardLineageRequest(context: DashboardContext): Pr
 const pendingPocketReconciliations = new WeakMap<RuntimeState, Set<string>>();
 
 function reconcilePocketSlotAfterIdentity(state: RuntimeState, rawChat: any, chatId: string, characterId: string): void {
-  const enabled = isChatMemoryEnabled(state.settings, chatId, characterId);
+  const enabled = isChatMemoryEnabled(state.settings, chatId, characterId) && needsPocketSlot(rawChat);
   if (!risuai.setChatToIndex || rawChat?.id !== chatId
     || (slotWriteConfirmed(rawChat, chatId, enabled) && (!enabled || hasRecentPocketSlot(rawChat)))) return;
   let pending = pendingPocketReconciliations.get(state);
@@ -465,10 +465,11 @@ export async function syncCurrentPocketSlot(state: RuntimeState, chatId: string,
       await risuai.setChatToIndex(characterIndex, chatIndex, next);
     }
     const saved = next === chat ? chat : await risuai.getChatFromIndex(characterIndex, chatIndex);
-    if (!slotWriteConfirmed(saved, chat.id, install)) throw new Error("PocketRisu에서 슬롯 저장을 확인하지 못했어요. 채팅을 다시 열어 상태를 확인해 주세요.");
+    const installed = install && needsPocketSlot(next);
+    if (!slotWriteConfirmed(saved, chat.id, installed)) throw new Error("PocketRisu에서 슬롯 저장을 확인하지 못했어요. 채팅을 다시 열어 상태를 확인해 주세요.");
     await assertHostSelection(characterIndex, chatIndex);
-    if (state.current?.chatId === chat.id) state.current!.pocketSlotEnabled = install;
-    return install;
+    if (state.current?.chatId === chat.id) state.current!.pocketSlotEnabled = installed;
+    return installed;
   });
 }
 
